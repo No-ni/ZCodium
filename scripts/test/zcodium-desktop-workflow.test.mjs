@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { isAbsolute, relative, resolve } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { parse } from "yaml";
 import { isLocalInstructionPath } from "../local-agent-instructions.mjs";
 import {
   assetLayout,
   parseReleaseToolchain,
   validateReleaseOrder,
+  readTrackedLocalInstructionPaths,
   validateReleaseRequest,
 } from "../zcodium/desktop-release.mjs";
 
@@ -170,4 +174,35 @@ test("certificate-free trial is a manual, explicit mode and does not access sign
   validateReleaseOrder("4.1.0", [record("v9.0.0", false), record("trial-v4.0.9", true)], "trial");
   validateReleaseOrder("4.1.0", [record("trial-v4.1.0", true)]);
   assert.throws(() => validateReleaseOrder("4.1.0", [record("trial-v4.1.0", true)], "trial"), /trial-versions/u);
+});
+
+test("release instruction scan tolerates the full-size checkout without reading its entire index", async () => {
+  const paths = await readTrackedLocalInstructionPaths();
+  assert.ok(paths.every(isLocalInstructionPath));
+});
+
+test("Git admission finds root and nested instruction files regardless of case", async (t) => {
+  const base = process.env.ZCODIUM_VALIDATION_DIR;
+  if (!base) {
+    t.skip("requires a workspace-local ZCODIUM_VALIDATION_DIR");
+    return;
+  }
+  const root = await realpath(resolve(import.meta.dirname, "../.."));
+  const fixtureBase = await realpath(base);
+  const child = relative(root, fixtureBase);
+  assert.ok(child && !child.startsWith("..") && !isAbsolute(child));
+  assert.equal(fixtureBase, resolve(base));
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"]) {
+    assert.ok(!process.env[key]);
+  }
+  const cwd = await mkdtemp(resolve(fixtureBase, "release-admission-"));
+  const git = (...args) => promisify(execFile)("git", args, { cwd });
+  await git("init", "--quiet");
+  await mkdir(resolve(cwd, "nested/deep"), { recursive: true });
+  const excluded = ["AGENTS.MD", "SUBAGENTS.md", "nested/AgEnTs.md", "nested/deep/sUbAgEnTs.Md"];
+  const ordinary = ["notes-about-agents.md", "nested/deep/SUBAGENTS.md.example"];
+  const files = [...excluded, ...ordinary];
+  for (const file of files) await writeFile(resolve(cwd, file), "synthetic fixture\n", { flag: "wx" });
+  await git("add", "--force", "--", ...files);
+  assert.deepEqual((await readTrackedLocalInstructionPaths(cwd)).sort(), excluded.sort());
 });

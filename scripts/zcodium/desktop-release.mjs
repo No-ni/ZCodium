@@ -113,6 +113,21 @@ export function assetLayout(version, platform, arch, mode = "signed") {
   };
 }
 
+export async function readTrackedLocalInstructionPaths(cwd = root) {
+  // 真实仓库的全量路径已超过 execFile 默认的 1 MiB；让 Git 先按文件名筛选，
+  // 仍拦截根目录及所有子目录中任意大小写的本地指令文件，不放宽入场条件。
+  try {
+    const { stdout } = await runGit(
+      "git",
+      ["ls-files", "-z", "--", ":(glob,icase)**/agents.md", ":(glob,icase)**/subagents.md"],
+      { cwd },
+    );
+    return stdout.split("\0").filter(Boolean);
+  } catch {
+    throw new Error("could-not-scan-local-instruction-paths");
+  }
+}
+
 async function checkedOutCommit() {
   const { stdout } = await runGit("git", ["rev-parse", "HEAD"], { cwd: root });
   return stdout.trim();
@@ -135,11 +150,11 @@ async function gate() {
   if (!process.env.GITHUB_TOKEN || !process.env.GITHUB_OUTPUT || process.env.GITHUB_SHA !== sha) {
     throw new Error("missing-release-context");
   }
-  const [pkg, npmLock, actualSha, index, mise] = await Promise.all([
+  const [pkg, npmLock, actualSha, tracked, mise] = await Promise.all([
     readFile(join(root, "package.json"), "utf8").then(JSON.parse),
     readFile(join(root, "package-lock.json"), "utf8").then(JSON.parse),
     checkedOutCommit(),
-    runGit("git", ["ls-files", "-z"], { cwd: root }),
+    readTrackedLocalInstructionPaths(),
     readFile(join(root, "mise.toml"), "utf8"),
   ]);
   validateReleaseRequest({
@@ -148,7 +163,7 @@ async function gate() {
     actualSha,
     pkg,
     npmLock,
-    tracked: index.stdout.split("\0"),
+    tracked,
   });
   const { nodeVersion, pnpmVersion } = parseReleaseToolchain(mise, pkg);
   // 不能只查标为 Latest 的一项：较高版本即便未标 Latest，也不能少查或同号覆盖。
