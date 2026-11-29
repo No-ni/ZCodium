@@ -95,6 +95,7 @@ export {
   ZCODE_TELEMETRY_REPORT_ENDPOINT,
   ZCODE_AUTO_UPDATE_ENABLED,
   ZCODIUM_UPDATE_ORIGIN,
+  ZCODIUM_CERTIFICATE_FREE_TRIAL,
   mapZCodeEnvToArmsRumEnv,
   normalizeZCodeEnv,
   normalizeZCodeProductFlavor,

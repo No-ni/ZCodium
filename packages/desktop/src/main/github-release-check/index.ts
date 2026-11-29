@@ -10,12 +10,17 @@ const REPOSITORY = "No-ni/ZCodium";
 const RELEASES = "https://github.com/" + REPOSITORY + "/releases";
 const LATEST_RELEASE = "https://api.github.com/repos/" + REPOSITORY + "/releases/latest";
 const RELEASE_ASSET_PATH = "/" + REPOSITORY + "/releases/download/";
+const TRIAL_RELEASE_LIST_SIZE = 20;
+const TRIAL_RELEASES =
+  "https://api.github.com/repos/" + REPOSITORY + "/releases?per_page=" + TRIAL_RELEASE_LIST_SIZE;
 const MAX_METADATA_BYTES = 1024 * 1024;
+const MAX_TRIAL_METADATA_BYTES = 4 * MAX_METADATA_BYTES;
 const MAX_MANIFEST_BYTES = 4096;
 const MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024;
 const STABLE_TAG = /^v\d+\.\d+\.\d+$/u;
+const TRIAL_TAG = /^trial-v\d+\.\d+\.\d+$/u;
 const ASSET_NAME =
-  /^ZCodium-(\d+\.\d+\.\d+)-(?:win-(?:x64|arm64)\.(?:exe|update\.json)|mac-(?:x64|arm64)\.(?:dmg|update\.json))$/u;
+  /^ZCodium-(Trial-)?(\d+\.\d+\.\d+)-(?:win-(?:x64|arm64)\.(?:exe|update\.json)|mac-(?:x64|arm64)\.(?:dmg|update\.json))$/u;
 
 type FetchRelease = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -24,19 +29,22 @@ export type { GitHubReleaseOffer, GitHubUpdateAsset, GitHubUpdateTarget } from "
 export function resolveGitHubUpdateTarget(
   platform: string,
   arch: string,
+  distribution?: GitHubUpdateTarget["distribution"],
 ): GitHubUpdateTarget | null {
   if (arch !== "x64" && arch !== "arm64") return null;
-  if (platform === "win32") return { platform: "win", arch };
-  if (platform === "darwin") return { platform: "mac", arch };
-  return null;
+  const target = platform === "win32" ? "win" : platform === "darwin" ? "mac" : null;
+  return target ? { platform: target, arch, ...(distribution ? { distribution } : {}) } : null;
 }
 
-export function isGitHubUpdateNetworkUrl(value: string): boolean {
+export function isGitHubUpdateNetworkUrl(
+  value: string,
+  distribution?: GitHubUpdateTarget["distribution"],
+): boolean {
   const url = URL.parse(value);
   if (!url || url.protocol !== "https:" || url.username || url.password || url.port || url.hash) {
     return false;
   }
-  if (url.href === LATEST_RELEASE) return true;
+  if (url.href === (distribution === "trial" ? TRIAL_RELEASES : LATEST_RELEASE)) return true;
   if (url.hostname === "release-assets.githubusercontent.com") {
     // 只放行 GitHub 的 Release 资产路径，不允许 GitHub 提供任意跨站下载跳转。
     return url.pathname.startsWith("/github-production-release-asset/");
@@ -45,8 +53,12 @@ export function isGitHubUpdateNetworkUrl(value: string): boolean {
     return false;
   }
   const [tag, name, ...rest] = url.pathname.slice(RELEASE_ASSET_PATH.length).split("/");
-  const version = ASSET_NAME.exec(name ?? "")?.[1];
-  return rest.length === 0 && Boolean(version && semver.valid(version) && tag === "v" + version);
+  const match = ASSET_NAME.exec(name ?? "");
+  if (!match || rest.length !== 0 || Boolean(match[1]) !== (distribution === "trial"))
+    return false;
+  const version = match[2];
+  const prefix = distribution === "trial" ? "trial-v" : "v";
+  return Boolean(semver.valid(version) && tag === prefix + version);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -92,7 +104,8 @@ async function resolveAsset(
   target: GitHubUpdateTarget,
   fetchRelease: FetchRelease,
 ): Promise<GitHubUpdateAsset | null> {
-  const stem = "ZCodium-" + version + "-" + target.platform + "-" + target.arch;
+  const prefix = target.distribution === "trial" ? "ZCodium-Trial-" : "ZCodium-";
+  const stem = prefix + version + "-" + target.platform + "-" + target.arch;
   const name = stem + (target.platform === "win" ? ".exe" : ".dmg");
   const manifestName = stem + ".update.json";
   const size = findUploadedAsset(release.assets, name, MAX_PACKAGE_BYTES);
@@ -106,7 +119,10 @@ async function resolveAsset(
       redirect: "follow",
       signal: AbortSignal.timeout(8_000),
     });
-    if (!response.ok || (response.url && !isGitHubUpdateNetworkUrl(response.url))) {
+    if (
+      !response.ok ||
+      (response.url && !isGitHubUpdateNetworkUrl(response.url, target.distribution))
+    ) {
       void response.body?.cancel().catch(() => undefined);
       return null;
     }
@@ -114,6 +130,7 @@ async function resolveAsset(
     if (
       !isRecord(manifest) ||
       manifest.version !== version ||
+      manifest.distribution !== target.distribution ||
       manifest.platform !== target.platform ||
       manifest.arch !== target.arch ||
       manifest.name !== name ||
@@ -131,6 +148,29 @@ async function resolveAsset(
   }
 }
 
+function getTrialVersion(entry: Record<string, unknown>): string | null {
+  const tag = entry.tag_name;
+  return entry.draft === false &&
+    entry.prerelease === true &&
+    typeof tag === "string" &&
+    TRIAL_TAG.test(tag)
+    ? semver.valid(tag.slice("trial-".length))
+    : null;
+}
+
+function findTrialRelease(value: unknown): Record<string, unknown> | null {
+  if (!Array.isArray(value) || value.length > TRIAL_RELEASE_LIST_SIZE) {
+    throw new Error("invalid-release");
+  }
+  let newest: { version: string; entry: Record<string, unknown> } | undefined;
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+    const version = getTrialVersion(entry);
+    if (version && (!newest || semver.gt(version, newest.version))) newest = { version, entry };
+  }
+  return newest?.entry ?? null;
+}
+
 export async function checkLatestGitHubRelease(
   currentVersion: string,
   fetchRelease: FetchRelease,
@@ -138,7 +178,8 @@ export async function checkLatestGitHubRelease(
 ): Promise<GitHubReleaseCheckResult> {
   const current = semver.valid(currentVersion);
   if (!current) throw new Error("invalid-current-version");
-  const response = await fetchRelease(LATEST_RELEASE, {
+  const trial = target?.distribution === "trial";
+  const response = await fetchRelease(trial ? TRIAL_RELEASES : LATEST_RELEASE, {
     credentials: "omit",
     headers: { accept: "application/vnd.github+json" },
     redirect: "error",
@@ -152,13 +193,18 @@ export async function checkLatestGitHubRelease(
     void response.body?.cancel().catch(() => undefined);
     throw new Error("release-check-failed");
   }
-  const release = await readBoundedJson(response, MAX_METADATA_BYTES);
+  const value = await readBoundedJson(response, trial ? MAX_TRIAL_METADATA_BYTES : MAX_METADATA_BYTES);
+  const release = trial ? findTrialRelease(value) : value;
+  if (trial && release === null) return { kind: "not-published" };
   if (!isRecord(release)) throw new Error("invalid-release");
   const { tag_name: tag, draft, prerelease } = release;
-  if (draft !== false || prerelease !== false || typeof tag !== "string" || !STABLE_TAG.test(tag)) {
+  if (
+    typeof tag !== "string" ||
+    (!trial && (draft !== false || prerelease !== false || !STABLE_TAG.test(tag)))
+  ) {
     throw new Error("invalid-release");
   }
-  const version = semver.valid(tag);
+  const version = trial ? getTrialVersion(release) : semver.valid(tag);
   if (!version) throw new Error("invalid-release-version");
   if (!semver.gt(version, current)) return { kind: "up-to-date" };
   const title =

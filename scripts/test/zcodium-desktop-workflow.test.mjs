@@ -19,7 +19,7 @@ async function workflow() {
 test("release workflow is owner-dispatched only and publishes no GitHub Release", async () => {
   const value = await workflow();
   assert.deepEqual(Object.keys(value.on), ["workflow_dispatch"]);
-  assert.deepEqual(Object.keys(value.on.workflow_dispatch.inputs), ["version", "source_sha"]);
+  assert.deepEqual(Object.keys(value.on.workflow_dispatch.inputs), ["release_mode", "version", "source_sha"]);
   assert.deepEqual(value.permissions, { contents: "read" });
   const guard = value.jobs.prepare.steps[0].run;
   assert.match(guard, /GITHUB_ACTOR.*REPOSITORY_OWNER/u);
@@ -145,4 +145,29 @@ test("the release gate binds the version to committed metadata, commit, stable r
   }
   assert.throws(() => assetLayout("4.1.0", "linux", "x64"), /unsupported/u);
   assert.throws(() => assetLayout("../4.1.0", "win", "x64"), /unsupported/u);
+});
+
+test("certificate-free trial is a manual, explicit mode and does not access signing credentials", async () => {
+  const { on, jobs } = await workflow();
+  const input = on.workflow_dispatch.inputs.release_mode;
+  assert.equal(input.default, "signed");
+  assert.deepEqual(input.options, ["signed", "trial"]);
+  const steps = jobs.package.steps;
+  const secretSteps = steps.filter((step) => Object.values(step.env ?? {}).some((v) => v.includes("secrets.")));
+  assert.equal(secretSteps.length, 3);
+  for (const step of secretSteps) assert.match(step.if, /release_mode == 'signed'/u);
+  const trialSteps = steps.filter((step) => step.if?.includes("release_mode == 'trial'"));
+  assert.equal(trialSteps.length, 2);
+  for (const step of trialSteps) {
+    assert.equal(step.env, undefined);
+    assert.doesNotMatch(step.run, /notarytool|quitAndInstall|--publish always/u);
+  }
+  assert.match(trialSteps[0].run, /NotSigned/u);
+  assert.match(trialSteps[1].run, /Signature=adhoc/u);
+  assert.equal(assetLayout("4.1.0", "win", "arm64", "trial").installer, "ZCodium-Trial-4.1.0-win-arm64.exe");
+  assert.throws(() => assetLayout("4.1.0", "win", "arm64", "unsigned"), /invalid-release-mode/u);
+  const record = (tag_name, prerelease) => ({ tag_name, prerelease, draft: false });
+  validateReleaseOrder("4.1.0", [record("v9.0.0", false), record("trial-v4.0.9", true)], "trial");
+  validateReleaseOrder("4.1.0", [record("trial-v4.1.0", true)]);
+  assert.throws(() => validateReleaseOrder("4.1.0", [record("trial-v4.1.0", true)], "trial"), /trial-versions/u);
 });

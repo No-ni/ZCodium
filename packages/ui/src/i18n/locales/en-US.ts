@@ -2920,6 +2920,10 @@ const enUS: Record<string, string> = {
   "updateDialog.autoDownloadAndInstall": "Automatically download and install updates next time",
   "updateDialog.downloadingAction": "Downloading",
   "updateDialog.downloadProgress": "Download progress",
+  "updateDialog.downloadTrial": "Download trial package",
+  "updateDialog.revealTrialInstaller": "Show in File Manager",
+  "updateDialog.trialSafetyNotice":
+    "This trial installer has no system-trusted publisher signature. ZCodium only locates the verified file; your operating system may block installation.",
   "updateDialog.restartToUpdate": "Restart to update",
   "updateDialog.skipVersion": "Skip this version",
   "updateDialog.backgroundDownload": "Download in background",

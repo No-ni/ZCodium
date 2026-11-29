@@ -81,6 +81,7 @@ import {
   ZCODE_PRODUCT_FLAVOR,
   ZCODE_AUTO_UPDATE_ENABLED,
   ZCODIUM_UPDATE_ORIGIN,
+  ZCODIUM_CERTIFICATE_FREE_TRIAL,
   DEFAULT_ZCODE_ENDPOINT_ORIGIN,
   DEFAULT_LOCALE,
   TEST_ZCODE_ENDPOINT_ORIGIN,
@@ -2443,15 +2444,17 @@ app.whenReady().then(async () => {
     logger.warn("[embedded-browser-permission] policy bootstrap failed:", error);
   }
 
-  await hydratePendingPostUpdateReleaseNotes(mainSettingService);
+  if (!ZCODIUM_CERTIFICATE_FREE_TRIAL) await hydratePendingPostUpdateReleaseNotes(mainSettingService);
   logWindowsBundledRuntimeIntegrityDiagnostic();
 
   // 启动自动更新检查（后台执行，不阻塞主界面）
-  // 正式包默认读自家 GitHub。显式自有源继续服从原构建开关，Preview 不访问任何正式更新源。
+  // 正式包默认查正式发布；仅专门构建的 Preview 试用包进入隔离的试用更新源。
   void initAutoUpdater({
     enabled:
-      ZCODE_PRODUCT_FLAVOR === "production" &&
-      (ZCODIUM_UPDATE_ORIGIN ? ZCODE_AUTO_UPDATE_ENABLED : ZCODE_ENV === "production"),
+      ZCODIUM_CERTIFICATE_FREE_TRIAL
+        ? app.isPackaged
+        : ZCODE_PRODUCT_FLAVOR === "production" &&
+          (ZCODIUM_UPDATE_ORIGIN ? ZCODE_AUTO_UPDATE_ENABLED : ZCODE_ENV === "production"),
     showUpdateStatusWindow: openUpdateStatusWindow,
     onBeforeQuitAndInstall: async () => {
       notifyStabilityLifecycle("update_install");
@@ -2460,7 +2463,7 @@ app.whenReady().then(async () => {
         await prepareWindowsProcessesForUpdateInstall();
       }
     },
-    settingService: mainSettingService,
+    settingService: ZCODIUM_CERTIFICATE_FREE_TRIAL ? undefined : mainSettingService,
     locale: currentApplicationLocale,
     updateFeedSource: resolveUpdateFeedSourceFromStartupConfig({
       argv: process.argv,

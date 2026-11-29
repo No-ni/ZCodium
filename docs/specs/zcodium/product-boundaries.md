@@ -5,12 +5,12 @@
 | 定制 | 与官方的差异 | 细节 |
 | --- | --- | --- |
 | 品牌与桌面安装 | 使用 ZCodium 自有 Logo（空白会话使用珊瑚单色轮廓）、名称和帮助链接；正式、Preview、开发身份隔离。不改第三方标识与协议字段。仅产 Windows exe、macOS dmg，不捆绑 Linux 安装包或远端运行资源。 | [桌面身份定义](../../../packages/desktop/scripts/desktop-product-identity.mjs)、[发行手册](upstream-and-release.md) |
-| 自有版本与发行 | 应用版本独立于上游基线，正式桌面在本仓 GitHub Actions 按明确授权手动构建；Repo 推送、tag 和 PR 不触发打包，工作流不自动发布。 | [发行手册](upstream-and-release.md#zcodium-版本号) |
+| 自有版本与发行 | 应用版本独立于上游基线，正式桌面在本仓 GitHub Actions 按明确授权手动构建；Repo 推送、tag 和 PR 不触发打包，工作流不自动发布。免证书试用是手动选择的独立 Preview 产物，不冒充签名正式包。 | [发行手册](upstream-and-release.md#zcodium-版本号) |
 | 数据根与旧数据 | 默认业务数据写入 `.zcodium`，不回落到官方目录。不自动迁移旧会话、配置、凭据或 Bot 绑定；保留项目级 `.zcode` 发现兼容；指向本机数据的说明和工具文案跟随自有根。Windows 旧卸载器保护同时识别当前和旧品牌的数据目录。覆盖安装前由用户另行决定如何接续真实数据。 | [网络与数据根](network-and-storage.md) |
 | 隐私与官方云 | 不装配官方遥测、崩溃采集或后台采样、埋点，不自动上传数据。保留安全本地日志；OTLP 仅在显式启用并配置自建接收端时导出。不依赖官方账号、OAuth、公告、套餐额度、分享上传、MCP 凭证、同步、客户端配置、官方中继或更新源。用户配置的 Provider、Bot 和普通 MCP OAuth 不受此限制。 | [网络与数据根](network-and-storage.md) |
 | 官方只读资源 | 预装工具默认从官方 CDN 后台准备，尊重已保存的自动预装开关；内置官方插件保留已打包图标，补齐已发布的官方 PNG。不恢复账号、上报或官方更新。 | [官方只读资源](network-and-storage.md#官方只读资源) |
 | 官方插件市场 | 「公开」默认接 ZCode 官方目录；打开市场按现有节流刷新，离线仍读本地目录。只在明确安装或更新时获取校验 ZIP，内置插件不被同名远端条目替换，不默认添加其他市场。 | [官方插件市场](network-and-storage.md#官方插件市场) |
-| 自有更新 | Windows/macOS 正式桌面默认检查 No-ni/ZCodium 的最新正式 Release，在应用内显示说明并下载符合条件的本机安装包。可沿用自动下载偏好；下载后由用户决定何时安装。GitHub 路径不提供预览、强更或官方回退；显式自有清单保持独立。 | [网络与数据根](network-and-storage.md#自有更新) |
+| 自有更新 | Windows/macOS 正式桌面默认检查 No-ni/ZCodium 的最新正式 Release，在应用内显示说明并下载符合条件的本机安装包。可沿用自动下载偏好；下载后由用户决定何时安装。正式更新不读取 GitHub 预发行，不提供强更或官方回退；显式自有清单保持独立。免证书试用包只读自身试用发布、手动下载校验并定位文件，不由应用启动安装器。 | [网络与数据根](network-and-storage.md#自有更新) |
 | 渠道请求压缩 | 默认自动，只对登记的两个自建 API Base URL 使用 Zstd；手动选项优先。Brotli 415 降为 Gzip，Zstd 415 降为不压缩，最多用同一正文重发一次。 | [渠道配置](provider-and-settings.md#渠道请求压缩) |
 | 模型缓存和 Responses 续接 | Chat、Responses 默认发原生会话缓存键，Messages 默认用原生缓存标记。官方 OpenAI Responses 主对话默认保存响应、取得有效 ID 才增量续接；可关闭，自定义兼容渠道默认无状态。 | [渠道配置](provider-and-settings.md#缓存与-responses-续接) |
 | 会话请求记录 | 会话顶栏以纯图标打开独立侧页，圆角卡片按当前会话的实际模型出站展示渠道名称、体积、实际压缩编码、缓存命中率与时延（首字按首个有效输出计，发送只计客户端可观测边界），标识标题生成和记忆总结，重发独立成行；不复用调用轨迹，只保留元数据。 | [会话请求记录](model-request-records.md) |

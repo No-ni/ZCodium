@@ -59,6 +59,12 @@ corepack pnpm --dir apps/zcode-cli exec vitest run packages/adapters/tests/respo
 
 macOS 的本地签名诊断工具默认检查 `/Applications/ZCodium.app` 与 `~/.zcodium/computer-use` 下的独立 Helper；可显式指定路径。Helper bundle 仍用其组件名 `ZCode Computer Use.app`。诊断不安装或迁移数据。
 
+### 免证书试用构建
+
+与正式版分开。确认为「发版（免证书试用）」后，仍从受保护默认分支手动运行 Desktop Release Build，输入同样的版本和 SHA，另选 `release_mode=trial`（默认 `signed`）。试用 job 不读取签名 secret；Windows 输出未签名 NSIS exe，macOS 为应用做临时（ad-hoc）签名以检查包体完整性，输出未公证 DMG。两者都不具有系统认可的发布者身份，系统可能阻止安装；不改变系统拦截或要求用户绕过。仍须复核许可证材料，按实际平台验收安装，不能用来源证明替代系统签名。
+
+核对 `desktop-trial-*` Artifacts、SHA-256、GitHub 来源证明与 Preview 安装身份。只有另行获准才把同次构建的平台包和清单附到 **Pre-release** `trial-vX.Y.Z`，不能标为正式 Latest；试用附件形如 `ZCodium-Trial-X.Y.Z-win-x64.exe`、`ZCodium-Trial-X.Y.Z-mac-arm64.dmg`，清单增加 `"distribution": "trial"`。禁止混用正式资格、tag 或资产；两个序列各自递增。下载安装第一版试用包后，后续只在试用包内收取试用更新并定位文件，用户自己安装，不覆盖正式身份。参见[试用更新](network-and-storage.md#免证书试用更新)。
+
 ## GitHub 应用内更新资产
 
 1. 核对应用版本、所发 tag `vX.Y.Z` 和包体来自同一构建版本；每个要支持的目标单独准备正式 `ZCodium-X.Y.Z-win-{x64,arm64}.exe` 或 `ZCodium-X.Y.Z-mac-{x64,arm64}.dmg`。Windows 先完成 Authenticode 签名，再针对最终文件生成清单；不发布 Linux 包或 macOS 更新 ZIP。

@@ -11,6 +11,7 @@ const LINUX_SUDO_PROBE_TIMEOUT_MS = 3_000;
 import {
   DEFAULT_LOCALE,
   ZCODIUM_UPDATE_ORIGIN,
+  ZCODIUM_CERTIFICATE_FREE_TRIAL,
   ZCODE_ENV,
   ZCODE_PRODUCT_FLAVOR,
   PlatformChannels,
@@ -32,7 +33,8 @@ import {
 } from "./github-release-check/index.js";
 import {
   configureGitHubUpdateProvider,
-  GitHubDmgUpdater,
+  GitHubManualFileUpdater,
+  retainGitHubDownloadSafetyMark,
   verifyGitHubUpdateFile,
 } from "./github-release-check/provider.js";
 import { verifyWindowsAuthenticodeSignature } from "../../scripts/powershell-command.mjs";
@@ -390,10 +392,18 @@ function isReadyUpdateCurrentTarget(): boolean {
 function getDefaultGitHubUpdateTarget() {
   return app.isPackaged &&
     ZCODE_ENV === "production" &&
-    ZCODE_PRODUCT_FLAVOR === "production" &&
+    (ZCODE_PRODUCT_FLAVOR === "production" || ZCODIUM_CERTIFICATE_FREE_TRIAL) &&
     !ZCODIUM_UPDATE_ORIGIN
-    ? resolveGitHubUpdateTarget(process.platform, process.arch)
+    ? resolveGitHubUpdateTarget(
+        process.platform,
+        process.arch,
+        ZCODIUM_CERTIFICATE_FREE_TRIAL ? "trial" : undefined,
+      )
     : null;
+}
+
+function isGitHubTrial(): boolean {
+  return usingGitHubRelease && ZCODIUM_CERTIFICATE_FREE_TRIAL;
 }
 
 function githubPresentation(version: string | null | undefined): {
@@ -404,10 +414,13 @@ function githubPresentation(version: string | null | undefined): {
   return {
     githubRelease: {
       releaseUrl: offer.url,
+      ...(isGitHubTrial() ? { trial: true } : {}),
       delivery: offer.asset
-        ? process.platform === "darwin"
-          ? "disk-image"
-          : "installer"
+        ? isGitHubTrial()
+          ? "manual-file"
+          : process.platform === "darwin"
+            ? "disk-image"
+            : "installer"
         : "release-page",
     },
   };
@@ -557,6 +570,11 @@ async function confirmLinuxPackageAuthorization(): Promise<boolean> {
 }
 
 async function quitAndInstallUpdate(rejectUnavailable = false, showLinuxAuthorization = true) {
+  // 即使旧入口被误调，试用包也不能进入 NSIS、退出屏障或自动执行路径。
+  if (isGitHubTrial()) {
+    if (rejectUnavailable) throw new Error(getGitHubUpdateErrorMessage());
+    return;
+  }
   if (quitAndInstallState !== "idle") {
     logger.info("[auto-update] quitAndInstall already in flight");
     return;
@@ -736,7 +754,8 @@ function getMenuItemLabel(state: AutoUpdaterMenuState): string {
     case "update-downloaded":
       return formatDesktopMenuMessage(
         menuLocale,
-        state.githubRelease?.delivery === "disk-image"
+        state.githubRelease?.delivery === "disk-image" ||
+          state.githubRelease?.delivery === "manual-file"
           ? desktopMenuMessageIds.helpUpdateAvailableVersion
           : desktopMenuMessageIds.helpRestartToUpdate,
         { version: state.version },
@@ -1189,6 +1208,7 @@ function clearReadyUpdateState() {
 }
 
 function clearPersistedPostUpdateReleaseNotesForVersion(version: string, reason: string) {
+  if (isGitHubTrial()) return;
   if (pendingPostUpdateReleaseNotes?.version === version) {
     pendingPostUpdateReleaseNotes = null;
     deliveredPostUpdateReleaseNotesWebContentsId = null;
@@ -1483,7 +1503,7 @@ function publishDownloadedUpdate(info: UpdateDownloadedInfoLike): void {
     void quitAndInstallUpdate(false, false);
   }
 
-  if (autoUpdaterSettingService) {
+  if (autoUpdaterSettingService && !isGitHubTrial()) {
     const releaseNotesPayload = readyUpdateReleaseNotes;
     const persistTask = releaseNotesPayload?.markdown
       ? persistPendingPostUpdateReleaseNotes(
@@ -1507,7 +1527,7 @@ function publishDownloadedUpdate(info: UpdateDownloadedInfoLike): void {
 }
 
 export function downloadAvailableUpdate(reason = "renderer") {
-  if (isUpdateTargetLocked()) return;
+  if (isUpdateTargetLocked() || (isGitHubTrial() && reason !== "renderer")) return;
   if (usingGitHubRelease && checkForUpdatesInFlight && reason === "renderer") return;
   if (autoUpdaterDisabledForProductFlavor || !canUseAutoUpdaterInCurrentRuntime()) {
     logger.info(`[auto-update] skip ${reason} download: not packaged`);
@@ -1578,10 +1598,15 @@ export function downloadAvailableUpdate(reason = "renderer") {
           !file ||
           !asset ||
           !(await verifyGitHubUpdateFile(file, asset)) ||
-          (process.platform === "win32" && (await verifyWindowsAuthenticodeSignature(file)))
+          (!isGitHubTrial() && process.platform === "win32" &&
+            (await verifyWindowsAuthenticodeSignature(file)))
         )
           throw new Error("github-update-download-invalid");
         if (downloadCancellationToken !== cancellationToken || cancellationToken.cancelled) return;
+        if (isGitHubTrial()) {
+          await markTrialDownload(file);
+          if (downloadCancellationToken !== cancellationToken || cancellationToken.cancelled) return;
+        }
         readyGitHubFile = file;
       }
       pendingDownloadedUpdate = null;
@@ -1617,6 +1642,7 @@ export function applyGitHubAutoDownloadPreference(enabled: boolean) {
   if (
     enabled &&
     usingGitHubRelease &&
+    !isGitHubTrial() &&
     !checkForUpdatesInFlight &&
     githubReleaseOffer?.asset &&
     !githubAutoDownloadAttempts.has(githubReleaseOffer.version)
@@ -1866,7 +1892,12 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
   }
   if (!canUseAutoUpdaterInCurrentRuntime()) return;
   usingGitHubRelease = githubTarget !== null;
-  if (githubTarget?.platform === "mac") autoUpdater = new GitHubDmgUpdater();
+  if (githubTarget && (githubTarget.platform === "mac" || githubTarget.distribution === "trial")) {
+    autoUpdater = new GitHubManualFileUpdater(
+      githubTarget.platform === "mac" ? "dmg" : "exe",
+      githubTarget.distribution,
+    );
+  }
   autoUpdaterDisabledForProductFlavor = false;
   showUpdateStatusWindow = options.showUpdateStatusWindow;
 
@@ -2056,7 +2087,8 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
       }
 
       if (usingGitHubRelease && manualCheckWebContentsId !== null) showUpdateStatusWindow?.();
-      const autoDownload = await shouldAutoDownloadAndInstallUpdates(options.settingService);
+      const autoDownload =
+        !isGitHubTrial() && (await shouldAutoDownloadAndInstallUpdates(options.settingService));
       if (isUpdateTargetLocked()) return;
       if (
         autoDownload &&
@@ -2203,8 +2235,8 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
   ipcMain.handle(PlatformChannels.QuitAndInstallUpdate, () =>
     // renderer 只有在 IPC reject 时才知道安装器没有接管。ready 失效或
     // 退出准备失败不能返回成功 ACK，否则“重启以更新”会永久保持 pending。
-    usingGitHubRelease && process.platform === "darwin"
-      ? openDownloadedGitHubDmg()
+    usingGitHubRelease && (process.platform === "darwin" || isGitHubTrial())
+      ? handOffDownloadedGitHubFile()
       : quitAndInstallUpdate(true),
   );
   ipcMain.on(PlatformChannels.QuitAndInstallUpdate, () => {
@@ -2395,7 +2427,14 @@ function invalidateDownloadedGitHubOffer(offer: GitHubReleaseOffer): void {
   );
 }
 
-async function openDownloadedGitHubDmg(): Promise<void> {
+async function markTrialDownload(file: string): Promise<void> {
+  if (process.platform !== "darwin" && process.platform !== "win32") {
+    throw new Error("github-trial-platform-unsupported");
+  }
+  await retainGitHubDownloadSafetyMark(file, process.platform);
+}
+
+async function handOffDownloadedGitHubFile(): Promise<void> {
   const offer = githubReleaseOffer;
   const file = readyGitHubFile;
   if (isUpdateTargetLocked() || !isReadyUpdateCurrentTarget() || !offer?.asset || !file) {
@@ -2407,18 +2446,23 @@ async function openDownloadedGitHubDmg(): Promise<void> {
       invalidateDownloadedGitHubOffer(offer);
       throw new Error(getGitHubUpdateErrorMessage());
     }
-    // Electron 写入的缓存不经过浏览器下载代理，显式保留 macOS 对网络安装包的隔离检查。
-    await execFileAsync("/usr/bin/xattr", [
-      "-w",
-      "com.apple.quarantine",
-      `0081;${Math.floor(Date.now() / 1000).toString(16)};ZCodium;`,
-      file,
-    ]);
+    if (isGitHubTrial()) {
+      try {
+        await markTrialDownload(file);
+      } catch {
+        invalidateDownloadedGitHubOffer(offer);
+        throw new Error(getGitHubUpdateErrorMessage());
+      }
+      // 试用只定位，不启动 EXE、不挂载 DMG。用户和操作系统独立决定是否安装。
+      shell.showItemInFolder(file);
+      return;
+    }
+    await retainGitHubDownloadSafetyMark(file, "darwin");
     if (await shell.openPath(file)) throw new Error(getGitHubUpdateErrorMessage());
   } catch {
     throw new Error(getGitHubUpdateErrorMessage());
   } finally {
-    // 打开磁盘映像不等于安装，也不能走退出屏障或触发自动重启。
+    // 定位文件或打开正式磁盘映像都不能走退出屏障或触发自动重启。
     quitAndInstallState = "idle";
   }
 }

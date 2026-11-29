@@ -2702,6 +2702,10 @@ const zhCN: Record<string, string> = {
   "updateDialog.autoDownloadAndInstall": "以后自动下载并安装更新",
   "updateDialog.downloadingAction": "下载中",
   "updateDialog.downloadProgress": "下载进度",
+  "updateDialog.downloadTrial": "下载试用包",
+  "updateDialog.revealTrialInstaller": "在文件管理器中显示",
+  "updateDialog.trialSafetyNotice":
+    "试用包没有系统信任的发布签名。ZCodium 只定位已校验的安装包，不会启动安装；系统可能阻止安装。",
   "updateDialog.restartToUpdate": "重启以更新",
   "updateDialog.skipVersion": "跳过此版本",
   "updateDialog.backgroundDownload": "后台下载",

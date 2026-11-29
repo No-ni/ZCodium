@@ -15,4 +15,6 @@ ZCodium 是基于 [ZCode](https://github.com/zai-org/ZCode) 源码维护的独�
 
 正式安装包只从 [本仓库 Releases](https://github.com/No-ni/ZCodium/releases) 下载。从 `4.1.0` 起，正式包按本仓库的手动 GitHub Actions 流程构建；发布时附构建记录和 SHA-256 校验信息。可用 GitHub CLI 核对文件的构建来源：`gh attestation verify <安装包> --repo No-ni/ZCodium`。
 
+免证书试用包与签名正式版分开发行；试用包可在应用内下载更新，但不会替你启动安装。详见[试用构建](docs/specs/zcodium/upstream-and-release.md#免证书试用构建)。
+
 更多说明：[完整定制总表](docs/specs/zcodium/product-boundaries.md) · [自托管部署](docs/specs/zcodium/self-hosted-setup.md) · [维护状态](docs/specs/zcodium/maintenance.md) · [发行手册](docs/specs/zcodium/upstream-and-release.md)

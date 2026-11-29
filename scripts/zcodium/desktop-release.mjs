@@ -49,7 +49,13 @@ export function validateReleaseRequest({
     throw new Error("local-agent-instructions-are-still-tracked");
 }
 
-export function validateReleaseOrder(version, releases) {
+function requireReleaseMode(value) {
+  if (value !== "signed" && value !== "trial") throw new Error("invalid-release-mode");
+  return value;
+}
+
+export function validateReleaseOrder(version, releases, mode = "signed") {
+  const trial = requireReleaseMode(mode) === "trial";
   const candidate = parseStable(version);
   if (!candidate || !Array.isArray(releases)) throw new Error("invalid-release-metadata");
   for (const release of releases) {
@@ -60,10 +66,15 @@ export function validateReleaseOrder(version, releases) {
       typeof release.tag_name !== "string"
     )
       throw new Error("invalid-release-metadata");
-    if (release.draft || release.prerelease) continue;
-    const published = parseStable(release.tag_name.replace(/^v/u, ""));
+    if (release.draft || release.prerelease !== trial) continue;
+    if (trial && !release.tag_name.startsWith("trial-v")) continue;
+    const published = parseStable(
+      trial ? release.tag_name.slice("trial-v".length) : release.tag_name.replace(/^v/u, ""),
+    );
     if (published && compareStable(candidate, published) <= 0) {
-      throw new Error("release-version-is-not-newer-than-all-published-stable-versions");
+      throw new Error(trial
+        ? "release-version-is-not-newer-than-all-published-trial-versions"
+        : "release-version-is-not-newer-than-all-published-stable-versions");
     }
   }
 }
@@ -82,7 +93,8 @@ export function parseReleaseToolchain(mise, pkg) {
   return { nodeVersion, pnpmVersion };
 }
 
-export function assetLayout(version, platform, arch) {
+export function assetLayout(version, platform, arch, mode = "signed") {
+  const trial = requireReleaseMode(mode) === "trial";
   if (
     !parseStable(version) ||
     !["win", "mac"].includes(platform) ||
@@ -91,7 +103,7 @@ export function assetLayout(version, platform, arch) {
     throw new Error("unsupported-release-target");
   }
   const target = platform + "-" + arch;
-  const stem = "ZCodium-" + version + "-" + target;
+  const stem = (trial ? "ZCodium-Trial-" : "ZCodium-") + version + "-" + target;
   return {
     target,
     installer: stem + (platform === "win" ? ".exe" : ".dmg"),
@@ -117,6 +129,7 @@ function requireWorkflow() {
 
 async function gate() {
   requireWorkflow();
+  const mode = requireReleaseMode(process.env.RELEASE_MODE);
   const version = process.env.RELEASE_VERSION;
   const sha = process.env.RELEASE_SOURCE_SHA;
   if (!process.env.GITHUB_TOKEN || !process.env.GITHUB_OUTPUT || process.env.GITHUB_SHA !== sha) {
@@ -153,7 +166,7 @@ async function gate() {
     );
     if (!response.ok) throw new Error("could-not-verify-published-release-order");
     const records = await response.json();
-    validateReleaseOrder(version, records);
+    validateReleaseOrder(version, records, mode);
     if (records.length < 100) {
       await appendFile(
         process.env.GITHUB_OUTPUT,
@@ -173,6 +186,7 @@ async function fileSha256(path) {
 
 async function collect() {
   requireWorkflow();
+  const mode = requireReleaseMode(process.env.RELEASE_MODE);
   const version = process.env.RELEASE_VERSION;
   const sha = process.env.RELEASE_SOURCE_SHA;
   const platform = process.env.ZCODE_TARGET_OS;
@@ -181,6 +195,7 @@ async function collect() {
     version,
     platform,
     arch,
+    mode,
   );
   if (
     sha !== process.env.GITHUB_SHA ||
@@ -200,12 +215,13 @@ async function collect() {
   );
   if (
     meta.appVersion !== version ||
+    (meta.certificateFreeTrial === true) !== (mode === "trial") ||
     !/^[0-9a-f]{8,40}$/u.test(meta.buildCommitId ?? "") ||
     !sha.startsWith(meta.buildCommitId)
   ) {
     throw new Error("release-build-metadata-does-not-match");
   }
-  if (!(await lstat(output)).isFile()) throw new Error("missing-final-signed-installer");
+  if (!(await lstat(output)).isFile()) throw new Error("missing-final-release-installer");
   const stageRoot = join(root, "dist", "desktop-release");
   await mkdir(stageRoot, { recursive: true });
   const stage = join(stageRoot, target);
@@ -223,6 +239,7 @@ async function collect() {
         version,
         platform,
         arch,
+        releaseMode: mode,
         sourceCommit: sha,
         workflowRun:
           "https://github.com/" + repository + "/actions/runs/" + process.env.GITHUB_RUN_ID,

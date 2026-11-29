@@ -1,10 +1,16 @@
 name: Desktop Release Build
-run-name: Desktop release build • ${{ inputs.version }} • ${{ inputs.source_sha }}
+run-name: Desktop ${{ inputs.release_mode }} build • ${{ inputs.version }} • ${{ inputs.source_sha }}
 
 # 发布授权后才手动启动；push、PR、tag、Release 和定时均不触发。
 on:
   workflow_dispatch:
     inputs:
+      release_mode:
+        description: Signed release or certificate-free trial
+        required: true
+        default: signed
+        type: choice
+        options: [signed, trial]
       version:
         description: Exact stable app version (X.Y.Z; no v prefix)
         required: true
@@ -26,6 +32,7 @@ env:
   ZCODE_ENV: production
   ZCODIUM_UPDATE_ORIGIN: ""
   ZCODE_AUTO_UPDATE: "0"
+  RELEASE_MODE: ${{ inputs.release_mode }}
   RELEASE_VERSION: ${{ inputs.version }}
   RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
   ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
@@ -89,7 +96,7 @@ jobs:
           node --input-type=module -e 'import { readVerifiedNotices } from "./scripts/third-party-notices.mjs"; await readVerifiedNotices();'
 
   package:
-    name: Sign and package ${{ matrix.platform }} ${{ matrix.arch }}
+    name: Package ${{ inputs.release_mode }} ${{ matrix.platform }} ${{ matrix.arch }}
     needs: [prepare, checks]
     strategy:
       fail-fast: false
@@ -115,6 +122,8 @@ jobs:
       ZCODE_TARGET_OS: ${{ matrix.platform }}
       ZCODE_TARGET_ARCH: ${{ matrix.arch }}
       ZCODE_DESKTOP_DIST_DIR: dist-ci
+      ZCODIUM_CERTIFICATE_FREE_TRIAL: ${{ inputs.release_mode == 'trial' && '1' || '0' }}
+      ZCODE_PREVIEW_IDENTITY: ${{ inputs.release_mode == 'trial' && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -130,7 +139,7 @@ jobs:
           pnpm prepare:desktop-runtime
           pnpm --filter @zcode/desktop build:no-runtime-assets
       - name: Package and sign Windows with the release certificate
-        if: matrix.platform == 'win'
+        if: inputs.release_mode == 'signed' && matrix.platform == 'win'
         shell: pwsh
         env:
           ZCODIUM_REQUIRE_RELEASE_SIGNING: "1"
@@ -153,7 +162,7 @@ jobs:
             }
           }
       - name: Package and sign macOS with Developer ID
-        if: matrix.platform == 'mac'
+        if: inputs.release_mode == 'signed' && matrix.platform == 'mac'
         shell: bash
         env:
           ZCODIUM_REQUIRE_RELEASE_SIGNING: "1"
@@ -184,7 +193,7 @@ jobs:
           if [[ "$ZCODE_TARGET_ARCH" = arm64 ]]; then expected_arch=arm64; fi
           test "$(/usr/bin/lipo -archs "$app/Contents/MacOS/ZCodium")" = "$expected_arch"
       - name: Notarize and staple macOS disk image
-        if: matrix.platform == 'mac'
+        if: inputs.release_mode == 'signed' && matrix.platform == 'mac'
         shell: bash
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -197,11 +206,34 @@ jobs:
           xcrun notarytool submit "$image" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
           xcrun stapler staple "$image"
           xcrun stapler validate "$image"
+      - name: Package Windows certificate-free trial
+        if: inputs.release_mode == 'trial' && matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          pnpm --filter @zcode/desktop bundle -- --os win --arch $env:ZCODE_TARGET_ARCH --skip-prepare --skip-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $file = "packages/desktop/dist-ci/ZCodium-Trial-$env:RELEASE_VERSION-win-$env:ZCODE_TARGET_ARCH.exe"
+          if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'NotSigned') {
+            throw 'Expected a separate unsigned Windows trial installer'
+          }
+      - name: Package macOS certificate-free trial
+        if: inputs.release_mode == 'trial' && matrix.platform == 'mac'
+        shell: bash
+        run: |
+          pnpm --filter @zcode/desktop bundle -- --os mac --arch "$ZCODE_TARGET_ARCH" --skip-prepare --skip-build
+          app_dir="packages/desktop/dist-ci/mac"
+          expected_arch=x86_64
+          if [ "$ZCODE_TARGET_ARCH" = arm64 ]; then app_dir="$app_dir-arm64"; expected_arch=arm64; fi
+          app="$app_dir/ZCodium Preview.app"
+          /usr/bin/codesign --verify --deep --strict "$app"
+          metadata="$(/usr/bin/codesign -dv --verbose=4 "$app" 2>&1)"
+          grep -qx 'Signature=adhoc' <<< "$metadata"
+          test "$(/usr/bin/lipo -archs "$app/Contents/MacOS/ZCodium Preview")" = "$expected_arch"
       - name: Collect the final installer, update manifest and checksums
         run: node scripts/zcodium/desktop-release.mjs collect
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          name: desktop-${{ inputs.release_mode == 'trial' && 'trial-' || '' }}${{ matrix.platform }}-${{ matrix.arch }}
           path: dist/desktop-release/${{ matrix.platform }}-${{ matrix.arch }}/
           if-no-files-found: error
           compression-level: 0
