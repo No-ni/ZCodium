@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -185,7 +185,7 @@ function readTaskIndexState(taskId: string): {
   title: string;
 } | null {
   // Node 当前内置 SQLite 只提供 DatabaseSync；E2E 每次只读一行并立即关闭句柄。
-  const database = new DatabaseSync(join(homedir(), ".zcode", "v2", "tasks-index.sqlite"), {
+  const database = new DatabaseSync(join(resolveE2EStorageRoot(), "v2", "tasks-index.sqlite"), {
     readOnly: true,
   });
   try {
@@ -202,7 +202,7 @@ function readTaskIndexState(taskId: string): {
 }
 
 function readCliSessionState(taskId: string) {
-  const database = new DatabaseSync(join(homedir(), ".zcode", "cli", "db", "db.sqlite"), {
+  const database = new DatabaseSync(join(resolveE2EStorageRoot(), "cli", "db", "db.sqlite"), {
     readOnly: true,
   });
   try {

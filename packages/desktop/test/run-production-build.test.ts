@@ -1,12 +1,11 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  assertDesktopMobileRemoteControlBuild,
   createDesktopProductionBuildPlan,
   resolveDesktopBuildCwd,
   resolveDesktopProductionCleanPaths,
 } from "../scripts/run-production-build.mjs";
-
-// Windows 上 normalize会把 /repo/ 前缀转成 E:\repo\，导致路径匹配失败
-const isWindows = process.platform === "win32";
 
 describe("createDesktopProductionBuildPlan", () => {
   it("应通过显式环境变量在各平台统一开启 production 构建", () => {
@@ -35,6 +34,11 @@ describe("createDesktopProductionBuildPlan", () => {
             NODE_ENV: "production",
           },
         },
+        {
+          command: "pnpm",
+          args: ["prepare:mobile-remote-control"],
+          env: { NODE_ENV: "production" },
+        },
       ],
     });
   });
@@ -43,19 +47,64 @@ describe("createDesktopProductionBuildPlan", () => {
     expect(resolveDesktopBuildCwd()).toMatch(/packages[\\/]desktop$/);
   });
 
-  (isWindows ? it.skip : it)("生产构建前应清理会进入 app.asar 的旧 out 产物但保留 metadata", () => {
-    expect(resolveDesktopProductionCleanPaths("/repo/packages/desktop")).toEqual([
-      "/repo/packages/desktop/out/main",
-      "/repo/packages/desktop/out/host",
-      "/repo/packages/desktop/out/preinstalled-tools",
-      "/repo/packages/desktop/out/preload",
-      "/repo/packages/desktop/out/renderer",
-      "/repo/packages/desktop/out/plugin-sandbox",
-      "/repo/packages/desktop/out/extension-host",
-      "/repo/packages/desktop/out/.main-build-ready",
-      "/repo/packages/desktop/out/.host-build-ready",
-      "/repo/packages/desktop/out/.preload-build-ready",
-      "/repo/packages/desktop/out/.extension-host-build-ready",
-    ]);
+  it("生产构建前应清理会进入 app.asar 的旧 out 产物但保留 metadata", () => {
+    expect(resolveDesktopProductionCleanPaths("/repo/packages/desktop")).toEqual(
+      [
+        "/repo/packages/desktop/out/main",
+        "/repo/packages/desktop/out/host",
+        "/repo/packages/desktop/out/preinstalled-tools",
+        "/repo/packages/desktop/out/preload",
+        "/repo/packages/desktop/out/renderer",
+        "/repo/packages/desktop/out/mobile-remote-control",
+        "/repo/packages/desktop/out/plugin-sandbox",
+        "/repo/packages/desktop/out/extension-host",
+        "/repo/packages/desktop/out/.main-build-ready",
+        "/repo/packages/desktop/out/.host-build-ready",
+        "/repo/packages/desktop/out/.preload-build-ready",
+        "/repo/packages/desktop/out/.extension-host-build-ready",
+      ].map((entry) => resolve(entry)),
+    );
+  });
+});
+
+describe("LAN mobile build artifact gate", () => {
+  const desktop = resolve("/fixture/desktop");
+  const html =
+    '<script type="module" crossorigin src="/assets/mobile.js"></script><link rel="modulepreload" href="/assets/bridge.js"><link rel="stylesheet" href="/assets/mobile.css">';
+  const readable = new Set(
+    ["assets/mobile.js", "assets/bridge.js", "assets/mobile.css"].map((entry) =>
+      resolve(desktop, "out/mobile-remote-control", entry),
+    ),
+  );
+  const fs = {
+    loadIndex: async () => html,
+    assetExists: async (file: string) => readable.has(file),
+  };
+  it("接受不依赖外站、资源齐备的手机入口", async () => {
+    await expect(assertDesktopMobileRemoteControlBuild(desktop, fs)).resolves.toBeUndefined();
+  });
+  it("拒绝旧的空壳输出、漏打的预加载脚本或错误部署 base", async () => {
+    for (const fixture of [
+      {
+        ...fs,
+        loadIndex: async () => {
+          throw new Error("missing");
+        },
+      },
+      { ...fs, loadIndex: async () => "<title>Empty</title>" },
+      {
+        ...fs,
+        loadIndex: async () => html.replace("/assets/mobile.js", "/remote/v4/assets/mobile.js"),
+      },
+      {
+        ...fs,
+        assetExists: async (file: string) =>
+          file !== resolve(desktop, "out/mobile-remote-control/assets/bridge.js"),
+      },
+    ]) {
+      await expect(assertDesktopMobileRemoteControlBuild(desktop, fixture)).rejects.toThrow(
+        "LAN mobile frontend",
+      );
+    }
   });
 });

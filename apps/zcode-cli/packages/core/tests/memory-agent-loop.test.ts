@@ -22,7 +22,7 @@ import {
 } from "../src/agent/message-history.js";
 import { DEFAULT_MODEL_REQUEST_MEDIA_BUDGET_BYTES } from "../src/runtime/helpers/media-budget.js";
 import type { ExecutableToolCall, ToolExecutionResult } from "../src/tool/types.js";
-import { createTestInputFormat } from "./test-runtime-model.js";
+import { createTestInputFormat, modelResultAsStream } from "./test-runtime-model.js";
 
 const modelSelection = {
   providerId: createModelProviderId("test"),
@@ -46,11 +46,18 @@ describe("runMemoryAgentLoop", () => {
     const executeToolCalls = vi.fn(async (calls: ExecutableToolCall[]) =>
       calls.map((call) => executionResult(call.id, call.name, "written")),
     );
-    const model = generateOnlyModel(async (request) => {
+    const model = streamOnlyModel(async (request) => {
       requests.push(request as MemoryAgentModelRequest);
       if (requests.length < 5) {
         return modelResult({
           text: `turn ${requests.length}`,
+          reasoning: [
+            {
+              type: "reasoning",
+              text: "read the source",
+              providerOptions: { anthropic: { signature: "example-signature" } },
+            },
+          ],
           toolCalls: [{ id: `read-${requests.length}`, name: "Read", input: {} }],
         });
       }
@@ -94,7 +101,14 @@ describe("runMemoryAgentLoop", () => {
     expect(requests[1]?.messages.slice(-2)).toEqual([
       expect.objectContaining({
         role: "assistant",
-        content: "turn 1",
+        content: [
+          {
+            type: "reasoning",
+            text: "read the source",
+            providerOptions: { anthropic: { signature: "example-signature" } },
+          },
+          { type: "text", text: "turn 1" },
+        ],
         toolCalls: [{ id: "read-1", name: "Read", input: {} }],
       }),
       expect.objectContaining({
@@ -111,6 +125,53 @@ describe("runMemoryAgentLoop", () => {
       expect.objectContaining({ role: "tool", toolCallId: "write-last", isError: false }),
     ]);
   });
+
+  it.each(["missing finish", "stream error", "cancelled"] as const)(
+    "does not apply a streamed memory tool call when the round is %s",
+    async (termination) => {
+      const abort = new AbortController();
+      const executeToolCalls = vi.fn(async () => []);
+      const model: Model = {
+        ...streamOnlyModel(async () => modelResult({})),
+        async *streamText() {
+          yield { type: "tool_input_start", id: "read", toolName: "Read" };
+          yield { type: "tool_input_delta", id: "read", delta: '{"file' };
+          yield { type: "tool_input_delta", id: "read", delta: '_path":"fact.md"}' };
+          yield { type: "tool_input_end", id: "read" };
+          yield { type: "tool_call", toolCall: { id: "read", name: "Read", input: {} } };
+          if (termination === "stream error") {
+            yield { type: "error", error: new Error("provider failed") };
+          } else if (termination === "cancelled") {
+            abort.abort(new Error("request cancelled"));
+            yield { type: "finish", finishReason: "stop", usage: {} };
+          }
+        },
+      };
+
+      await expect(
+        runMemoryAgentLoop({
+          abortSignal: abort.signal,
+          bashShellSelection: undefined,
+          entries: [],
+          executeToolCalls,
+          maxTurns: 2,
+          registry: noBatchNoticeRegistry,
+          renderRequest: passthroughRender([tool("Read", true, "none")]),
+          model,
+          rootDir: memoryRoot,
+          workingDirectory: "/workspace",
+          workspaceRoot: "/workspace",
+        }),
+      ).rejects.toThrow(
+        {
+          "missing finish": "ended without a finish event",
+          "stream error": "provider failed",
+          cancelled: "request cancelled",
+        }[termination],
+      );
+      expect(executeToolCalls).not.toHaveBeenCalled();
+    },
+  );
 
   it("applies media capability and budget projection on every model turn", async () => {
     const unsupportedVideo = {
@@ -134,7 +195,7 @@ describe("runMemoryAgentLoop", () => {
         modelContent: [unsupportedVideo, historicalImage],
       })),
     );
-    const model = generateOnlyModel(
+    const model = streamOnlyModel(
       async (request) => {
         requests.push(request);
         return requests.length === 1
@@ -191,7 +252,7 @@ describe("runMemoryAgentLoop", () => {
   it("returns the exact provider-visible denial text without invoking the executor", async () => {
     const executeToolCalls = vi.fn();
     const requests: ModelRequest[] = [];
-    const model = generateOnlyModel(async (request) => {
+    const model = streamOnlyModel(async (request) => {
       requests.push(request);
       if (requests.length === 1) {
         return modelResult({
@@ -247,7 +308,7 @@ describe("runMemoryAgentLoop", () => {
   it("returns the catalog-miss result before applying the Memory tool policy", async () => {
     const executeToolCalls = vi.fn();
     const requests: ModelRequest[] = [];
-    const model = generateOnlyModel(async (request) => {
+    const model = streamOnlyModel(async (request) => {
       requests.push(request);
       if (requests.length === 1) {
         return modelResult({
@@ -298,7 +359,7 @@ describe("runMemoryAgentLoop", () => {
     const executeToolCalls = vi.fn(async (calls: ExecutableToolCall[]) =>
       calls.map((call) => executionResult(call.id, call.name, "done")),
     );
-    const model = generateOnlyModel(async () => {
+    const model = streamOnlyModel(async () => {
       requestCount += 1;
       return modelResult({
         toolCalls: [
@@ -342,7 +403,7 @@ describe("runMemoryAgentLoop", () => {
     const executeToolCalls = vi.fn(async (calls: ExecutableToolCall[]) => [
       executionResult(calls[0]!.id, calls[0]!.name, "read"),
     ]);
-    const model = generateOnlyModel(async (request) => {
+    const model = streamOnlyModel(async (request) => {
       requests.push(request);
       return requests.length === 1
         ? modelResult({
@@ -379,7 +440,7 @@ describe("runMemoryAgentLoop", () => {
     const executeToolCalls = vi.fn(async (calls: ExecutableToolCall[]) =>
       calls.map((call) => executionResult(call.id, call.name, { notice: `${call.id} notice` })),
     );
-    const model = generateOnlyModel(async (request) =>
+    const model = streamOnlyModel(async (request) =>
       request.messages.length === 1
         ? modelResult({
             toolCalls: [
@@ -685,8 +746,8 @@ function tool(
   };
 }
 
-function generateOnlyModel(
-  generateText: (request: ModelRequest) => Promise<ModelResult>,
+function streamOnlyModel(
+  respond: (request: ModelRequest) => Promise<ModelResult>,
   properties: Partial<Model["properties"]> = {},
 ): Model {
   return {
@@ -710,9 +771,11 @@ function generateOnlyModel(
     bind() {
       return this;
     },
-    generateText,
-    streamText() {
-      throw new Error("memory agent loop must not stream");
+    async generateText() {
+      throw new Error("memory agent loop must stream");
+    },
+    async *streamText(request) {
+      yield* modelResultAsStream(await respond(request));
     },
   };
 }

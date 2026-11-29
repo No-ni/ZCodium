@@ -45,6 +45,7 @@ interface LegacyTestRegistryConfig extends AiSdkModelExecutionConfig {
 interface TestCreateModelOptions {
   readonly accountMode?: ZhipuAccountMode;
   readonly displayName?: string;
+  readonly providerName?: string;
   readonly providerId: string;
   readonly modelId: string;
   readonly optionSpecs?: RegistryModelConfig["optionSpecs"];
@@ -144,6 +145,7 @@ export class TestAiSdkModelAdapter extends ProductionAiSdkModelAdapter {
     return super.createModel({
       ...resolved,
       providerConfig: resolved.providerConfig,
+      providerName: options.providerName,
       modelConfig,
       ...(options.displayName ? { displayName: options.displayName } : {}),
       options: {

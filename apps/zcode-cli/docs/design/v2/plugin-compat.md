@@ -27,7 +27,7 @@ Official plugins are built as workspace packages, including
 but runtime plugin loading does not execute from those workspace paths and does
 not import plugin code into the ZCode app bundle. ZCode seeds first-party plugin
 files into the official plugin cache under
-`~/.zcode/cli/plugins/cache/zcode-plugins-official/...` and executes plugin MCP
+`~/.zcodium/cli/plugins/cache/zcode-plugins-official/...` and executes plugin MCP
 servers from that cache. Users only enable or disable each capability.
 
 The Android Emulator plugin P0 supports macOS and Windows only. Linux hosts are
@@ -97,7 +97,7 @@ flag, capability bit).
 ZCode stores plugin state under the CLI storage root:
 
 ```text
-~/.zcode/cli/plugins/
+~/.zcodium/cli/plugins/
   installed_plugins.json
   marketplaces/
     zcode-plugins-official/
@@ -198,7 +198,7 @@ existing plugin storage lock covers this preparation and the subsequent install.
 
 External Claude Marketplace sources use `.claude-plugin/marketplace.json` as
 their canonical manifest location. ZCode may normalize the fetched marketplace
-manifest into `~/.zcode/cli/plugins/marketplaces/{marketplace}/marketplace.json`
+manifest into `~/.zcodium/cli/plugins/marketplaces/{marketplace}/marketplace.json`
 for local bookkeeping, but add/update must read `.claude-plugin/marketplace.json`
 first and only use a root `marketplace.json` fallback for local legacy data.
 
@@ -288,19 +288,19 @@ The normal seeding layout is:
 
 ```text
 packages/android-emulator-plugin/
-  -> ~/.zcode/cli/plugins/cache/zcode-plugins-official/android-emulator/0.1.1/
+  -> ~/.zcodium/cli/plugins/cache/zcode-plugins-official/android-emulator/0.1.1/
 packages/ios-simulator-plugin/
-  -> ~/.zcode/cli/plugins/cache/zcode-plugins-official/ios-simulator/0.1.0/
+  -> ~/.zcodium/cli/plugins/cache/zcode-plugins-official/ios-simulator/0.1.0/
 packages/browser-use-plugin/
-  -> ~/.zcode/cli/plugins/cache/zcode-plugins-official/browser-use/0.3.0/
+  -> ~/.zcodium/cli/plugins/cache/zcode-plugins-official/browser-use/0.3.0/
 packages/document-skills-plugin/
-  -> ~/.zcode/cli/plugins/cache/zcode-plugins-official/document-skills/0.1.4/
+  -> ~/.zcodium/cli/plugins/cache/zcode-plugins-official/document-skills/0.1.4/
 packages/restore-legacy-sessions-plugin/
-  -> ~/.zcode/cli/plugins/cache/zcode-plugins-official/restore-legacy-sessions/0.1.0/
+  -> ~/.zcodium/cli/plugins/cache/zcode-plugins-official/restore-legacy-sessions/0.1.0/
 packages/skill-creator-plugin/
-  -> ~/.zcode/cli/plugins/cache/zcode-plugins-official/skill-creator/0.1.0/
+  -> ~/.zcodium/cli/plugins/cache/zcode-plugins-official/skill-creator/0.1.0/
 packages/zcode-guide-plugin/
-  -> ~/.zcode/cli/plugins/cache/zcode-plugins-official/zcode-guide/0.3.0/
+  -> ~/.zcodium/cli/plugins/cache/zcode-plugins-official/zcode-guide/0.3.0/
 ```
 
 `packages/bundled-skills/` is deliberately absent from this list: it is the CLI's
@@ -376,7 +376,7 @@ command launches the current ZCode executable through the hidden
 and call its exported `main()` function. In a SEA build this means the official
 plugin MCP servers run on the SEA-embedded Node.js runtime, but each server
 module is still loaded from
-`~/.zcode/cli/plugins/cache/zcode-plugins-official/...`.
+`~/.zcodium/cli/plugins/cache/zcode-plugins-official/...`.
 
 The CLI main entry dispatches `__zcode-plugin-host` before importing the Agent
 command runner or provider initialization. It retains environment sanitization,
@@ -694,7 +694,7 @@ may only be expanded in MCP secret sinks.
 ### 现状与问题
 
 敏感值（`userConfig[key].sensitive === true`）和普通值一起明文写在
-`plugins.options[id]` 里：user 层是 `~/.zcode/cli/config.json`，workspace 层是
+`plugins.options[id]` 里：user 层是 `~/.zcodium/cli/config.json`，workspace 层是
 `<workspace>/.zcode/config.json`（`bootstrap/src/plugins.ts` 的
 `resolvePluginConfigPath`）。
 
@@ -710,7 +710,7 @@ may only be expanded in MCP secret sinks.
 参数、环境变量或请求地址，已安装插件的身份不能把仓库输入变成用户授权。
 
 - 路径：`<cli storage root>/plugin-secrets.json`，即默认的
-  `~/.zcode/cli/plugin-secrets.json`。远程工作区的 CLI 在远端主机上，用它自己的文件。
+  `~/.zcodium/cli/plugin-secrets.json`。远程工作区的 CLI 在远端主机上，用它自己的文件。
   文件始终与插件存储目录 `plugins/` 同级：调用方覆盖插件存储目录时（测试、嵌入），
   文件跟着放在被覆盖目录的父目录里。
 - 写入：`atomicWritePrivateTextFile`（0600），在 `withFileLock` 内读改写。
@@ -728,7 +728,7 @@ may only be expanded in MCP secret sinks.
 ```
 
 - `<workspace root>` 是 workspace 配置所在目录的绝对路径，即项目配置文件的 baseDir
-  （`<dir>/.zcode/config.json` 与 `<dir>/zcode.json` 都是 `<dir>`）。比较规则与
+  （`<dir>/.zcodium/config.json` 与 `<dir>/zcode.json` 都是 `<dir>`）。比较规则与
   `normalizePluginConfigPathForComparison` 相同；写入时键存规范化后的路径。
 - 读取层与 `config.json` 一一对应：user 层随 user 配置读取（跳过 user 配置时不读）；
   每个被发现的项目配置文件是一个 workspace 层，用它的 baseDir 找私有文件里的条目。

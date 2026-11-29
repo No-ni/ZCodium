@@ -7,6 +7,7 @@ import { AsyncEntry } from "@napi-rs/keyring";
 import { TID_LOGIN_TRIGGER } from "@zcode/shared/test-ids";
 import { reloadElectronSessionPreservingBrowserProfile } from "#e2e/helpers/e2e-electron-reload";
 import { clearAppData, getE2EAppDataPaths } from "#e2e/helpers/desktop-app";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 
 // ZCT-2120723935487688704：3.18.0 起系统条目按凭据文件路径区分，切换数据存储路径只复制文件时，
 // 新根启动后解不开原凭据，也不能重新登录。本用例在真实系统库上验证切换时由 Main 登记密钥。
@@ -114,8 +115,8 @@ describe("System credential storage across a data directory change", () => {
     this.timeout(CASE_TIMEOUT_MS);
     const paths = getE2EAppDataPaths();
     const customBaseDir = join(paths.homeDir, "scs-data-root-custom");
-    const customCredentialsFile = join(customBaseDir, ".zcode", "v2", "credentials.json");
-    const bootstrapSettingsFile = join(paths.appDataDir, "setting.json");
+    const customCredentialsFile = join(resolveE2EStorageRoot(customBaseDir), "v2", "credentials.json");
+    const bootstrapSettingsFile = paths.settingsFile;
     const keychainLink = join(paths.homeDir, "Library", "Keychains");
     const accounts = [paths.credentialsFile, customCredentialsFile].map(accountFor);
     expect(await browser.electron.execute(() => Boolean(process.env.ZCODE_CREDENTIAL_SECRET))).toBe(

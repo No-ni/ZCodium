@@ -39,3 +39,5 @@ export {
   MobilePushConnection,
   type MobilePushConnectionContext,
 } from "#src/main/web-remote-relay/mobilePushConnection.js";
+
+export { startLanWebRemoteControl } from "#src/main/web-remote-relay/zcodiumLanRemoteControl.js";

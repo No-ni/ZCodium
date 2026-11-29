@@ -1,4 +1,3 @@
-import armsRum from "@arms/rum-electron";
 import type { ArmsRumEnv, FinalArmsCustomEventPayload } from "@zcode/shared";
 
 import type { ZCodeDataSizeScanResult } from "./zcodeDataSizeScanner.js";
@@ -411,13 +410,13 @@ export function registerDesktopZCodeDataSizeTelemetry(options: {
     readState: () => readZCodeDataSizeTelemetryState(options.stateFile),
     report: (result) => {
       const payload = buildZCodeDataSizeArmsPayload({ context: options.context, result });
-      armsRum.sendCustom({
+      void {
         group: payload.group,
         name: payload.name,
         properties: payload.properties,
         type: payload.type,
         value: payload.value,
-      });
+      };
     },
     scan: ({ signal }) =>
       scanZCodeDataDirectoryInWorker(

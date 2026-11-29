@@ -7,6 +7,7 @@ import {
   completeProviderApiDataSchema,
   completeProviderConfigDataSchema,
   type providerApiTypeDataSchema,
+  type providerRequestCompressionDataSchema,
   type providerGroupDataSchema,
   type zhipuAccountModeDataSchema,
   type providerVisibilityDataSchema,
@@ -24,6 +25,7 @@ import type { ModelId, ProviderId, ProviderTemplateId } from "./ids.js";
 import type { ProviderConfigRuleData } from "./rule-data-schema.js";
 
 export type ProviderApiType = z.infer<typeof providerApiTypeDataSchema>;
+export type ProviderRequestCompression = z.infer<typeof providerRequestCompressionDataSchema>;
 export type ProviderGroup = z.infer<typeof providerGroupDataSchema>;
 export type ZhipuAccountMode = z.infer<typeof zhipuAccountModeDataSchema>;
 
@@ -128,16 +130,41 @@ export type ProviderLogoRef = Readonly<z.infer<typeof providerLogoDataSchema>>;
 
 export type ProviderApiConfigInput = Readonly<z.infer<typeof providerApiDataSchema>>;
 
+/** 只信正式 API origin 和 Base URL，不用渠道显示名识别或让兼容中转保存响应。 */
+export function isOfficialOpenAIResponsesApi(
+  type: ProviderApiType | undefined,
+  baseUrl: string,
+): boolean {
+  if (type !== "openai-responses") return false;
+  const raw = baseUrl.trim();
+  if (!/^https:\/\/api\.openai\.com(?::443)?\/v1\/?$/iu.test(raw)) return false;
+  try {
+    const url = new URL(raw);
+    return (
+      !url.username &&
+      !url.password &&
+      url.origin === "https://api.openai.com" &&
+      (url.pathname === "/v1" || url.pathname === "/v1/")
+    );
+  } catch {
+    return false;
+  }
+}
+
 export class ProviderApiConfig extends ConfigOverlay<ProviderApiConfig> {
   readonly type?: ProviderApiConfigInput["type"];
   readonly baseUrl?: ProviderApiConfigInput["baseUrl"];
   readonly headers?: ProviderApiConfigInput["headers"];
+  readonly requestCompression?: ProviderApiConfigInput["requestCompression"];
+  readonly responsesStateful?: boolean;
 
   constructor(input: ProviderApiConfigInput = {}) {
     super();
     this.type = input.type;
     this.baseUrl = input.baseUrl;
     this.headers = input.headers ? Object.freeze({ ...input.headers }) : input.headers;
+    this.requestCompression = input.requestCompression;
+    this.responsesStateful = input.responsesStateful ?? undefined;
     Object.freeze(this);
   }
 
@@ -146,6 +173,8 @@ export class ProviderApiConfig extends ConfigOverlay<ProviderApiConfig> {
       type: this.overlayValue(this.type, next.type),
       baseUrl: this.overlayValue(this.baseUrl, next.baseUrl),
       headers: this.overlayValue(this.headers, next.headers),
+      requestCompression: this.overlayValue(this.requestCompression, next.requestCompression),
+      responsesStateful: this.overlayValue(this.responsesStateful, next.responsesStateful),
     });
   }
 
@@ -159,6 +188,8 @@ export class ProviderApiConfig extends ConfigOverlay<ProviderApiConfig> {
       type: this.type,
       baseUrl: this.baseUrl,
       headers: this.headers,
+      requestCompression: this.requestCompression,
+      responsesStateful: this.responsesStateful,
     });
   }
 }

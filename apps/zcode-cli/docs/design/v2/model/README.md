@@ -308,7 +308,7 @@ OpenAI-compatible 回放一致的契约：
 原则：
 
 - ZCode 自有环境变量继续使用 `ZCODE_` 前缀。
-- 如果没有加载到包含模型配置的 `~/.zcode/cli/config.json`、项目配置、session 配置或 CLI override，模型请求必须失败，错误码为 `model_config_missing`。
+- 如果没有加载到包含模型配置的 `~/.zcodium/cli/config.json`、项目配置、session 配置或 CLI override，模型请求必须失败，错误码为 `model_config_missing`。
 - `modelCatalog.overrides` 和 `ZCODE_API_KEY` 都不能单独让模型变成可用；它们只提供能力元数据或密钥 fallback。
 - `ZCODE_MODEL` 是唯一能从环境变量声明当前可运行模型的入口。存在非空 `ZCODE_MODEL` 时，env scope 生成一个完整的 main model target，并按配置优先级覆盖 user/project `config.json` 中的 `model` 配置；这等价于本次进程忽略文件里的模型选择和 provider 连接。CLI/session override 仍高于 env。
 - env model target 默认使用 `anthropic` adapter。`ZCODE_MODEL` 可以是裸 model id，此时 provider id 默认为 `anthropic`；也可以是 `provider/model`，此时 provider id 取斜杠前缀，但 adapter kind 仍为 `anthropic`，用于 Anthropic-compatible gateway。`ZCODE_BASE_URL` 只在 `ZCODE_MODEL` 生效时作为该 target 的 base URL；单独设置 `ZCODE_BASE_URL` 不会让模型可用，也不改写文件配置。
@@ -784,7 +784,7 @@ maxAttempts
 
 AI SDK 默认内部 retry 不能满足可观测性要求，因为 UI 和日志看不到每次 retry 的原因。ZCode adapter 应将 SDK 内部 `maxRetries` 设为 `0`，在 adapter 边界实现自己的重试循环，并在每次失败、重试排队和最终失败时发布 `ModelNetworkStatusEvent`。默认重试只允许发生在尚未产生已提交输出的请求阶段；流式请求可以暂存并丢弃 `reasoning_delta`、`tool_input_delta` 等无副作用前奏事件后重试，但一旦 `text_delta`、`tool_call` 或 `finish` 已向上游产出，就不自动重放，避免重复内容或重复 tool call。后续如果启用模型 SSE 期间的提前 tool 执行，必须按 `streaming-tool-execution-and-recovery.md` 的 ledger 和 recovery anchor 语义重试；不能回退到 non-stream fallback，也不能从半截 assistant 文本续写来隐式恢复 tool 状态。
 
-模型 SSE 是长连接，不应套用普通 HTTP 总请求超时。ZCode adapter 必须使用事件间隔 idle timeout：首请求默认 600000ms，可通过 `~/.zcode/cli/config.json` 的 `modelStream.idleTimeoutMs` 覆盖；从请求开始等待首个 stream event，并在每个 AI SDK stream chunk / SSE event 到达后重置计时；只要事件持续到达，即使总耗时超过初始 idle timeout 也允许继续。SSE idle timeout 在重试场景递增：每发生一次 adapter retry 或 core stream recovery retry，就在 adapter base timeout 上增加 30000ms，例如默认首请求 600s、第一次重试 630s、第二次重试 660s。超过 idle timeout 时，adapter 发布 `model_stream_stalled`，终止当前 provider 请求，将失败归一为 `stream_idle_timeout`，并按统一 retry budget 在尚未产生已提交输出时自动重试。该配置在模型 adapter 构造时读取，修改 `config.json` 后需要新建 agent/runtime 才能保证生效。
+模型 SSE 是长连接，不应套用普通 HTTP 总请求超时。ZCode adapter 必须使用事件间隔 idle timeout：首请求默认 600000ms，可通过 `~/.zcodium/cli/config.json` 的 `modelStream.idleTimeoutMs` 覆盖；从请求开始等待首个 stream event，并在每个 AI SDK stream chunk / SSE event 到达后重置计时；只要事件持续到达，即使总耗时超过初始 idle timeout 也允许继续。SSE idle timeout 在重试场景递增：每发生一次 adapter retry 或 core stream recovery retry，就在 adapter base timeout 上增加 30000ms，例如默认首请求 600s、第一次重试 630s、第二次重试 660s。超过 idle timeout 时，adapter 发布 `model_stream_stalled`，终止当前 provider 请求，将失败归一为 `stream_idle_timeout`，并按统一 retry budget 在尚未产生已提交输出时自动重试。该配置在模型 adapter 构造时读取，修改 `config.json` 后需要新建 agent/runtime 才能保证生效。
 
 Retry 语义以用户可理解的“重试次数”为默认配置口径，默认 `maxRetries = 10`。运行时事件沿用 `maxAttempts` 字段表示总尝试次数，因此默认事件中 `maxAttempts = 11`，对应 1 次首请求和 10 次重试。实现不得把 `maxAttempts` 误当成重试次数；日志需要同时带上 `maxAttempts` 和派生的 `maxRetries`，方便排查等待和最终失败原因。TUI、ZCode app-server 等用户侧展示必须在投影层把 `attempt` / `maxAttempts` 转成 `retry` / `maxRetries`，默认第一次重试显示 `1/10`，而不是 `2/11` 之类的内部 attempt 口径。
 
@@ -794,7 +794,7 @@ Retry 语义以用户可理解的“重试次数”为默认配置口径，默�
 
 `insufficient_quota` 的终止语义不得依赖 `Retry-After` 是否存在或等待时长；`Retry-After` 只沿用既有解析与诊断用途，不参与业务码的 `retryable` 判断。Kimi 的 `engine_overloaded_error` / `rate_limit_reached_error` 与 Anthropic 的 `overloaded_error` / `rate_limit_error` 等瞬时容量与速率 code 必须继续可重试。
 
-模型 I/O 诊断轨迹按 session 落到 `~/.zcode/cli/{debug,rollout}/model-io-<sessionId>.jsonl`。这不是产品 timeline，也不进入 session 恢复链；它只用于调试真实 provider request/response。开发模式由 `ZCODE_RUNTIME_ENV=development` 判定，`NODE_ENV` 不参与 ZCode 运行时判定。默认使用 bounded 策略：生产态限制 session 文件数和单文件体积，开发态限制单文件体积，并对重复请求上下文使用 `full` / `delta` / `tail` 压缩。App Settings 的“完整保留模型 I/O”默认关闭；开启后从下一次模型 attempt 起不执行文件淘汰、单文件重置、消息压缩或生产字段裁剪。Header 与 request metadata 的凭据脱敏在两种模式下都必须保留，记录失败不能影响模型请求主路径。完整设置合同见 `docs/model-io-full-retention-setting.md`。
+模型 I/O 诊断轨迹按 session 落到 `~/.zcodium/cli/{debug,rollout}/model-io-<sessionId>.jsonl`。这不是产品 timeline，也不进入 session 恢复链；它只用于调试真实 provider request/response。开发模式由 `ZCODE_RUNTIME_ENV=development` 判定，`NODE_ENV` 不参与 ZCode 运行时判定。默认使用 bounded 策略：生产态限制 session 文件数和单文件体积，开发态限制单文件体积，并对重复请求上下文使用 `full` / `delta` / `tail` 压缩。App Settings 的“完整保留模型 I/O”默认关闭；开启后从下一次模型 attempt 起不执行文件淘汰、单文件重置、消息压缩或生产字段裁剪。Header 与 request metadata 的凭据脱敏在两种模式下都必须保留，记录失败不能影响模型请求主路径。完整设置合同见 `docs/model-io-full-retention-setting.md`。
 
 当 provider 返回 HTTP 200 但业务协议失败时，adapter 必须把它当作模型请求失败，而不是让 AI SDK 把空结果或 `finishReason: other` 继续向上游传播。兼容判断放在 provider HTTP fetch 边界：若 JSON 响应体包含 `success: false`，或 `code` / `error_code` 存在且不是 `0` / `"0"`，则抛出 provider business error。用户可见错误消息优先使用 `msg`，其次使用 `message`，再其次使用嵌套 `error.message`；没有安全消息时使用通用 provider 业务错误文案。该错误经过 Model Runner 归一为 `model_request_failed`，并保留原始 cause、业务 `statusCode` / provider code 的安全摘要，以及用于 retry 归因的 response headers。业务错误默认不自动重试，但当业务错误可以安全映射为 `HTTP 5xx` 时，应视作 provider server error，复用统一 retry budget；当 provider 业务错误的结构化 code 明确表示上游网络失败时，例如 BigModel 兼容层返回 `code=1234` 且用户可见 message 通常为“网络错误，错误id ...，请稍后重试”，或 provider 明确返回 `network_error` / `network_error_retryable`，应归一为 `network_error` 并复用统一 retry budget；BigModel 文档中表示临时账号访问异常、调用流程异常、并发/频率/平台流量限制或模型访问过载的 `1120` / `1230` / `1302` / `1303` / `1305` / `1312` 也复用统一 retry budget。4xx、权限、套餐、长期 quota reset 和其他未映射到 `5xx`、网络失败、限流或过载的业务错误仍保持非重试。诊断日志只能进入结构化日志摘要，包含 `requestId`、`traceId`、finish reason、usage、文本长度、tool call 数、stream chunk 计数和 provider body 的安全摘要，不记录完整 prompt、完整 headers 或大体积 response body。
 

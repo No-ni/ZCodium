@@ -179,6 +179,11 @@ export function useModelProviders(target: {
     [commitProviderSettingsView, providerSettingsService],
   );
 
+  const fetchProviderModels = useCallback(
+    (providerId: string) => providerSettingsService.listProviderModels({ providerId }),
+    [providerSettingsService],
+  );
+
   const testModelConnectivity = useCallback(
     async (providerId: string, modelId: string): Promise<ModelConnectivityResult> => {
       // 远程激活时 target.workspacePath 是远端路径，不能作为本机 Agent cwd。
@@ -244,6 +249,7 @@ export function useModelProviders(target: {
     reorderProviderModels,
     saveDisplayOrder,
     testModelConnectivity,
+    fetchProviderModels,
     providerSettingsView,
   };
 }

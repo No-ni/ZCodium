@@ -2,7 +2,7 @@ import { createSystemCredentialCipher } from "@zcode/shared/credential-security"
 /* eslint-disable max-lines -- 测试相关的代码，忽略 */
 import { execFileSync } from "node:child_process";
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   isApiKeyAccess,
   type ModelConfig,
@@ -34,18 +34,11 @@ import {
 import { dismissOccupationOnboarding } from "./occupation-onboarding.js";
 import { sel } from "./selectors.js";
 import { projectSectionSelector } from "./project-sidebar.js";
+import { resolveE2EHomeDir, resolveE2EStorageRoot } from "./e2e-runtime-paths.js";
 
-const DEFAULT_E2E_HOME_DIR = resolve(process.cwd(), ".e2e-home");
-const E2E_HOME_DIR =
-  process.env.ZCODE_E2E_HOME_DIR?.trim() ||
-  process.env.ZCODE_DATA_BASE_DIR?.trim() ||
-  process.env.ZCODE_DESKTOP_HOME_DIR?.trim() ||
-  // 修复原因：WDIO worker 环境不稳定时，helper 曾回落到真实 HOME，
-  // 导致 provider 诊断和清理读写开发者本机配置，而不是当前 e2e sandbox。
-  DEFAULT_E2E_HOME_DIR;
-// Bug 根因：storage profile 回滚删除了该共享根字段，但多个 E2E 仍需定位 CLI 数据。
-// 隔离由测试 HOME 保证，目录名保持生产历史语义 .zcode。
-const E2E_STORAGE_ROOT = join(E2E_HOME_DIR, ".zcode");
+// 与 runner 共用隔离 HOME 的解析，不回落到开发者的真实 HOME。
+const E2E_HOME_DIR = resolveE2EHomeDir();
+const E2E_STORAGE_ROOT = resolveE2EStorageRoot(E2E_HOME_DIR);
 const E2E_APP_DATA_DIR = join(E2E_STORAGE_ROOT, "v2");
 export const DEFAULT_WORKSPACE = join(E2E_HOME_DIR, "ZCodeProject");
 export const DEFAULT_CONVERSATION_WORKSPACE = join(E2E_STORAGE_ROOT, "workspace", "default");
@@ -567,6 +560,7 @@ export function getE2EAppDataPaths() {
     appDataDir: E2E_APP_DATA_DIR,
     configFile: CONFIG_FILE,
     credentialsFile: CREDENTIALS_FILE,
+    settingsFile: SETTINGS_FILE,
     homeDir: E2E_HOME_DIR,
     storageRoot: E2E_STORAGE_ROOT,
     workspace: DEFAULT_WORKSPACE,
@@ -941,7 +935,7 @@ export async function snapshotCliConfig(): Promise<CliConfigSnapshot> {
 }
 
 export async function restoreCliConfig(snapshot: CliConfigSnapshot): Promise<void> {
-  // 修复原因：seedCliConfig 写的是隔离 HOME 下的 CLI 全局配置；只清 ~/.zcode/v2
+  // 修复原因：seedCliConfig 写的是隔离 HOME 下的 CLI 全局配置；只清隔离 HOME 的 App 数据目录
   // 会让 WebFetch 临时代理留到同一 E2E session 后续步骤，必须恢复文件级快照。
   if (snapshot.content === null) {
     await rm(CLI_CONFIG_FILE, { force: true });
@@ -989,6 +983,7 @@ export interface WorkspaceAppProbeParams {
   sessionPanePrefix: string;
   composerWorkspaceTriggerTestId: string;
   expectedPath: string;
+  defaultConversationWorkspacePath: string;
 }
 
 // 在 renderer 内执行（browser.execute 序列化），不能引用模块作用域变量。
@@ -1020,8 +1015,9 @@ export function probeWorkspaceAppState(
         __zcodeTabStoreE2E?: { getState(): { activeWorkspacePath?: string | null } };
       }
     ).__zcodeTabStoreE2E?.getState().activeWorkspacePath === params.expectedPath;
+  // 默认对话没有项目行。比较 runner 的实际路径，不能让展示名或同后缀的目录冒充默认对话。
   const conversationWorkspaceReady =
-    params.expectedPath.replace(/\\/g, "/").endsWith("/.zcode/workspace/default") &&
+    params.expectedPath === params.defaultConversationWorkspacePath &&
     Boolean(document.querySelector(`[data-testid="${params.composerWorkspaceTriggerTestId}"]`));
   // v4 硬切后聊天区是 v4 session pane（testid 带 paneId 后缀，用前缀匹配）。
   return (workspaceItem || conversationWorkspaceReady) &&
@@ -1042,6 +1038,7 @@ export async function waitForWorkspaceApp(workspacePath: string, timeout = 10000
     sessionPanePrefix: TID_V4_SESSION_PANE,
     composerWorkspaceTriggerTestId: TID_COMPOSER_WORKSPACE_TRIGGER,
     expectedPath: workspacePath,
+    defaultConversationWorkspacePath: DEFAULT_CONVERSATION_WORKSPACE,
   };
 
   try {

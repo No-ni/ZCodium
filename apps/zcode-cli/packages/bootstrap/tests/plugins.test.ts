@@ -747,7 +747,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("includes the merged ZCode official marketplace and Claude marketplace for empty storage", async () => {
+  it("registers only the ZCode official default source for empty storage", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-default-marketplace-"));
 
     try {
@@ -759,26 +759,17 @@ describe("ZCode plugins", () => {
         workingDirectory: root,
       });
 
+      expect(overview.marketplaces.map(({ id }) => id)).toEqual(["zcode-plugins-official"]);
       expect(overview.marketplaces).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             id: "zcode-plugins-official",
             isOfficial: true,
             name: "zcode-plugins-official",
-            pluginCount: 16,
+            pluginCount: 15,
             source: {
               source: "url",
               url: "https://cdn-zcode.z.ai/zcode/official-plugin/marketplace.json",
-            },
-          }),
-          expect.objectContaining({
-            id: "claude-plugins-official",
-            isOfficial: true,
-            name: "claude-plugins-official",
-            pluginCount: 0,
-            source: {
-              repo: "anthropics/claude-plugins-official",
-              source: "github",
             },
           }),
         ]),
@@ -789,9 +780,6 @@ describe("ZCode plugins", () => {
         marketplaces: [
           expect.objectContaining({
             id: "zcode-plugins-official",
-          }),
-          expect.objectContaining({
-            id: "claude-plugins-official",
           }),
         ],
       });

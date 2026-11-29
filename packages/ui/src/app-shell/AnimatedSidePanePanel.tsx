@@ -42,6 +42,7 @@ import { ScopedErrorBoundary } from "@/ErrorBoundary.js";
 import { GitPane } from "@/GitPane.js";
 import { TreemappingPane } from "@/TreemappingPane.js";
 import { WhiteboardPane } from "@/WhiteboardPane.js";
+import { RequestRecordsPane } from "@/model-request-records/RequestRecordsPane.js";
 import { ModelTrajectoryPane } from "@/ModelTrajectoryPane.js";
 import { PluginStorePage } from "@/settings/PluginStorePage.js";
 import { DeveloperToolsPane } from "@/DeveloperToolsPane.js";
@@ -924,6 +925,7 @@ export function AnimatedSidePanePanel({
         codeViewerTitle: intl.formatMessage({ id: "codeViewer.title" }),
         treemappingTitle: intl.formatMessage({ id: "treemapping.title" }),
         whiteboardTitle: intl.formatMessage({ id: "whiteboard.title" }),
+        requestRecordsTitle: intl.formatMessage({ id: "requestRecords.title" }),
         modelTrajectoryTitle: intl.formatMessage({
           id: "modelTrajectory.title",
         }),
@@ -1381,6 +1383,15 @@ export function AnimatedSidePanePanel({
                             workspacePath={workspaceAbsPath}
                             workspaceIdentity={workspaceIdentity}
                             boardId={tab.boardId}
+                          />
+                        ) : tab.type === "request-records" ? (
+                          <RequestRecordsPane
+                            key={JSON.stringify([workspaceKey, workspaceRemoteSessionId, tab.id])}
+                            taskId={tab.ownerTaskId}
+                            workspacePath={workspaceAbsPath}
+                            workspaceIdentity={workspaceIdentity}
+                            remoteSessionId={workspaceRemoteSessionId}
+                            visible={isVisible && tab.id === contentActiveTabId}
                           />
                         ) : tab.type === "model-trajectory" ? (
                           <ModelTrajectoryPane

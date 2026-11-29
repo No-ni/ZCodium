@@ -256,8 +256,8 @@ describe("plugin sensitive option storage", () => {
 
   it("5. keeps plugins/list filtered and returns user values from plugins/readUserOptions", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-plugin-secrets-protocol-"));
-    const userConfigPath = join(FAKE_HOME, ".zcode", "cli", "config.json");
-    const secretsPath = join(FAKE_HOME, ".zcode", "cli", SECRETS_FILE);
+    const userConfigPath = join(FAKE_HOME, ".zcodium", "cli", "config.json");
+    const secretsPath = join(FAKE_HOME, ".zcodium", "cli", SECRETS_FILE);
     const pluginRoot = join(root, PLUGIN_NAME);
     const context = {} as ZCodeProtocolAgentServerContext;
     const workspace = { workspacePath: root, workspaceKey: root };

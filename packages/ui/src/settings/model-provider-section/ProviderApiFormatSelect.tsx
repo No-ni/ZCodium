@@ -1,3 +1,4 @@
+import type { ProviderRequestCompression } from "@zcode/provider";
 import type { ProviderApiType } from "@zcode/provider";
 import {
   Select,
@@ -80,5 +81,50 @@ export function ProviderApiFormatSelect({
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+const REQUEST_COMPRESSION_CHOICES = ["auto", "off", "brotli", "gzip", "zstd"] as const;
+
+export function ProviderRequestCompressionSelect({
+  value,
+  onChange,
+}: {
+  value: ProviderRequestCompression;
+  onChange: (value: ProviderRequestCompression) => void;
+}) {
+  const { intl } = useZCodeIntl();
+  const title = intl.formatMessage({
+    id: "settings.modelProvider.requestCompression",
+  });
+  return (
+    <div>
+      <label className="mb-1 block text-ui-base text-foreground-subtle">{title}</label>
+      <Select
+        value={value}
+        onValueChange={(next) => {
+          const option = REQUEST_COMPRESSION_CHOICES.find((choice) => choice === next);
+          if (option) onChange(option);
+        }}
+      >
+        <SelectTrigger
+          aria-label={title}
+          data-testid="model-provider-request-compression-trigger"
+          size="lg"
+          className="w-full justify-between"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent align="start">
+          {REQUEST_COMPRESSION_CHOICES.map((option) => (
+            <SelectItem key={option} value={option}>
+              {option === "auto" || option === "off"
+                ? intl.formatMessage({ id: `settings.modelProvider.requestCompression.${option}` })
+                : { brotli: "Brotli", gzip: "Gzip", zstd: "Zstd" }[option]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }

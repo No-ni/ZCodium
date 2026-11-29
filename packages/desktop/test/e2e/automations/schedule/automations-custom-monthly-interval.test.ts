@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -205,7 +205,7 @@ async function waitForAutomationRecordByTitle(title: string): Promise<Automation
 
 function readAutomationRecordByTitle(title: string): AutomationRecord | null {
   // Node 内置 SQLite 当前仅提供同步 DatabaseSync；E2E 每次只读一行并立即关闭。
-  const database = new DatabaseSync(join(homedir(), ".zcode", "v2", "tasks-index.sqlite"), {
+  const database = new DatabaseSync(join(resolveE2EStorageRoot(), "v2", "tasks-index.sqlite"), {
     readOnly: true,
   });
   try {

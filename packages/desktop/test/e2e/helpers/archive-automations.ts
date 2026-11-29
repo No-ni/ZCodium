@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { resolveE2EStorageRoot } from "./e2e-runtime-paths.js";
 import { AutomationRepo } from "@zcode/services/node";
 import type { ZCodeAutomation, ZCodeAutomationCreateParams } from "@zcode/shared";
 
@@ -7,7 +8,7 @@ import type { ZCodeAutomation, ZCodeAutomationCreateParams } from "@zcode/shared
 export async function seedArchiveAutomations(target: { workspacePath?: string; taskId: string }) {
   const home = process.env.ZCODE_E2E_HOME_DIR;
   if (!home) throw new Error("archive automation fixture requires isolated E2E HOME");
-  const database = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"), { readOnly: true });
+  const database = new DatabaseSync(join(resolveE2EStorageRoot(home), "v2/tasks-index.sqlite"), { readOnly: true });
   let workspacePath = target.workspacePath;
   try {
     if (!workspacePath) {
@@ -20,7 +21,7 @@ export async function seedArchiveAutomations(target: { workspacePath?: string; t
   } finally {
     database.close();
   }
-  const repo = new AutomationRepo(join(home, ".zcode/v2/tasks-index.sqlite"));
+  const repo = new AutomationRepo(join(resolveE2EStorageRoot(home), "v2/tasks-index.sqlite"));
   const records: ZCodeAutomation[] = [];
   try {
     for (const kind of [

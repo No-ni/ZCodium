@@ -112,7 +112,7 @@ import type {
   ZCodeToolExecResource,
 } from "@zcode/shared";
 import type { McpAppsToolVisibility } from "@zcode/shared/mcp-apps";
-import type { EffectiveModelSelectionResult } from "@zcode/shared/model-selection";
+import type { EffectiveModelSelectionResult, SummaryModelPurpose } from "@zcode/shared/model-selection";
 import type {
   WorkspaceHookReviewDecision,
   WorkspaceHookTrustRevokeTarget,
@@ -258,6 +258,8 @@ export interface ZCodeAppOptions {
   topicResourcePort?: TopicResourcePort;
   pluginDiscoveryPort?: PluginDiscoveryPort;
   /** 首次真实用户执行或 cold-resume fallback 时解析一次，之后由 app 生命周期缓存。 */
+  resolveModelImagePolicy?: () => Promise<import("@zcode/shared").ModelImagePolicy | undefined>;
+  resolveSummaryModelSelection?: (purpose: SummaryModelPurpose) => Promise<ModelSelection | undefined>;
   resolveInitialBashShellSelection?: () => Promise<ExecutionShellSelection | undefined>;
   /** Trusted embedder policy; workspace/project files cannot populate this field. */
   workspaceHookPolicy?: WorkspaceHookPolicy;

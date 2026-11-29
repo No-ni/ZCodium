@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { TID_BROWSER_ADDRESS_INPUT, TID_TASK_ITEM, testId } from "@zcode/shared/test-ids";
 import { DEFAULT_WORKSPACE, clearAppData } from "#e2e/helpers/desktop-app";
 import { seedArchiveAutomations } from "#e2e/helpers/archive-automations";
@@ -119,8 +120,8 @@ async function waitForFixtureGuest(expected: boolean, timeoutMsg: string): Promi
 
 function ageTask(taskId: string, ageMs: number): void {
   const updatedAt = Date.now() - ageMs;
-  const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"));
-  const cli = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"));
+  const db = new DatabaseSync(join(resolveE2EStorageRoot(home), "v2/tasks-index.sqlite"));
+  const cli = new DatabaseSync(join(resolveE2EStorageRoot(home), "cli/db/db.sqlite"));
   try {
     db.prepare("UPDATE tasks SET cli_updated_at=? WHERE task_id=?").run(updatedAt, taskId);
     cli.prepare("UPDATE session SET time_updated=? WHERE id=?").run(updatedAt, taskId);
@@ -131,7 +132,7 @@ function ageTask(taskId: string, ageMs: number): void {
 }
 
 function readArchived(taskId: string): number | undefined {
-  const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"), { readOnly: true });
+  const db = new DatabaseSync(join(resolveE2EStorageRoot(home), "v2/tasks-index.sqlite"), { readOnly: true });
   try {
     return (
       db.prepare("SELECT archived FROM tasks WHERE task_id=?").get(taskId) as

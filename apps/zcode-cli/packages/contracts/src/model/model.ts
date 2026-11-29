@@ -46,6 +46,8 @@ export type ModelEvent = ModelStreamEvent;
 export interface Model {
   readonly requestCapabilities?: {
     readonly toolSearch?: ToolSearchCapability;
+    /** 仅官方 Responses 提供的本机绑定标识；用于隔离旧响应锚点，不发给 Provider。 */
+    readonly responsesContinuationScope?: string;
     /** 协议会把 tool result 与其后的 user 文本合成同一条消息时为 true，投影据此把紧随的提醒并入 tool result。 */
     readonly foldRemindersIntoToolResults?: boolean;
     /** 协议的请求不带没有工具调用、没有可见内容（只有思考和空白文字）的回复时为 true，投影第一步删除这类回复。 */

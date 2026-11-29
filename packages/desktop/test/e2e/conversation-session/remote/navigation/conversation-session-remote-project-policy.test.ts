@@ -1,3 +1,4 @@
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { DatabaseSync } from "node:sqlite";
 import { basename, join } from "node:path";
 import { isE2EHomeDirName } from "#e2e/helpers/e2e-runtime-paths";
@@ -21,7 +22,7 @@ describe("远程单目录项目展示", () => {
       (!basename(home).startsWith("zcode-remote-project-policy-e2e-") && !isolatedRunnerHome)
     )
       throw new Error("isolated HOME required");
-    const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"));
+    const db = new DatabaseSync(join(resolveE2EStorageRoot(home), "v2", "tasks-index.sqlite"));
     try {
       db.exec("BEGIN IMMEDIATE");
       db.prepare(

@@ -8,6 +8,7 @@ import type {
   UserInfo,
 } from "@zcode/shared";
 import { useState } from "react";
+import { isZCodeAgentProvider } from "@zcode/shared";
 import { TID_WORKSPACE_HEADER } from "@zcode/shared/test-ids";
 import type { ConversationDropTargetController } from "@/v4/composer/conversationDropTarget.js";
 import { cn } from "@/components/lib/utils.js";
@@ -85,6 +86,7 @@ export function WorkspaceHeader({
   onRefreshGit,
   onToggleTerminal,
   onToggleSidePane,
+  onOpenRequestRecords,
   toggleSidePaneShortcutLabel,
   onReloadSession,
   reloadSessionDisabled,
@@ -134,6 +136,7 @@ export function WorkspaceHeader({
   onToggleTerminal: () => void;
   onToggleBrowser: () => void;
   onToggleSidePane: () => void;
+  onOpenRequestRecords?: () => void;
   toggleSidePaneShortcutLabel?: string;
   onReloadSession: (options?: {
     resumeTaskId?: string | null;
@@ -238,6 +241,7 @@ export function WorkspaceHeader({
           isSidePaneOpen={isSidePaneOpen}
           onToggleTerminal={onToggleTerminal}
           onToggleSidePane={onToggleSidePane}
+          onOpenRequestRecords={isZCodeAgentProvider(activeTaskProvider) ? onOpenRequestRecords : undefined}
           toggleSidePaneShortcutLabel={toggleSidePaneShortcutLabel}
           simplifyForNarrowRemote={simplifyForNarrowRemote}
           hideHelpMenu={false}

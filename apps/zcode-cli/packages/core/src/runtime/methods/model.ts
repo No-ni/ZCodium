@@ -1,4 +1,5 @@
-import { beginLocalTurnPreparation } from "@zcode/contracts";
+import { beginLocalTurnPreparation, type ModelResponsesContinuation } from "@zcode/contracts";
+import { runWithResponsesContinuation } from "../responses-continuation/index.js";
 import { runWithModelInvocationContext, traceContextToLogContext } from "../deps.js";
 import type {
   ModelReasoningContentBlock,
@@ -22,6 +23,9 @@ import {
   projectMessagesWithMediaAttachmentPaths,
   projectMessagesForInputFormat,
   projectMessagesForMediaBudget,
+  projectRequestImages,
+  readImagePolicyForMessages,
+  type ImageRequestHistory,
   readRawFinishReason,
 } from "../helpers/index.js";
 import type { RunModelTextRequestOptions, RuntimeModelTextResult } from "../types.js";
@@ -48,6 +52,8 @@ import {
   type ProviderToolRound,
 } from "../provider-tool-rounds/contract.js";
 
+const imageHistoryByRuntime = new WeakMap<AgentRuntimeInternal, ImageRequestHistory>();
+
 const TOOL_INPUT_STREAM_DELTA_FALLBACK_FLUSH_CHARS = 4096;
 
 function hasToolInputLineBreak(value: string): boolean {
@@ -59,6 +65,17 @@ function hasToolInputLineBreak(value: string): boolean {
 export async function runModelTextRequest(
   this: AgentRuntimeInternal,
   options: RunModelTextRequestOptions,
+): Promise<RuntimeModelTextResult> {
+  return runWithResponsesContinuation(this, options, (projected, continuation) =>
+    runModelTextRequestOnce.call(this, projected, continuation, options),
+  );
+}
+
+async function runModelTextRequestOnce(
+  this: AgentRuntimeInternal,
+  options: RunModelTextRequestOptions,
+  responsesContinuation: ModelResponsesContinuation | undefined,
+  logicalOptions: RunModelTextRequestOptions,
 ): Promise<RuntimeModelTextResult> {
   const finishAssembly = beginLocalTurnPreparation(options.traceContext, "request_assembly");
   const model = options.model;
@@ -82,9 +99,27 @@ export async function runModelTextRequest(
     message: "Model request media capability projection",
     model: `${model.providerId}/${model.modelId}`,
   });
-  const mediaProjection = projectMessagesForMediaBudget(capabilityProjection.messages, {
+  const policy = await readImagePolicyForMessages(this, capabilityProjection.messages);
+  // 已续接的请求只上传当次增量，不延用无状态全量投影中的历史淘汰标记。
+  const carriesHistory = !responsesContinuation?.previousResponseId;
+  let imageHistory = carriesHistory ? imageHistoryByRuntime.get(this) : undefined;
+  if (policy && carriesHistory && !imageHistory) {
+    imageHistory = new Map();
+    imageHistoryByRuntime.set(this, imageHistory);
+  }
+  const projectedImages = policy ? await projectRequestImages(capabilityProjection.messages, {
+    policy,
+    imageProcessor: this.imageProcessorPort,
+    abortSignal: options.abortSignal,
+    latestRealUserMessageIndex: options.latestRealUserMessageIndex,
+    origins: options.sourceEntries?.map((entry, index) => entry ?? options.originEntries?.[index]?.[0]),
+    state: imageHistory,
+  }) : undefined;
+  const mediaProjection = projectMessagesForMediaBudget(projectedImages?.messages ?? capabilityProjection.messages, {
     latestRealUserMessageIndex: options.latestRealUserMessageIndex,
   });
+  options.abortSignal?.throwIfAborted();
+  if (projectedImages) projectedImages.commit();
   logMediaBudgetProjection(this.logger, options.traceContext, mediaProjection, {
     event: "model.request.media_projection",
     message: "Model request media budget projection",
@@ -114,6 +149,7 @@ export async function runModelTextRequest(
   );
   const modelInvocationContext = {
     metadata: traceContextToLogContext(projectedOptions.traceContext),
+    responsesContinuation,
     // 会话类型、重试预算与准入端口由 createRuntimeModel 绑在句柄上
     // turn step 与工具内部的模型调用同一来源。
     modelCall: {
@@ -163,9 +199,10 @@ export async function runModelTextRequest(
       traceContext: projectedOptions.traceContext,
     }),
   );
-  const contextUsageSnapshot = this.buildContextUsageSnapshot(projectedOptions);
+  const usageOptions = responsesContinuation?.previousResponseId ? logicalOptions : projectedOptions;
+  const contextUsageSnapshot = this.buildContextUsageSnapshot(usageOptions);
   const contextUsageBreakdown = this.buildContextUsageBreakdownFromSnapshot(contextUsageSnapshot);
-  this.logContextUsageSnapshot(projectedOptions, contextUsageSnapshot);
+  this.logContextUsageSnapshot(usageOptions, contextUsageSnapshot);
   // context 组成的「请求」相位与圆环来自同一次分解（spec §3.4）。
   recordRequestContextComposition(this, {
     model,

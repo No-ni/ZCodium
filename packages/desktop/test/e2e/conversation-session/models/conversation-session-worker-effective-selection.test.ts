@@ -1,5 +1,6 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { BUILTIN_MODEL_PROVIDER_IDS, encodeCustomModelValue, generateTraceId } from "@zcode/shared";
 import { createWorkerSelectionIntegration } from "#e2e/helpers/worker-selection-integration";
 import {
@@ -146,7 +147,7 @@ describe("Todo99 Worker 有效选择真实执行", () => {
           },
           text,
         });
-      const debugDir = join(host.home, ".zcode/cli/debug");
+      const debugDir = join(resolveE2EStorageRoot(host.home), "cli/debug");
       async function waitRequest(marker: string) {
         let result: ModelIoRecord | undefined;
         await browser.waitUntil(
@@ -322,7 +323,7 @@ describe("Todo99 Worker 有效选择真实执行", () => {
       expect(afterRejected.session.status).toBe("idle");
       expect(afterRejected.messages).toEqual(beforeRejected.messages);
       expect(
-        (await readModelIoRecords(join(host.home, ".zcode/cli/debug"))).some((record) =>
+        (await readModelIoRecords(join(resolveE2EStorageRoot(host.home), "cli/debug"))).some((record) =>
           JSON.stringify(record.request).includes("E2E_W99_LAG_REJECT"),
         ),
       ).toBe(false);
@@ -339,7 +340,7 @@ describe("Todo99 Worker 有效选择真实执行", () => {
       let records: ModelIoRecord[] = [];
       await browser.waitUntil(
         async () => {
-          records = await readModelIoRecords(join(host.home, ".zcode/cli/debug"));
+          records = await readModelIoRecords(join(resolveE2EStorageRoot(host.home), "cli/debug"));
           return records.some(
             (record) =>
               record.querySource === "main_turn" &&
@@ -370,7 +371,7 @@ async function logWorkerFailure(
 ) {
   const snapshot = await host.agent.readSession(target);
   const events = await host.agent.readSessionEvents(target);
-  const records = await readModelIoRecords(join(host.home, ".zcode/cli/debug"));
+  const records = await readModelIoRecords(join(resolveE2EStorageRoot(host.home), "cli/debug"));
   console.log(
     "E2E_WORKER_FAILURE",
     JSON.stringify({

@@ -73,6 +73,7 @@ export class ApiProviderModelRuntime {
     const normalReasoningLevel = target.selection.options!.reasoningLevel!;
     return this.#modelAdapter.createModel({
       providerId: provider.providerId,
+      providerName: provider.providerName,
       modelId: registryModel.modelId,
       providerConfig: provider.config,
       modelConfig: config,
@@ -81,8 +82,7 @@ export class ApiProviderModelRuntime {
       // 门禁一一对应：漏掉 highspeed 会在这里丢掉 source，导致 runner 端 requestAuth 缺失、
       // 本轮在发送前抛 model_request_auth_missing。
       ...(provider.config.access.type === "zhipu-account" &&
-      (provider.config.access.mode === "off-peak" ||
-        provider.config.access.mode === "highspeed")
+      (provider.config.access.mode === "off-peak" || provider.config.access.mode === "highspeed")
         ? {
             requestDependencies: {
               requestAuth: {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isHttpClientPortError } from "@zcode/contracts";
+import { isZCodiumOfficialServiceHostname } from "@zcode/shared";
 import * as yauzl from "yauzl";
 import { createNodeWebFetchHttpClientAdapter } from "../http/index.js";
 import {
@@ -34,6 +35,7 @@ export interface ResolvedZipPluginSourceRoot {
 }
 
 export interface ResolveZipPluginSourceInput {
+  officialCdn?: boolean;
   headers?: Record<string, string>;
   path?: string;
   sha256: string;
@@ -43,6 +45,7 @@ export interface ResolveZipPluginSourceInput {
 }
 
 export interface ResolveHttpZipSourceInput {
+  officialCdn?: boolean;
   headers?: Record<string, string>;
   path?: string;
   requireSingleRoot?: boolean;
@@ -76,6 +79,7 @@ export async function resolveZipPluginSource(
   validateZipSourceInput(input);
   const resolved = await resolveHttpZipSource({
     headers: input.headers,
+    officialCdn: input.officialCdn,
     path: input.path,
     sha256: input.sha256,
     signal: input.signal,
@@ -88,11 +92,14 @@ export async function resolveZipPluginSource(
 export async function resolveHttpZipSource(
   input: ResolveHttpZipSourceInput,
 ): Promise<ResolvedZipPluginSourceRoot> {
-  validateZipDownloadUrl(input.url);
+  validateZipDownloadUrl(input.url, input.officialCdn);
   validateZipHeaders(input.headers);
   if (input.path !== undefined) normalizeZipRelativePath(input.path);
   if (input.sha256 !== undefined && !ZIP_REQUIRED_SHA256_PATTERN.test(input.sha256.toLowerCase())) {
     throw new Error("Plugin zip source sha256 must be a 64 character hex string");
+  }
+  if (input.officialCdn && (input.headers !== undefined || !input.sha256)) {
+    throw new Error("Official plugin archive requires a SHA-256 digest and no custom headers");
   }
   const tempRoot = await mkdtemp(join(tmpdir(), ZIP_TEMP_PREFIX));
   const archivePath = join(tempRoot, "source.zip");
@@ -105,6 +112,7 @@ export async function resolveHttpZipSource(
     throwIfAborted(input.signal);
     const zipBytes = await downloadZipArchive({
       headers: input.headers,
+      officialCdn: input.officialCdn,
       signal: input.signal,
       url: input.url,
     });
@@ -156,7 +164,7 @@ export function isZipPluginUrlSource(
 }
 
 function validateZipSourceInput(input: ResolveZipPluginSourceInput): void {
-  validateZipDownloadUrl(input.url);
+  validateZipDownloadUrl(input.url, input.officialCdn);
   if (!ZIP_REQUIRED_SHA256_PATTERN.test(input.sha256.toLowerCase())) {
     throw new Error("Plugin zip source sha256 must be a 64 character hex string");
   }
@@ -167,6 +175,7 @@ function validateZipSourceInput(input: ResolveZipPluginSourceInput): void {
 }
 
 async function downloadZipArchive(input: {
+  officialCdn?: boolean;
   headers?: Record<string, string>;
   signal?: AbortSignal;
   url: string;
@@ -181,7 +190,7 @@ async function downloadZipArchive(input: {
   let currentHeaders = input.headers;
   for (let redirectCount = 0; redirectCount <= ZIP_MAX_REDIRECTS; redirectCount += 1) {
     throwIfAborted(input.signal);
-    validateZipDownloadUrl(currentUrl);
+    validateZipDownloadUrl(currentUrl, input.officialCdn);
     const request = () =>
       client.request(
         {
@@ -193,29 +202,38 @@ async function downloadZipArchive(input: {
         },
         { signal: input.signal },
       );
-    const response = await request().catch(async (error: unknown) => {
-      if (
-        !isHttpClientPortError(error) ||
-        (error.code !== "network_error" && error.code !== "proxy_error")
-      )
+    const response = await request()
+      .catch(async (error: unknown) => {
+        if (
+          !isHttpClientPortError(error) ||
+          (error.code !== "network_error" && error.code !== "proxy_error")
+        )
+          throw error;
+        // 代理 TLS 握手或正文传输可能偶发断开；GET 尚未激活缓存，可安全重试一次。
+        // 原生 fetch 比代理请求多包一层 cause；仅识别连接重置，不重试证书错误或取消。
+        const cause =
+          error.cause instanceof Error && error.cause.cause instanceof Error
+            ? error.cause.cause
+            : error.cause;
+        if (
+          !(cause instanceof Error) ||
+          !("code" in cause) ||
+          (cause.code !== "ECONNRESET" && cause.code !== "UND_ERR_SOCKET")
+        )
+          throw error;
+        await delay(250, undefined, { signal: input.signal });
+        return request();
+      })
+      .catch((error: unknown) => {
+        if (input.officialCdn && !input.signal?.aborted) {
+          // 不把网络栈的代理信息、路径或原始错误上送诊断。
+          throw new Error("Official plugin archive request failed");
+        }
         throw error;
-      // 代理 TLS 握手或正文传输可能偶发断开；GET 尚未激活缓存，可安全重试一次。
-      // 原生 fetch 比代理请求多包一层 cause；仅识别连接重置，不重试证书错误或取消。
-      const cause =
-        error.cause instanceof Error && error.cause.cause instanceof Error
-          ? error.cause.cause
-          : error.cause;
-      if (
-        !(cause instanceof Error) ||
-        !("code" in cause) ||
-        (cause.code !== "ECONNRESET" && cause.code !== "UND_ERR_SOCKET")
-      )
-        throw error;
-      await delay(250, undefined, { signal: input.signal });
-      return request();
-    });
+      });
 
     if (isRedirectStatus(response.status)) {
+      if (input.officialCdn) throw new Error("Official plugin archive redirects are blocked");
       const location = response.headers.location;
       if (!location) {
         throw new Error(`Plugin zip download redirect is missing Location header: ${currentUrl}`);
@@ -231,7 +249,9 @@ async function downloadZipArchive(input: {
 
     if (response.status < 200 || response.status >= 300) {
       throw new PluginZipDownloadError(
-        `Failed to download plugin zip: ${response.status} ${response.statusText}`,
+        input.officialCdn
+          ? `Official plugin archive returned HTTP ${response.status}`
+          : `Failed to download plugin zip: ${response.status} ${response.statusText}`,
         currentUrl,
         response.status,
       );
@@ -483,12 +503,26 @@ function validateZipHeaders(headers: Record<string, string> | undefined): void {
   }
 }
 
-function validateZipDownloadUrl(value: string): void {
+// 放行完整官方包路径，不放宽同一域上的更新包、业务 API 或重定向目标。
+export function isOfficialPluginZipUrl(value: string): boolean {
+  return /^https:\/\/cdn-zcode\.z\.ai\/zcode\/official-plugin\/plugins\/[a-z0-9][a-z0-9_-]*\/[A-Za-z0-9][A-Za-z0-9.+_-]*\/plugin\.zip$/u.test(
+    value,
+  );
+}
+
+function validateZipDownloadUrl(value: string, officialCdn = false): void {
+  if (officialCdn) {
+    if (isOfficialPluginZipUrl(value)) return;
+    throw new Error("Official plugin archive is outside the permitted CDN path");
+  }
   let url: URL;
   try {
     url = new URL(value);
   } catch {
     throw new Error(`Plugin zip source URL is invalid: ${value}`);
+  }
+  if (isZCodiumOfficialServiceHostname(url.hostname)) {
+    throw new Error("Official plugin archives require the official marketplace");
   }
   if (url.protocol === "https:") return;
   if (url.protocol === "http:" && isLoopbackHost(url.hostname)) return;

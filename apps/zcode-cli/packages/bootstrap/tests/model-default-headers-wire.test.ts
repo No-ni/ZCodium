@@ -1,10 +1,15 @@
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createRootTraceContext,
   createSessionId,
   InMemorySessionEventStore,
   type SessionStorePort,
 } from "@zcode/contracts";
 import { AgentRuntime } from "@zcode/core";
+import { readModelRequestRecords } from "@zcode/shared/model-request-records/node";
 import {
   createRegistryModelConfig,
   createRegistryProviderConfig,
@@ -33,6 +38,7 @@ function createFixture(
     env?: Record<string, string | undefined>;
     sourceTitle?: "cli" | "electron";
     appVersion?: string;
+    modelIoDir?: string;
   } = {},
 ) {
   const apiType = options.apiType ?? "anthropic-messages";
@@ -84,7 +90,7 @@ function createFixture(
     options.env ?? { ZCODE_APP_VERSION: CLIENT_VERSION, ZCODE_ENV: "production" },
     { sourceTitle: options.sourceTitle ?? "electron", appVersion: options.appVersion },
   );
-  const adapter = createModelAdapter({ executionConfig, env: {} });
+  const adapter = createModelAdapter({ executionConfig, env: {}, modelIoDir: options.modelIoDir });
   const bound = adapter.createModel({
     providerId: "header-provider",
     modelId: MODEL_ID,
@@ -144,7 +150,11 @@ async function streamResponseFor(apiType: ApiType) {
       ? [
           { type: "message_start", message: { ...response, content: [], stop_reason: null } },
           { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-          { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: response.content[0].text },
+          },
           { type: "content_block_stop", index: 0 },
           {
             type: "message_delta",
@@ -263,8 +273,18 @@ describe("模型请求默认 Header：Bootstrap → Adapter → 真实 SDK", () 
     expect(requests[0]!.headers.get("x-title")).toBe(`Z Code@${options.sourceTitle}`);
   });
 
-  it("真实 Runtime 标题 sidecar 沿公共工厂携带版本、宿主类型和会话追踪", async () => {
-    const { model, requests } = createFixture();
+  it("触发追踪无会话时，真实 Runtime 标题出站仍使用宿主会话并落盘", async ({ onTestFinished }) => {
+    const root = await realpath(fileURLToPath(new URL("../../../../../", import.meta.url)));
+    const cache = join(root, ".cache");
+    await mkdir(cache, { recursive: true });
+    expect(await realpath(cache)).toBe(cache);
+    const cliRoot = await mkdtemp(join(cache, "title-request-records-test-"));
+    onTestFinished(async () => {
+      if ((await realpath(cliRoot)) === cliRoot) {
+        await rm(cliRoot, { recursive: true, force: true });
+      }
+    });
+    const { model, requests } = createFixture({ modelIoDir: join(cliRoot, "debug") });
     const sessionId = createSessionId("header-title-session");
     const updateSession = vi.fn(async (input) => input);
     const store = {
@@ -294,6 +314,7 @@ describe("模型请求默认 Header：Bootstrap → Adapter → 真实 SDK", () 
     );
     runtime.maybeStartSessionTitleGenerationFromExternalInput(
       "Please investigate missing client headers",
+      { traceContext: createRootTraceContext() },
     );
     await vi.waitFor(() =>
       expect(updateSession).toHaveBeenCalledWith(
@@ -305,6 +326,12 @@ describe("模型请求默认 Header：Bootstrap → Adapter → 真实 SDK", () 
     // 标题用途不改变宿主会话分类；两个 Header 分别表达归属和用途。
     expect(requests[0]!.headers.get("x-zcode-session-type")).toBe("main");
     expect(requests[0]!.headers.get("x-zcode-query-source")).toBe("session_title");
+    // 记录异步追加，不要求标题写回等待诊断 I/O。
+    await vi.waitFor(async () => {
+      const page = await readModelRequestRecords(cliRoot, sessionId);
+      expect(page.summary.requests).toBe(1);
+      expect(page.records[0]).toMatchObject({ purpose: "title-generation", httpStatus: 200 });
+    });
     // 既有请求归因会去掉内部 sess_ 前缀；本次不改变服务端看到的会话身份格式。
     expect(requests[0]!.headers.get("x-session-id")).toBe("header-title-session");
     expect(requests[0]!.headers.get("x-zcode-trace-id")).toBeTruthy();

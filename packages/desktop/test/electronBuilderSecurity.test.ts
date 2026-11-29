@@ -209,8 +209,8 @@ it("Windows 打包关闭 Node Inspector，保留 Agent 所需的 RunAsNode", asy
   expect(config.win?.verifyUpdateCodeSignature).toBe(true);
 });
 
-it.each(["darwin", "linux"])("%s 保留现有 fuse 配置", async (platform) => {
-  vi.stubEnv("ZCODE_TARGET_OS", platform);
+it("macOS 保留现有 fuse 配置", async () => {
+  vi.stubEnv("ZCODE_TARGET_OS", "darwin");
   const { default: config } = await import("../electron-builder.config.js");
 
   expect(config.electronFuses).toBeUndefined();

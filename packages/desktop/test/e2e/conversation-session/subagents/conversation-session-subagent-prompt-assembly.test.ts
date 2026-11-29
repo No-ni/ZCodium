@@ -1,6 +1,7 @@
 import { assertSubagentListingTrajectory } from "#e2e/helpers/subagent-listing-assertions";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { clearAppData, DEFAULT_WORKSPACE } from "#e2e/helpers/desktop-app";
 import { resolveE2EHomeDir } from "#e2e/helpers/e2e-runtime-paths";
 import type {
@@ -49,7 +50,7 @@ const DATE_ANNOUNCEMENT = "Today's date is ";
 const INSTRUCTIONS_PREAMBLE = "Codebase and user instructions are shown below.";
 const WORKSPACE_AGENTS_MARKER = "E2E_SUBAGENT_WORKSPACE_AGENTS_INSTRUCTION";
 const TEST_HOME_DIR = resolveE2EHomeDir();
-const USER_AGENTS_PATH = join(TEST_HOME_DIR, ".zcode", "AGENTS.md");
+const USER_AGENTS_PATH = join(resolveE2EStorageRoot(TEST_HOME_DIR), "AGENTS.md");
 const WORKSPACE_AGENTS_PATH = join(DEFAULT_WORKSPACE, "AGENTS.md");
 const CUSTOM_AGENT_PROFILE = `---
 name: ${CUSTOM_AGENT_NAME}
@@ -73,12 +74,12 @@ ${ISOLATED_CUSTOM_AGENT_PROMPT_MARKER}
 Reply only with the requested marker.
 `;
 const CUSTOM_AGENT_PATHS = [
-  join(TEST_HOME_DIR, ".zcode", "agents", `${CUSTOM_AGENT_NAME}.md`),
-  join(TEST_HOME_DIR, ".zcode", "cli", "agents", `${CUSTOM_AGENT_NAME}.md`),
+  join(resolveE2EStorageRoot(TEST_HOME_DIR), "agents", `${CUSTOM_AGENT_NAME}.md`),
+  join(resolveE2EStorageRoot(TEST_HOME_DIR), "cli", "agents", `${CUSTOM_AGENT_NAME}.md`),
 ];
 const ISOLATED_CUSTOM_AGENT_PATHS = [
-  join(TEST_HOME_DIR, ".zcode", "agents", `${ISOLATED_CUSTOM_AGENT_NAME}.md`),
-  join(TEST_HOME_DIR, ".zcode", "cli", "agents", `${ISOLATED_CUSTOM_AGENT_NAME}.md`),
+  join(resolveE2EStorageRoot(TEST_HOME_DIR), "agents", `${ISOLATED_CUSTOM_AGENT_NAME}.md`),
+  join(resolveE2EStorageRoot(TEST_HOME_DIR), "cli", "agents", `${ISOLATED_CUSTOM_AGENT_NAME}.md`),
 ];
 
 describe("会话区 subagent prompt assembly E2E", () => {

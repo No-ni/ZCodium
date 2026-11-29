@@ -4,6 +4,13 @@
 
 # Conversation Session E2E Coverage Matrix
 
+## ZCodium 会话请求记录
+
+[ZC4-RESPONSES-01、ZC4-IMAGE-01、ZC4-COMPRESS-01、ZC4-GH-01](../specs/zcodium/acceptance.md)：候选。先回放仅含假响应的代码场景；真实 Electron、手机、网关及 GitHub 出网不属于本轮验证。
+
+[ZC4-REQUESTS-01](../specs/zcodium/acceptance.md)：桌面 E2E 仍为候选。标题归属和客户端发送已有定向回归；缓存率已有模拟渠道与隔离浏览器证据，覆盖明确零与未上报区分、重发用量隔离、宽／窄栏显示与对齐。完整 Electron、手机远控（含连接换代与迟到结果）及真实 Provider 尚未验收。
+
+
 ## 会话活动退出确认 SAC（2026-11-13）
 
 规格：[会话活动退出确认](../desktop/session-activity-close-confirmation.md)。候选：
@@ -7496,8 +7503,10 @@ XSG02 未闭合扫光补验（2026-11-05）：工具/思考完成后保留真实
 
 ## 内置预装资源与真实 CDN（2026-11-06，pending）
 
-- accepted：`conversation-session/conversation-session-preinstalled-tools-builtin-cdn.test.ts` 清除 catalog 和基址覆盖，按当前平台使用内置目标，从默认 `cdn-zcode.z.ai` 自动下载并安装；核对五工具顺序、普通聊天不被后台准备阻塞、安装记录的资源身份与入口定义，以及公开入口的实际运行结果。没有平台资源的工具保持无目标。
-- accepted：普通 E2E 默认注入五工具空资源清单；资源夹具用例继续覆盖它。`preinstalled-tools-empty-catalog` 保留无目标、无下载操作和普通聊天可完成的验收。
+ZCodium（ZC4-ASSET-01）：缺省偏好默认开启；已保存的关闭继续有效。既有自动准备／恢复夹具显式设为开启。新增缺省值与面板打开前自动开始的断言，尚待桌面 E2E 重放；真实归档回放需独立授权。
+
+- accepted：`conversation-session/conversation-session-preinstalled-tools-builtin-cdn.test.ts` 清除 catalog 和基址覆盖，不预设自动预装偏好，验证开关默认开启；按当前平台使用内置目标，不操作面板也从默认 `cdn-zcode.z.ai` 串行准备；核对五工具顺序、普通聊天不被后台准备阻塞、安装记录的资源身份与入口定义，以及公开入口的实际运行结果。没有平台资源的工具保持无目标。
+- accepted：普通 E2E 默认注入五工具空资源清单；资源夹具用例继续覆盖它。`preinstalled-tools-empty-catalog` 验证默认开启但无目标时没有下载操作，普通聊天可完成。
 - 真实网络断连时保留失败投影与日志，仅允许通过现有“重试”按钮恢复一次；摘要、解压和运行检查错误直接失败，第二次网络失败也直接失败。
 - 验证：macOS 26.5.2 arm64、Node 24.14.0、Electron 44.7.0，`desktop-e2e-20261106070932810-p22478-6662e2670f4e28ce` 两例 2/2 PASS。默认 CDN 无覆盖，五工具均为 ready，7 项公开入口运行检查通过；普通聊天与显式空清单通过，截图与 `builtin-cdn-facts.json` 已检查。本轮未触发网络重试分支（recoveries=0），不把它计为已覆盖。
 - 之前的 `desktop-e2e-20261106064509698-p14813-11f12ebf9c0d2ed1` 中空清单通过，新用例的关闭/重开步骤被退场遮罩拦截；用例改为先聊天再打开一次弹窗。`desktop-e2e-20261106065123648-p43730-449bc107f1055640` 的前四工具通过，LibreOffice 约 208 MiB 处发生 `UND_ERR_SOCKET`；失败日志保留，不改安装器或放宽完整性检查。低带宽导致的预算中止记录也保留。其他平台原生验收与法务状态不由本轮结果替代；候选不转正。

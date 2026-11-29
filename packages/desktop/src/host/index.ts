@@ -1,3 +1,4 @@
+import { isAstrBotBridgeToken, startBotsBridgeServer } from "./astrbot/bridgeServer.js";
 import { resolvePreinstalledToolsRelease } from "@zcode/shared/preinstalled-tools";
 import { resolvePreinstalledToolsBinDir } from "@zcode/shared/preinstalled-tools/node";
 import { ZCODE_PRODUCT_FLAVOR, resolveZCodeRuntimeEnv } from "@zcode/shared";
@@ -33,9 +34,7 @@ import {
   LoggingChannelServer,
   NetworkTelemetryChannelServer,
 } from "@zcode/rpc";
-import { registerHostNetworkTelemetry, stopHostNetworkTelemetry } from "./hostNetworkTelemetry.js";
-import { registerHostServiceResourceTelemetry } from "./hostServiceResourceTelemetry.js";
-import { resolveResourceTelemetryEnvironmentKey } from "./hostResourceTelemetryEnvironment.js";
+import { stopHostNetworkTelemetry } from "./hostNetworkTelemetry.js";
 import { reportHostSessionCreate } from "./hostSessionCreateTelemetry.js";
 import { createBrowserControlMainBridge } from "./browserControlMainBridge.js";
 import {
@@ -77,11 +76,11 @@ import {
   ICuaPipSessionService,
   createZCodeAgentConnectionScope,
   type ZCodeAgentV4ClientMode,
-  collectServiceMemoryDiagnostics,
   createWebRemoteProjectTreeActivityBridge,
 } from "@zcode/services";
 import {
   createLocalServices,
+  getAstrBotBridgeProvider,
   createProjectWorkspaceNavigation,
   createRemoteProjectConnectionAdmission,
   releaseRemoteProjectProfileHost,
@@ -229,7 +228,6 @@ import {
   createRemotePromptAttachmentTransferService,
   type RemotePromptAttachmentTransferService,
 } from "./promptAttachmentTransferService.js";
-import { startHostSelfResourceTelemetry } from "./hostSelfResourceTelemetry.js";
 type HostRemoteConnection = ServerRemoteConnection;
 interface HostRemoteConnectionCapabilities {
   promptAttachmentTransferFactory?: (
@@ -1282,16 +1280,6 @@ async function dispatchManualAutomationRun(params: {
 // Node warning 不是远端连接失败，改成结构化 warn，避免默认 stderr 被误染成 error。
 process.on("warning", (warning) => logger.warn(`${warning.name}: ${warning.message}`));
 
-registerHostNetworkTelemetry(parentPort);
-// Host 进程自身的 60 秒采样：一次读数两个出口——门控后写本地
-// `[memory]` 行，同一次读数换算成 HostResourceSample 经 parentPort 送 main 作 heap 来源。
-// services 计数器由各 service 工厂自注册。
-const hostSelfResourceTelemetry = startHostSelfResourceTelemetry({
-  logger,
-  collectCounters: collectServiceMemoryDiagnostics,
-  postMessage: parentPort ? (message) => parentPort.postMessage(message) : undefined,
-});
-
 const runtimeProcessLifecycleReporter = {
   onSpawn(event) {
     if (!parentPort) {
@@ -1964,7 +1952,6 @@ async function ensureSourceServerConnectionManager(): Promise<SourceServerConnec
   return await sourceServerRuntimeInitializeFlight;
 }
 /** 本地 host services 的资源遥测订阅；远端连接的订阅由各自的 connection handle 持有。 */
-let activeLocalResourceTelemetry: IDisposable | null = null;
 // 资源管理器采样只在 main 请求时执行一次，Host 不维护任何周期定时器。
 const hostResourceUsageResponder = createHostResourceUsageResponder({
   getAgentService: () => activeServices?.getOptional(IZCodeAgentService),
@@ -2007,25 +1994,6 @@ async function createWindowRemoteConnectionHandle(params: {
   let managerConnectionInvalidatedSubscription: { dispose(): void } | undefined;
   let managerReconnectSubscription: { dispose(): void } | undefined;
   let services: ServiceCollection;
-  let resourceTelemetry: IDisposable | undefined;
-  const refreshResourceTelemetry = () => {
-    resourceTelemetry?.dispose();
-    // Source 重连会替换 services；遥测也必须释放旧订阅并挂到新一代代理，避免重连后静默丢样本。
-    resourceTelemetry = registerHostServiceResourceTelemetry({
-      services,
-      postMessage: (message) => parentPort?.postMessage(message),
-      runtimeSurface: "remote",
-      // SSH/WSL/Docker 也会复用兼容的旧 Source；所有 Server 都须声明能力才订阅新增事件。
-      telemetrySupported: connection.serverInfo.capabilities.processResourceTelemetry === true,
-      remoteConversationTelemetrySupported:
-        connection.serverInfo.capabilities.remoteConversationTelemetry === true,
-      environmentKey: resolveResourceTelemetryEnvironmentKey(
-        params.target,
-        connection.serverInfo.serverId,
-      ),
-      onError: (error) => logger.warn("remote resource telemetry subscription failed", error),
-    });
-  };
   let lastNotifiedRecoveryAttempt = 0;
   let disposed = false;
   let sourceClosed = false;
@@ -2176,7 +2144,6 @@ async function createWindowRemoteConnectionHandle(params: {
         sourceServices: activeServices ?? undefined,
         targetKind: params.target.kind,
       });
-      refreshResourceTelemetry();
       lastNotifiedRecoveryAttempt = 0;
       for (const listener of reconnectListeners) listener();
     });
@@ -2201,7 +2168,6 @@ async function createWindowRemoteConnectionHandle(params: {
       if (!disposed && !sourceClosed && event.channel === "state:projects") notifyProjectChange();
     });
   }
-  refreshResourceTelemetry();
   // 桌面 attachment 对远端媒体走 Host loopback Range 数据面；services 会随 Source 重连换代，
   // 工厂在调用时再取当前 file service。server 直连保持 renderer inline 读取。
   const remoteMediaPreviewFactory =
@@ -2310,7 +2276,6 @@ async function createWindowRemoteConnectionHandle(params: {
       managerConnectionInvalidatedSubscription?.dispose();
       managerReconnectSubscription?.dispose();
       projectSubscription?.dispose();
-      resourceTelemetry?.dispose();
       await disposeHostRemoteConnection(connection);
     },
   };
@@ -2610,26 +2575,6 @@ const webRemoteProjectTreeActivity = createWebRemoteProjectTreeActivityBridge({
   subscribeRows: (onChange) => windowHostControllerRuntime.subscribeTaskRows(onChange),
   notifyProjectChange,
 });
-
-function wireLocalResourceTelemetry(services: ServiceCollection): void {
-  activeLocalResourceTelemetry?.dispose();
-  activeLocalResourceTelemetry = registerHostServiceResourceTelemetry({
-    services,
-    postMessage: (message) => parentPort?.postMessage(message),
-    runtimeSurface: "local",
-    onError: (error) => logger.warn("local resource telemetry subscription failed", error),
-  });
-}
-
-function disposeLocalResourceTelemetry(): void {
-  try {
-    activeLocalResourceTelemetry?.dispose();
-  } catch {
-    // 资源遥测释放失败不能阻塞 Host 的既有 shutdown barrier。
-  } finally {
-    activeLocalResourceTelemetry = null;
-  }
-}
 
 type ExposedServicePortHandle = {
   server: IChannelServer & { ready(): void };
@@ -3003,6 +2948,66 @@ function disposeAttachedServicePorts(): void {
   windowHostAttachmentRegistry.dispose();
 }
 
+const astrBotToken = process.env.ZCODIUM_ASTRBOT_TOKEN?.trim();
+delete process.env.ZCODIUM_ASTRBOT_TOKEN;
+let activeAstrBotBridge: { dispose(): Promise<void> } | undefined;
+async function enableAstrBotBridge(services: NonNullable<typeof activeServices>) {
+  if (!isAstrBotBridgeToken(astrBotToken)) return;
+  const port = Number(process.env.ZCODIUM_ASTRBOT_PORT ?? 8766);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) return;
+  const bots = services.getOptional(IBotsService);
+  const provider = getAstrBotBridgeProvider(services);
+  if (!bots || !provider) return;
+  const configuredBot = async () => {
+    const { bots: configs } = await bots.getConfig();
+    const enabled = configs.filter((bot) => bot.provider === "astrbot" && bot.enabled);
+    const bot = enabled.length === 1 ? enabled[0] : undefined;
+    return bot?.allowedWorkspaces.length && !bot.allowedWorkspaces.includes("*") ? bot : undefined;
+  };
+  const listener = await startBotsBridgeServer({
+    token: astrBotToken,
+    port,
+    getStatus: async () => {
+      const bot = await configuredBot();
+      return { enabled: !!bot, workspaceCount: bot?.allowedWorkspaces.length ?? 0 };
+    },
+    handleCommand: async (frame) => {
+      const bot = await configuredBot();
+      if (!bot || activeServices !== services) return false;
+      const bindingId = provider.beginTurn(frame, bot.id);
+      try {
+        await bots.handleProviderCallback("astrbot", provider.createTrustedCallback(frame, bot.id));
+        return true;
+      } finally {
+        provider.settleTurn(bindingId);
+      }
+    },
+    resume: async (cursors, send) => {
+      for (const [bindingId, replay] of provider.resolveResume(cursors)) {
+        if (replay.needsSnapshot) {
+          const snapshot = await provider.buildSnapshot(bindingId);
+          if (snapshot) send(snapshot);
+        } else {
+          for (const frame of replay.frames) send(frame);
+        }
+      }
+    },
+    ack: (id) => provider.ackDeliveryByFrameId(id),
+  });
+  if (activeServices !== services || hasDisposedHostResources) {
+    await listener.close();
+    return;
+  }
+  const attachment = provider.attachTransport(listener.transport);
+  activeAstrBotBridge = {
+    async dispose() {
+      attachment.dispose();
+      provider.dispose();
+      await listener.close();
+    },
+  };
+}
+
 async function disposeHostResources(reason: string): Promise<HostShutdownResult> {
   databaseStartup?.dispose();
   pendingStartupAttachments.clear();
@@ -3028,8 +3033,6 @@ async function disposeHostResources(reason: string): Promise<HostShutdownResult>
     windowHostExtensions = null;
     stopHostNetworkTelemetry();
     hostNetworkCapture.setCaptureId(null);
-    hostSelfResourceTelemetry.stop();
-    disposeLocalResourceTelemetry();
     disposeAttachedServicePorts();
     windowHostControllerRuntime.dispose();
     for (const key of Array.from(cronRunSubscriptions.keys())) {
@@ -3047,6 +3050,8 @@ async function disposeHostResources(reason: string): Promise<HostShutdownResult>
       activeSessionRealtimePort = null;
     }
 
+    await activeAstrBotBridge?.dispose();
+    activeAstrBotBridge = undefined;
     const servicesToDispose = activeServices;
     activeServices = null;
     // Registry 是全部远端 connection 的唯一 owner；释放失败不能阻塞本地服务继续收口。
@@ -3125,7 +3130,6 @@ function disposeHostResourcesBestEffort(reason: string): void {
   windowHostExtensions = null;
   stopHostNetworkTelemetry();
   hostNetworkCapture.setCaptureId(null);
-  disposeLocalResourceTelemetry();
   disposeAttachedServicePorts();
   windowHostControllerRuntime.dispose();
   for (const key of Array.from(cronRunSubscriptions.keys())) {
@@ -4356,6 +4360,9 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
                 process.platform === "win32" ? cuaOperationStateReporter : undefined,
             });
             activeServices = initializedServices;
+            void enableAstrBotBridge(initializedServices).catch(() =>
+              logger.warn("AstrBot loopback bridge unavailable"),
+            );
             activeHostApiNetworkTransport = hostApiNetworkTransport;
             return initializedServices;
           },
@@ -4476,14 +4483,13 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
           projects: services.get(IProjectService),
           // 能力 models.list（§18.1 H9）：与输入框模型选择器同一份视图。
           modelSelection: services.get(IModelSelectionService),
-          // 授权记录与审计（§17.7、§17.8）：~/.zcode/v2/extensions，只由扩展门面读写。
+          // 授权记录与审计（§17.7、§17.8）：<dataBaseDir>/.zcodium/v2/extensions，只由扩展门面读写。
           dataDir: join(getAppConfigDir(), "extensions"),
           postToMain: (message) => parentPort.postMessage(message),
         });
         services.register(IExtensionsService, windowHostExtensions.service);
         services.register(IExtensionViewsService, windowHostExtensions.viewsService);
         services.register(IExtensionGrantsService, windowHostExtensions.grantsService);
-        wireLocalResourceTelemetry(services);
         hasDisposedHostResources = false;
         disposeHostResourcesInFlight = null;
         const agentWarmupTargets =

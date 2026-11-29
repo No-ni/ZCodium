@@ -48,7 +48,10 @@ export interface BotProviderAcknowledgeResult {
   handled?: boolean;
 }
 
+export type BotTaskLifecyclePhase = "started" | "awaiting_input" | "completed" | "failed";
+
 export interface BotProviderAdapter {
+  notifyTaskLifecycle?(bot: BotConfig, actor: BotActor, phase: BotTaskLifecyclePhase): void;
   readTopicResourceMessage?(
     bot: BotConfig,
     target: { messageId: string; chatId: string; threadId: string },

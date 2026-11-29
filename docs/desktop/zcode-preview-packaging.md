@@ -87,7 +87,7 @@ ZCODE_ENV=test
        -> appData/ZCode Preview (single-instance/session/cache isolation)
   -> business data: ${ZCODE_HOME:-$HOME/.zcode} (shared)
   -> updater: disabled
-  -> CUA install: ~/.zcode/computer-use/preview/ZCode Computer Use.app
+  -> CUA install: ~/.zcodium/computer-use/preview/ZCode Computer Use.app
        -> signed helper identity remains dev.zcode.cua-helper
        -> trusted launcher is prod OR preview app id, same Team pin
 ```

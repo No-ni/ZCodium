@@ -17,6 +17,7 @@ import {
   BOTS_STATE_FILE,
   createDefaultBotsConfig,
 } from "./config.js";
+import { normalizeBotConfig } from "./botConfigHelpers.js";
 import { importLegacyBotConfig, importLegacyBotState } from "./storageMigration.js";
 
 async function readOptionalJson(path: string): Promise<unknown | undefined> {
@@ -39,7 +40,15 @@ export class BotsRepo {
     return withFileLock(path, async () => {
       const current = await readOptionalJson(path);
       // 回滚兼容：v3 已存在就只认 v3；损坏时暴露错误，绝不能恢复旧 Bot 或覆盖用户新修改。
-      if (current !== undefined) return botsConfigFileSchema.parse(current);
+      if (current !== undefined) {
+        const config = botsConfigFileSchema.parse(current);
+        return {
+          ...config,
+          bots: config.bots.map((bot) =>
+            bot.provider === "astrbot" ? normalizeBotConfig(bot) : bot,
+          ),
+        };
+      }
       const legacy = await readOptionalJson(join(this.configDir, BOTS_LEGACY_CONFIG_FILE));
       const config = botsConfigFileSchema.parse(
         legacy === undefined ? createDefaultBotsConfig() : importLegacyBotConfig(legacy),
@@ -50,7 +59,10 @@ export class BotsRepo {
   }
 
   async writeConfig(config: BotsConfigFile): Promise<BotsConfigFile> {
-    const parsed = botsConfigFileSchema.parse(config);
+    const parsed = botsConfigFileSchema.parse({
+      ...config,
+      bots: config.bots.map((bot) => (bot.provider === "astrbot" ? normalizeBotConfig(bot) : bot)),
+    });
     const path = join(this.configDir, BOTS_CONFIG_FILE);
     await withFileLock(path, () => writeJson(path, parsed));
     return parsed;

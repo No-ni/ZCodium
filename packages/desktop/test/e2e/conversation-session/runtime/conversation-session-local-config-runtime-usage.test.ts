@@ -1,5 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import {
   TID_MCP_SERVER_ROW,
   TID_SETTINGS_BACK_BUTTON,
@@ -532,14 +533,14 @@ async function createCommandInSettings(): Promise<void> {
 /** 技能没有设置页新建入口（「新建」是开一个让 Agent 写文件的任务），直接写文件。 */
 async function writeSkillFile(homeDir: string): Promise<void> {
   await writeText(
-    join(homeDir, ".zcode", "skills", SKILL_NAME, "SKILL.md"),
+    join(resolveE2EStorageRoot(homeDir), "skills", SKILL_NAME, "SKILL.md"),
     `---\nname: ${SKILL_NAME}\ndescription: ${SKILL_DESC} local runtime skill\n---\n\n${SKILL_BODY}\n`,
   );
 }
 
 /** inline 插件没有设置页添加入口，写插件目录并登记到 config.json 的 plugins.dirs。 */
 async function writeInlinePlugin(homeDir: string): Promise<void> {
-  const dir = join(homeDir, ".zcode", "plugins", INLINE_PLUGIN);
+  const dir = join(resolveE2EStorageRoot(homeDir), "plugins", INLINE_PLUGIN);
   await writeText(
     join(dir, ".zcode-plugin", "plugin.json"),
     `${JSON.stringify(
@@ -556,7 +557,7 @@ async function writeInlinePlugin(homeDir: string): Promise<void> {
     )}\n`,
   );
   await writeText(join(dir, "server.cjs"), `${mcpServerScript(INLINE_PLUGIN, INLINE_RESULT)}\n`);
-  const configPath = join(homeDir, ".zcode", "cli", "config.json");
+  const configPath = join(resolveE2EStorageRoot(homeDir), "cli", "config.json");
   const config = await readFile(configPath, "utf-8")
     .then((text) => JSON.parse(text) as LocalCliConfig)
     .catch((): LocalCliConfig => ({}));

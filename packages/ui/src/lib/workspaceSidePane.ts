@@ -109,6 +109,14 @@ export interface WhiteboardSidePaneTab {
   title: string;
 }
 
+export interface RequestRecordsSidePaneTab {
+  id: string;
+  type: "request-records";
+  ownerTaskId: string;
+  workspaceKey?: string | null;
+  openedAt?: number;
+}
+
 export interface ModelTrajectorySidePaneTab {
   id: string;
   type: "model-trajectory";
@@ -585,6 +593,7 @@ export type WorkspaceSidePaneTab =
   | TreemappingSidePaneTab
   | WhiteboardSidePaneTab
   | ModelTrajectorySidePaneTab
+  | RequestRecordsSidePaneTab
   | PluginMarketSidePaneTab
   | DeveloperToolsSidePaneTab
   | TerminalSidePaneTab
@@ -1219,6 +1228,7 @@ export function isSidePaneTabVisibleInScope(
     case "code-viewer":
     case "whiteboard":
     case "model-trajectory":
+    case "request-records":
     case "new-tab":
     case "terminal":
       return sidePaneOwnerKey(tab.ownerTaskId) === sidePaneOwnerKey(scope.ownerTaskId);
@@ -1916,6 +1926,18 @@ export function openWhiteboardSidePane(
   },
 ): WorkspaceSidePaneState {
   return activateSidePaneTab(current, createWhiteboardSidePaneTab(options));
+}
+
+export function openRequestRecordsSidePane(
+  current: WorkspaceSidePaneState | null,
+  taskId: string,
+): WorkspaceSidePaneState {
+  return activateSidePaneTab(current, {
+    id: `request-records:${taskId}`,
+    type: "request-records",
+    ownerTaskId: taskId,
+    openedAt: Date.now(),
+  });
 }
 
 export function openModelTrajectorySidePane(

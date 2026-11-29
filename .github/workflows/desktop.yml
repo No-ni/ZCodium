@@ -1,0 +1,232 @@
+name: Desktop Release Build
+run-name: Desktop release build • ${{ inputs.version }} • ${{ inputs.source_sha }}
+
+# 发布授权后才手动启动；push、PR、tag、Release 和定时均不触发。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact stable app version (X.Y.Z; no v prefix)
+        required: true
+        type: string
+      source_sha:
+        description: Full SHA of the reviewed default-branch commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zcodium-desktop-release
+  cancel-in-progress: false
+
+env:
+  HUSKY: "0"
+  ZCODE_ENV: production
+  ZCODIUM_UPDATE_ORIGIN: ""
+  ZCODE_AUTO_UPDATE: "0"
+  RELEASE_VERSION: ${{ inputs.version }}
+  RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
+  ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+  ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
+
+jobs:
+  prepare:
+    name: Authorize release source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      node_version: ${{ steps.release.outputs.node_version }}
+      pnpm_version: ${{ steps.release.outputs.pnpm_version }}
+    steps:
+      - name: Require owner dispatch at the exact protected default-branch commit
+        shell: bash
+        env:
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = No-ni/ZCodium
+          test "$GITHUB_ACTOR" = "$REPOSITORY_OWNER"
+          test "$TRIGGERING_ACTOR" = "$REPOSITORY_OWNER"
+          test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+          test "$REF_PROTECTED" = true
+          test "$RELEASE_SOURCE_SHA" = "$GITHUB_SHA"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check release version and toolchain before installing anything
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/zcodium/desktop-release.mjs gate
+
+  checks:
+    name: Source and release contract checks
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          node-version: ${{ needs.prepare.outputs.node_version }}
+          pnpm-version: ${{ needs.prepare.outputs.pnpm_version }}
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - name: Verify workflows, update metadata and third-party notices
+        run: |
+          node --test scripts/test/zcodium-desktop-workflow.test.mjs scripts/test/zcodium-github-release-check.test.mjs scripts/third-party-notices.test.mjs
+          node --input-type=module -e 'import { readVerifiedNotices } from "./scripts/third-party-notices.mjs"; await readVerifiedNotices();'
+
+  package:
+    name: Sign and package ${{ matrix.platform }} ${{ matrix.arch }}
+    needs: [prepare, checks]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: win
+            arch: x64
+            image: windows-2025
+          - platform: win
+            arch: arm64
+            image: windows-2025
+          - platform: mac
+            arch: arm64
+            image: macos-15
+          - platform: mac
+            arch: x64
+            image: macos-15-intel
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 120
+    environment:
+      name: ${{ matrix.platform == 'win' && 'desktop-release-windows' || 'desktop-release-macos' }}
+    env:
+      ZCODE_TARGET_OS: ${{ matrix.platform }}
+      ZCODE_TARGET_ARCH: ${{ matrix.arch }}
+      ZCODE_DESKTOP_DIST_DIR: dist-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          node-version: ${{ needs.prepare.outputs.node_version }}
+          pnpm-version: ${{ needs.prepare.outputs.pnpm_version }}
+      - name: Prepare and compile only the desktop release
+        shell: bash
+        run: |
+          pnpm prepare:desktop-runtime
+          pnpm --filter @zcode/desktop build:no-runtime-assets
+      - name: Package and sign Windows with the release certificate
+        if: matrix.platform == 'win'
+        shell: pwsh
+        env:
+          ZCODIUM_REQUIRE_RELEASE_SIGNING: "1"
+          WIN_CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+          WINDOWS_SIGNER_THUMBPRINT: ${{ vars.WINDOWS_SIGNER_THUMBPRINT }}
+        run: |
+          if (!$env:WIN_CSC_LINK -or !$env:WIN_CSC_KEY_PASSWORD -or $env:WINDOWS_SIGNER_THUMBPRINT -notmatch '^[0-9a-fA-F]{40}$') {
+            throw 'Windows release signing environment is not configured'
+          }
+          pnpm --filter @zcode/desktop bundle -- --os win --arch $env:ZCODE_TARGET_ARCH --skip-prepare --skip-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dist = 'packages/desktop/dist-ci'
+          $unpacked = if ($env:ZCODE_TARGET_ARCH -eq 'arm64') { 'win-arm64-unpacked' } else { 'win-unpacked' }
+          $installer = Join-Path $dist "ZCodium-$env:RELEASE_VERSION-win-$env:ZCODE_TARGET_ARCH.exe"
+          foreach ($file in @($installer, (Join-Path $dist "$unpacked/ZCodium.exe"))) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:WINDOWS_SIGNER_THUMBPRINT) {
+              throw 'Windows release file is not signed by the configured publisher'
+            }
+          }
+      - name: Package and sign macOS with Developer ID
+        if: matrix.platform == 'mac'
+        shell: bash
+        env:
+          ZCODIUM_REQUIRE_RELEASE_SIGNING: "1"
+          ZCODE_ENABLE_MAC_SIGN: "1"
+          CSC_LINK: ${{ secrets.MACOS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CSC_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          test -n "$CSC_LINK"
+          test -n "$CSC_KEY_PASSWORD"
+          [[ "$APPLE_SIGNING_IDENTITY" == 'Developer ID Application: '* ]]
+          [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
+          pnpm --filter @zcode/desktop bundle -- --os mac --arch "$ZCODE_TARGET_ARCH" --skip-prepare --skip-build
+          dist=packages/desktop/dist-ci
+          app_dir="$dist/mac"
+          if [[ "$ZCODE_TARGET_ARCH" = arm64 ]]; then app_dir="$dist/mac-arm64"; fi
+          app="$app_dir/ZCodium.app"
+          image="$dist/ZCodium-$RELEASE_VERSION-mac-$ZCODE_TARGET_ARCH.dmg"
+          for file in "$app" "$image"; do
+            /usr/bin/codesign --verify --strict "$file"
+            metadata="$(/usr/bin/codesign -dv --verbose=4 "$file" 2>&1)"
+            grep -qx "TeamIdentifier=$APPLE_TEAM_ID" <<< "$metadata"
+            grep -q '^Authority=Developer ID Application: ' <<< "$metadata"
+          done
+          /usr/bin/codesign --verify --deep --strict "$app"
+          expected_arch=x86_64
+          if [[ "$ZCODE_TARGET_ARCH" = arm64 ]]; then expected_arch=arm64; fi
+          test "$(/usr/bin/lipo -archs "$app/Contents/MacOS/ZCodium")" = "$expected_arch"
+      - name: Notarize and staple macOS disk image
+        if: matrix.platform == 'mac'
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          test -n "$APPLE_ID"
+          test -n "$APPLE_APP_SPECIFIC_PASSWORD"
+          image="packages/desktop/dist-ci/ZCodium-$RELEASE_VERSION-mac-$ZCODE_TARGET_ARCH.dmg"
+          xcrun notarytool submit "$image" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+          xcrun stapler staple "$image"
+          xcrun stapler validate "$image"
+      - name: Collect the final installer, update manifest and checksums
+        run: node scripts/zcodium/desktop-release.mjs collect
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/desktop-release/${{ matrix.platform }}-${{ matrix.arch }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  attest:
+    name: Attest release asset provenance
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # 只有不执行应用源码的证明 job 拥有 OIDC/证明权限；所有 job 均无 Release 写权限。
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: desktop-*
+          path: release-artifacts
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: |
+            release-artifacts/desktop-*/ZCodium-*.exe
+            release-artifacts/desktop-*/ZCodium-*.dmg
+            release-artifacts/desktop-*/ZCodium-*.update.json
+            release-artifacts/desktop-*/ZCodium-*.build.json
+            release-artifacts/desktop-*/ZCodium-*.sha256.txt

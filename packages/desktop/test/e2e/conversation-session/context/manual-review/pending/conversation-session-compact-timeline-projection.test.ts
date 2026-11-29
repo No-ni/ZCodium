@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { clearAppData, DEFAULT_WORKSPACE } from "#e2e/helpers/desktop-app";
 import { restartIntoWorkspacePreservingProfile } from "#e2e/helpers/model-provider-restart-runtime";
 import { releaseControlledReplay } from "#e2e/helpers/controlled-replay";
@@ -125,7 +125,7 @@ function readTurns() {
 }
 
 function seedManualFailedHistory(sessionId: string, tail: string) {
-  const db = new DatabaseSync(join(homedir(), ".zcode/cli/db/db.sqlite"));
+  const db = new DatabaseSync(join(resolveE2EStorageRoot(), "cli/db/db.sqlite"));
   try {
     const message = db
       .prepare(

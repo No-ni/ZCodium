@@ -1,5 +1,7 @@
 # Desktop storage profile 回滚
 
+> 历史边界：下文记录上游撤销 storage profile 的过程，并非 ZCodium 当前默认路径或迁移策略。当前使用自有数据根，见[本机数据路径](configurable-data-directory.md)。
+
 ## 决策
 
 回滚 `2a9e692862` 引入、`8e3a2ded32` 调整的 Desktop storage profile 隔离，

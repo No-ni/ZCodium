@@ -40,6 +40,23 @@ export function normalizeUsage(usage?: Partial<LanguageModelUsage>): ModelUsage 
   };
 }
 
+export function normalizeRequestRecordUsage(
+  usage?: LanguageModelUsage,
+): Pick<ModelUsage, "inputTokens" | "cacheReadTokens"> | undefined {
+  if (!usage) return undefined;
+  const cacheReadTokens = usage.inputTokenDetails?.cacheReadTokens;
+  if (cacheReadTokens === 0) {
+    // 这三种协议的 SDK 都可能把未报告的缓存读取补成 0；单条记录不能把它当作实测未命中。
+    const raw = usage.raw;
+    const reportedZero =
+      raw?.cache_read_input_tokens === 0 ||
+      asRecord(raw?.prompt_tokens_details).cached_tokens === 0 ||
+      asRecord(raw?.input_tokens_details).cached_tokens === 0;
+    if (!reportedZero) return { inputTokens: usage.inputTokens };
+  }
+  return { inputTokens: usage.inputTokens, cacheReadTokens };
+}
+
 export function normalizeReasoning(
   reasoning?: readonly {
     providerMetadata?: unknown;

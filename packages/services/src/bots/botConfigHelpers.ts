@@ -1,4 +1,5 @@
 import {
+  ALL_BOT_WORKSPACES,
   normalizeBotReplyGranularity,
   type BotActor,
   type BotCommandPolicy,
@@ -68,6 +69,12 @@ export function findBoundUser(bot: BotConfig, actor: BotActor): BotConfig | null
 export function normalizeBotConfig(bot: BotConfig): BotConfig {
   const normalized = {
     ...bot,
+    // 通配符是上游渠道的默认值，不能授予 loopback 桥接全项目权限。
+    enabled:
+      bot.enabled &&
+      (bot.provider !== "astrbot" ||
+        (bot.allowedWorkspaces.some((id) => id.trim()) &&
+          !bot.allowedWorkspaces.some((id) => id.trim() === ALL_BOT_WORKSPACES))),
     // Bot 配置化后 allowedWorkspaces 是唯一 workspace 权限边界；空数组统一落成 "*"。
     allowedWorkspaces: normalizeAllowedWorkspaces(bot.allowedWorkspaces),
     allowedCommands: normalizeBotCommandPolicy(bot.allowedCommands),

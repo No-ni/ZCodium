@@ -1,3 +1,4 @@
+import { resolvePreferredSummaryModel } from "../methods/runtime-model.js";
 import { selectActiveConversationBranch, type TraceContext } from "../deps.js";
 import {
   buildMemoryExtractionPrompt,
@@ -9,6 +10,7 @@ import { runMemoryAgentLoop } from "../../memory/memory-agent-loop.js";
 import { scanMemoryManifest } from "../../memory/recall/index.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import {
+  bindProjectMemoryModel,
   captureProjectMemoryAgentContext,
   createProjectMemoryAgentToolRunner,
   projectMemoryAgentEntries,
@@ -145,15 +147,28 @@ async function executeProjectMemoryExtraction(
         manifest,
         messageCount: input.messageCount,
       });
+      const preferred = await resolvePreferredSummaryModel(runtime, "memory");
+      input.abortSignal.throwIfAborted();
+      const model = preferred
+        ? bindProjectMemoryModel(runtime, { ...input.snapshot, model: preferred.model })
+        : input.snapshot.model;
+      const snapshot = preferred ? {
+        ...input.snapshot,
+        model,
+        tools: runtime.getTools(model).filter((tool) => tool.name !== "ToolSearch").map((tool) => ({ ...tool })),
+      } : input.snapshot;
       await runMemoryAgentLoop({
         abortSignal: input.abortSignal,
         bashShellSelection: input.snapshot.bashShellSelection,
         entries: projectMemoryAgentEntries(input.snapshot, prompt),
-        executeToolCalls: createProjectMemoryAgentToolRunner(runtime, input.snapshot),
+        // 工具投影和执行必须共用总结模型的快照，不能由主会话模型执行。
+        executeToolCalls: createProjectMemoryAgentToolRunner(runtime, snapshot),
+        imagePolicyRuntime: runtime,
         maxTurns: EXTRACTION_MAX_TURNS,
         registry: runtime.registry,
-        renderRequest: (entries) => renderProjectMemoryAgentRequest(input.snapshot, entries),
-        model: input.snapshot.model,
+        renderRequest: (entries) => renderProjectMemoryAgentRequest(snapshot, entries),
+        model,
+        preferredReasoningLevel: preferred?.selection.options?.reasoningLevel,
         rootDir: input.snapshot.memoryRoot,
         workingDirectory: input.snapshot.workingDirectory,
         workspaceRoot: input.snapshot.workspaceRoot,

@@ -68,7 +68,7 @@ provider completion -> adapter 检查终止原因
   随后保留原 provider 错误终止，不发起 fallback 请求，也不回到失败 execution provider 做 recovery。
   settlement 若提交了工具结果，必须重置 output-token continuation 预算；纯 text/reasoning tail discard 不重置。
   此边界对 desktop continuous 与 mobile replayable 使用同一 runtime 事件/持久化事实。
-- SSE stream 不使用普通 HTTP 总请求超时；adapter 使用事件间隔 idle timeout。每次等待下一个 AI SDK stream chunk / SSE event 时单独计时，事件到达后重置；总耗时可以超过初始 idle timeout。默认初始 idle timeout 为 600000ms，可通过 `~/.zcode/cli/config.json` 的 `modelStream.idleTimeoutMs` 覆盖。SSE idle timeout 在重试场景按次数递增：首请求使用配置的 base timeout，第一次重试在 base 上增加 30000ms，第二次重试增加 60000ms，之后每次继续增加 30s。adapter 内部 pre-output retry 使用 `attempt - 1` 递增；越过 adapter 边界后的 core stream recovery 必须把 `streamRecovery.retryNumber` 作为请求级 retry number 传给 adapter，因为恢复请求在 adapter 看起来仍是新的 `attempt=1`。
+- SSE stream 不使用普通 HTTP 总请求超时；adapter 使用事件间隔 idle timeout。每次等待下一个 AI SDK stream chunk / SSE event 时单独计时，事件到达后重置；总耗时可以超过初始 idle timeout。默认初始 idle timeout 为 600000ms，可通过 `~/.zcodium/cli/config.json` 的 `modelStream.idleTimeoutMs` 覆盖。SSE idle timeout 在重试场景按次数递增：首请求使用配置的 base timeout，第一次重试在 base 上增加 30000ms，第二次重试增加 60000ms，之后每次继续增加 30s。adapter 内部 pre-output retry 使用 `attempt - 1` 递增；越过 adapter 边界后的 core stream recovery 必须把 `streamRecovery.retryNumber` 作为请求级 retry number 传给 adapter，因为恢复请求在 adapter 看起来仍是新的 `attempt=1`。
 - SSE idle timeout 触发时必须发布 `model_stream_stalled`，abort 当前 provider 请求，并归一为 `stream_idle_timeout`。如果尚未越过重试边界，则复用 adapter 统一 retry budget；如果已经产出非空 `reasoning_delta`、非空 `text_delta`、`tool_call` 或 `finish`，adapter 不得自动重放，本次 stream 失败交给 core runtime recovery 判断是否重新发起新的 SSE streaming request。
 - v1 不新增 `stream_reset` 事件；adapter 在达到重试边界或 stream 成功结束前不向上游释放不可见的 retry-safe 前奏。非空 `reasoning_delta` 已是实时可见边界，core 通过现有 `stream_recovery_tail_discarded` 让投影把失败行收口为 interrupted，再由新 assistant message id 承接恢复流。
 - 非可重试错误或重试预算耗尽时，应包装为稳定的 adapter error，保留原始 cause、statusCode、attempt、requestId、traceId 和 model 信息。
@@ -117,7 +117,7 @@ core recovery 的可观测性要求：
 
 ## SSE Idle Timeout 配置
 
-`~/.zcode/cli/config.json` 支持配置模型流式输出的初始 idle timeout：
+`~/.zcodium/cli/config.json` 支持配置模型流式输出的初始 idle timeout：
 
 ```json
 {
@@ -182,7 +182,7 @@ core recovery 的可观测性要求：
 - SSE 事件间隔超过 `modelStream.idleTimeoutMs` 时，应发布 `model_stream_stalled`，abort provider 请求，并以 `stream_idle_timeout` 进入失败/重试事件。
 - SSE retry 的 idle timeout 应按重试次数递增；测试必须覆盖 adapter 根据请求级 retry number 发布递增后的 `model_stream_stalled.timeoutMs`。
 - SSE 总耗时超过 `modelStream.idleTimeoutMs` 但每个事件间隔都小于 idle timeout 时，应继续正常完成，不应触发普通 HTTP 总超时。
-- `modelStream.idleTimeoutMs` 配置应从 `~/.zcode/cli/config.json` 进入 runtime config，并传入 `AiSdkModelAdapter`。
+- `modelStream.idleTimeoutMs` 配置应从 `~/.zcodium/cli/config.json` 进入 runtime config，并传入 `AiSdkModelAdapter`。
 - iterator 在已经产出 `text_delta` 或 `tool_call` 后发生可重试网络错误时，不应自动重试。
 - core recovery 的 `model_request_started` 即使 adapter `attempt=1`，只要携带 `streamRecovery.retryNumber/maxRetries`，ZCode UI、service runtime snapshot 和 protocol `_meta.zcode.apiRetry` 都应展示对应的重试次数。
 - `ZCODE_MODEL_RETRY_MAX_RETRIES` 覆盖默认 retry budget，且 `maxAttempts` 仍按“首次请求 + 重试次数”上报。

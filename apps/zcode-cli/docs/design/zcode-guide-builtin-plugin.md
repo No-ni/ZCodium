@@ -61,7 +61,7 @@ apps/zcode-cli/packages/zcode-guide-plugin/
 
 ## 关键事实（对齐源码，修正了旧文档）
 
-- **用户主配置是 `~/.zcode/cli/config.json`**（不是 `~/.zcode/config.json`）。项目配置 `<repo>/.zcode/config.json` 或 `<repo>/zcode.json`。
+- **用户主配置是 `~/.zcodium/cli/config.json`**（不是 `~/.zcodium/config.json`）。项目配置 `<repo>/.zcode/config.json` 或 `<repo>/zcode.json`。
 - **MCP `.agents/mcp.json` 差异（CLI vs 客户端）**：`apps/zcode-cli` CLI 运行时不读 `.agents/mcp.json`；但**桌面客户端会读**（`packages/desktop/src/main/mcpUserDirectory/index.ts` 的 `AGENTS_MCP_DESCRIPTOR`），作为同 scope 的 fallback（该 scope 的 `.zcode` 无 MCP server 时才读，key 用顶层 `mcpServers`），并喂给运行会话。技能面向客户端，故按客户端行为书写。项目级 MCP 默认 **untrusted**，不自动连接，需 `/mcp connect`。MCP 覆盖顺序 `cli > env > user > project > system`（user 盖 project）。
 - **MCP 无 headless 子命令**：`/mcp`、`/mcp connect` 是 TUI 交互命令；无 `--json`。最接近的结构化视图是 `zcode plugins list --json`（仅列插件 MCP 名，无连接状态）。
 - **skills/commands 发现顺序**：explicit → user `.zcode` → user `.agents` → project `.zcode`（cwd 上溯到 git 根）→ project `.agents` → 已启用插件。skills 按**路径**为身份、load 时**首个同名先赢**；commands 按**规范化命令名**去重、**先到先赢**并把 loser 记为 `custom_command_duplicate_name`。
@@ -70,7 +70,7 @@ apps/zcode-cli/packages/zcode-guide-plugin/
 - **hooks 信任门已移除**（commit bfde6ff44）：`canRunPluginHooks` 现恒 `true`，三方插件 hook **也会执行**。旧“仅官方执行/三方仅诊断”说法已过时；`marketplace.ts` 仍残留一条误导性 `plugin_unsupported_component` 警告。配置文件 hooks 需显式 `hooks.enabled=true`；有任一插件 hook 时运行器被强制启用。
 - **hooks 事件名**（精确 7 个）：`SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PermissionRequest`、`PostToolUse`、`PostToolUseFailure`、`Stop`。`matcher` 是**大小写敏感正则**，对工具事件匹配工具名（含别名 `Task→Agent`、`Write|Edit→ApplyPatch`）。`command` 的 `timeout` 单位为**秒**，`process` 的 `timeoutMs` 为**毫秒**；`async` 字段目前是运行时 no-op。
 - **git 代理只认 `ZCODE_HTTP_PROXY`**（不认裸 `http_proxy`）——marketplace clone 失败时先查这个。
-- 停用/禁用状态持久化在 `~/.zcode/cli/config.json` 的 `plugins.enabledPlugins[id]`；内置“卸载”写 `plugins.suppressedBuiltins`；按路径禁用 skill/command 用 `skill["/abs/SKILL.md"].enable=false`。
+- 停用/禁用状态持久化在 `~/.zcodium/cli/config.json` 的 `plugins.enabledPlugins[id]`；内置“卸载”写 `plugins.suppressedBuiltins`；按路径禁用 skill/command 用 `skill["/abs/SKILL.md"].enable=false`。
 
 ## 验收
 

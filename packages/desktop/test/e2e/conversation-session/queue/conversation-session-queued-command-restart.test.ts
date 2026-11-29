@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_WORKSPACE, clearAppData } from "#e2e/helpers/desktop-app";
@@ -108,7 +108,7 @@ async function waitForSessionInput(
 }
 
 function readSessionInput(sessionId: string): SessionInputRow | null {
-  const database = new DatabaseSync(join(homedir(), ".zcode", "cli", "db", "db.sqlite"), {
+  const database = new DatabaseSync(join(resolveE2EStorageRoot(), "cli", "db", "db.sqlite"), {
     readOnly: true,
   });
   try {

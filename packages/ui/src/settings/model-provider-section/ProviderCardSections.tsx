@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- 模型供应商卡片仍在迁移期集中维护多个紧耦合区块，后续拆分时再移除。 */
 import {
   useCallback,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -11,9 +12,10 @@ import type {
   ProviderSettingsFormModel,
 } from "@/lib/providerSettingsFormTypes.js";
 import type { ModelConnectivityResult } from "@zcode/shared";
-import type { ProviderApiType } from "@zcode/provider";
+import { isApiKeyAccess, isOfficialOpenAIResponsesApi, type ProviderApiType } from "@zcode/provider";
 import {
   TID_MODEL_PROVIDER_ADD_MODEL_BUTTON,
+  TID_MODEL_PROVIDER_FETCH_MODELS_BUTTON,
   TID_MODEL_PROVIDER_BASE_URL_INPUT,
   TID_MODEL_PROVIDER_MODEL_DELETE_BUTTON,
   TID_MODEL_PROVIDER_MODEL_INPUT,
@@ -24,6 +26,7 @@ import {
 import { InfoIcon, LockKeyholeIcon, Plus, Pencil, Trash2, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
+import { Switch } from "@/components/ui/switch.js";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -42,12 +45,22 @@ import { ProviderModelMetadataDialog } from "@/settings/model-provider-section/P
 import {
   PROVIDER_CONNECTION_API_FORMATS,
   ProviderApiFormatSelect,
+  ProviderRequestCompressionSelect,
   resolveProviderConnectionApiFormatDisplayLabel,
 } from "@/settings/model-provider-section/ProviderApiFormatSelect.js";
 import { SortableProviderModelList } from "@/settings/model-provider-section/SortableProviderModelList.js";
 import { useProviderModelDraft } from "@/settings/model-provider-section/useProviderModelDraft.js";
 import { ProviderLogo } from "@/settings/model-provider-section/ProviderLogo.js";
-import type { ProviderConfigObject } from "@zcode/provider";
+import type { ProviderConfigObject, ProviderRequestCompression } from "@zcode/provider";
+import type { ProviderModelCatalogMetadata, ProviderModelCatalogResult } from "@zcode/services";
+import { ProviderModelCatalogDialog } from "./ProviderModelCatalogDialog.js";
+import {
+  markCatalogItemsAdded,
+  resolveModelCatalogItems,
+  summarizeCatalogAddResults,
+  withCatalogMetadata,
+  type ProviderModelCatalogItem,
+} from "./providerModelCatalogSelection.js";
 
 export {
   resolveProviderConnectionApiFormatDisplayLabel,
@@ -185,6 +198,10 @@ export function ProviderConnectionSection({
   provider,
   readOnly,
   apiFormat,
+  requestCompression,
+  onRequestCompressionChange,
+  responsesStateful,
+  onResponsesStatefulChange,
   baseUrlValue,
   onApiFormatChange,
   onBaseUrlChange,
@@ -196,6 +213,10 @@ export function ProviderConnectionSection({
   provider: ProviderSettingsFormProvider;
   readOnly?: boolean;
   apiFormat: ProviderApiType;
+  requestCompression: ProviderRequestCompression;
+  onRequestCompressionChange: (value: ProviderRequestCompression) => void;
+  responsesStateful: boolean;
+  onResponsesStatefulChange: (value: boolean) => void;
   baseUrlValue: string;
   onApiFormatChange: (value: ProviderApiType) => void;
   onBaseUrlChange: (value: string) => void;
@@ -274,6 +295,16 @@ export function ProviderConnectionSection({
           </label>
           <ProviderApiFormatSelect value={apiFormat} onChange={onApiFormatChange} />
         </div>
+      ) : null}
+      <ProviderRequestCompressionSelect
+        value={requestCompression}
+        onChange={onRequestCompressionChange}
+      />
+      {isOfficialOpenAIResponsesApi(apiFormat, baseUrlValue) ? (
+        <label className="flex items-center gap-3 text-ui-base text-foreground-subtle">
+          <Switch checked={responsesStateful} onCheckedChange={onResponsesStatefulChange} />
+          {intl.formatMessage({ id: "settings.modelProvider.responsesStateful" })}
+        </label>
       ) : null}
     </>
   );
@@ -358,6 +389,7 @@ export function ProviderModelsSection({
   onModelEnabledChange,
   onDeleteModel,
   onAddModel,
+  onFetchModels,
   onReorderModelIds,
   settingsRevision = 0,
 }: {
@@ -374,6 +406,7 @@ export function ProviderModelsSection({
   ) => void | Promise<void>;
   onDeleteModel: (modelId: string) => void;
   onModelEnabledChange?: (modelId: string, enabled: boolean) => void | Promise<void>;
+  onFetchModels?: () => Promise<ProviderModelCatalogResult>;
   onAddModel: (model: ProviderSettingsFormModel) => void | Promise<void>;
   onReorderModelIds?: (modelIds: string[]) => void;
   settingsRevision?: number;
@@ -394,6 +427,117 @@ export function ProviderModelsSection({
     | "reasoningLevelMap"
     | null
   >(null);
+  const [catalogDialogOpen, setCatalogDialogOpen] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogSaving, setCatalogSaving] = useState(false);
+  const catalogSavingRef = useRef(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogMetadata, setCatalogMetadata] = useState<
+    Readonly<Record<string, ProviderModelCatalogMetadata>>
+  >({});
+  const [catalogItems, setCatalogItems] = useState<readonly ProviderModelCatalogItem[]>([]);
+  const catalogRequestRef = useRef(0);
+  const existingModelIds = useMemo(() => models.map((model) => model.modelId), [models]);
+
+  const resolveCatalogFailureMessage = useCallback(
+    (result: Extract<ProviderModelCatalogResult, { success: false }>): string => {
+      const localizedReason = intl.formatMessage({
+        id: `settings.modelProvider.modelCatalog.reason.${result.error.code}`,
+      });
+      return intl.formatMessage(
+        { id: "settings.modelProvider.modelCatalog.failed" },
+        { reason: localizedReason || result.error.message },
+      );
+    },
+    [intl],
+  );
+
+  const openCatalogDialog = useCallback(async () => {
+    if (!onFetchModels) return;
+    const requestId = catalogRequestRef.current + 1;
+    catalogRequestRef.current = requestId;
+    setCatalogDialogOpen(true);
+    setCatalogLoading(true);
+    setCatalogError(null);
+    try {
+      const result = await onFetchModels();
+      // 连续触发时只有最后一次请求可以写状态，旧响应不能覆盖新弹窗内容。
+      if (requestId !== catalogRequestRef.current) return;
+      if (result.success) {
+        setCatalogItems(resolveModelCatalogItems(result.modelIds, existingModelIds));
+        setCatalogMetadata(result.metadata ?? {});
+        return;
+      }
+      setCatalogItems([]);
+      setCatalogMetadata({});
+      setCatalogError(resolveCatalogFailureMessage(result));
+    } catch {
+      if (requestId !== catalogRequestRef.current) return;
+      setCatalogItems([]);
+      setCatalogMetadata({});
+      // 原始异常可能含请求地址或凭据，抛错与结构化 request-failed 使用同一稳定提示。
+      setCatalogError(
+        resolveCatalogFailureMessage({
+          success: false,
+          error: { code: "request-failed", message: "request failed" },
+        }),
+      );
+    } finally {
+      if (requestId === catalogRequestRef.current) {
+        setCatalogLoading(false);
+      }
+    }
+  }, [existingModelIds, onFetchModels, resolveCatalogFailureMessage]);
+
+  const confirmCatalogSelection = useCallback(
+    async (modelIds: readonly string[]) => {
+      // React 的 saving 状态要等渲染才生效；同步取得在途资格，避免连点启动两批保存。
+      if (modelIds.length === 0 || catalogSavingRef.current) return;
+      catalogSavingRef.current = true;
+      setCatalogSaving(true);
+      setCatalogError(null);
+      try {
+        const results: boolean[] = [];
+        const addedModelIds: string[] = [];
+        // 逐条串行走既有 addPersonalModel：每条都是一次独立的 Provider 操作，
+        // 并发会把同一 Provider 的保存队列竞争暴露给用户。
+        for (const modelId of modelIds) {
+          try {
+            await onAddModel({
+              ...createEmptyModel(),
+              modelId,
+              useRecommendedConfig: true,
+              ...withCatalogMetadata(catalogMetadata[modelId]),
+            });
+            results.push(true);
+            addedModelIds.push(modelId);
+          } catch {
+            // 业务 ID 与原始错误不进入技术日志，失败数量仍由弹窗明确反馈。
+            results.push(false);
+          }
+        }
+        const { added, failed } = summarizeCatalogAddResults(results);
+        if (addedModelIds.length > 0) {
+          setCatalogItems((current) => markCatalogItemsAdded(current, addedModelIds));
+        }
+        if (failed > 0) {
+          setCatalogError(
+            intl.formatMessage(
+              { id: "settings.modelProvider.modelCatalog.partialFailure" },
+              { added, failed },
+            ),
+          );
+          return;
+        }
+        setCatalogDialogOpen(false);
+      } finally {
+        catalogSavingRef.current = false;
+        setCatalogSaving(false);
+      }
+    },
+    [catalogMetadata, intl, onAddModel],
+  );
+
   const resolveAddModelConfig = useCallback(
     (modelId: string) => providerSettingsService.resolveModelConfig({ providerId, modelId }),
     [providerId, providerSettingsService],
@@ -474,18 +618,41 @@ export function ProviderModelsSection({
         <span className="text-ui-base text-foreground-subtle">
           {intl.formatMessage({ id: "settings.modelProvider.models" })}
         </span>
-        <Button
-          type="button"
-          variant="secondary"
-          size="default"
-          className="rounded-lg"
-          data-testid={TID_MODEL_PROVIDER_ADD_MODEL_BUTTON}
-          onClick={openAddDialog}
-        >
-          <Plus data-icon="inline-start" aria-hidden="true" />
-          {intl.formatMessage({ id: "settings.modelProvider.addModel" })}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onFetchModels && isApiKeyAccess(providerAccess) ? (
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid={TID_MODEL_PROVIDER_FETCH_MODELS_BUTTON}
+              disabled={catalogLoading || catalogSaving}
+              onClick={() => void openCatalogDialog()}
+            >
+              {intl.formatMessage({ id: "settings.modelProvider.fetchModels" })}
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="secondary"
+            size="default"
+            className="rounded-lg"
+            data-testid={TID_MODEL_PROVIDER_ADD_MODEL_BUTTON}
+            onClick={openAddDialog}
+          >
+            <Plus data-icon="inline-start" aria-hidden="true" />
+            {intl.formatMessage({ id: "settings.modelProvider.addModel" })}
+          </Button>
+        </div>
       </div>
+      <ProviderModelCatalogDialog
+        open={catalogDialogOpen}
+        providerName={providerName ?? providerId}
+        items={catalogItems}
+        loading={catalogLoading}
+        saving={catalogSaving}
+        errorMessage={catalogError}
+        onOpenChange={setCatalogDialogOpen}
+        onConfirm={(modelIds) => confirmCatalogSelection(modelIds)}
+      />
       {models.length > 0 ? (
         <div className="overflow-hidden rounded-lg border border-input-border bg-input">
           <SortableProviderModelList

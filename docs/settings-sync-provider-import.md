@@ -1,4 +1,6 @@
-# Settings Sync Provider Import
+# Settings Sync Provider Import（旧实现）
+
+> 归档说明：下文记录旧 Provider 镜像，不是 ZCodium v4 设置页的文件契约，不应手工新建或迁移该文件。当前模型设置见[模型与设置](specs/zcodium/provider-and-settings.md)。
 
 `settings-sync` 在导入 `providers` 分类时，会同时写入两条链路：
 

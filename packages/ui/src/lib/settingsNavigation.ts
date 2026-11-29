@@ -8,6 +8,7 @@ export type SettingsSectionId =
   | "migration"
   | "browser"
   | "modelProvider"
+  | "advancedConfiguration"
   | "remoteDevices"
   | "dataSync"
   | "personalization"
@@ -44,6 +45,9 @@ const SETTINGS_HOOK_WORKSPACE_PATH_INTENT_KEY = "zcode-settings-hook-workspace-p
 const SETTINGS_SECTION_INTENT_EVENT = "zcode:settings-section-intent",
   SETTINGS_LAST_SECTION_STORAGE_KEY = "zcode-settings-last-section";
 const HIDDEN_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
+  // Fork 暂不暴露桌面控制与依赖官方账号的分享管理。
+  "computerUse",
+  "shares",
   // 产品语义：定时任务是 workspace 主视图，不能再作为设置页分区出现。
   // 注意：hooks 已是正式设置页分区，不在此列。
   "automations",
@@ -79,6 +83,7 @@ function isSettingsSectionId(value: string): value is SettingsSectionId {
     value === "migration" ||
     value === "browser" ||
     value === "modelProvider" ||
+    value === "advancedConfiguration" ||
     value === "remoteDevices" ||
     value === "dataSync" ||
     value === "personalization" ||

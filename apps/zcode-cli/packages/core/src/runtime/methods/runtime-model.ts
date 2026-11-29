@@ -1,3 +1,4 @@
+import type { SummaryModelPurpose } from "@zcode/shared/model-selection";
 import {
   modelDescriptorOf,
   type ModelRequestSessionType,
@@ -11,6 +12,7 @@ import {
   type Model,
   type ModelInvocationContext,
   type ModelRequest,
+  type ModelSelection,
 } from "../deps.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import type { RuntimeModelFactoryInput } from "../types.js";
@@ -168,4 +170,27 @@ export function withModelInvocationContext(
     },
   };
   return Object.freeze(wrapped);
+}
+
+/** 单次辅助请求选择。Host 错误和失效选择不改变原来的会话模型。 */
+export async function resolvePreferredSummaryModel(
+  runtime: AgentRuntimeInternal,
+  purpose: SummaryModelPurpose,
+): Promise<{
+  model: Model;
+  selection: ModelSelection;
+} | null> {
+  try {
+    const selection = await runtime.resolveSummaryModelSelection?.(purpose);
+    if (!selection) return null;
+    const model = createRuntimeModel(runtime, { selection });
+    // Registry 可能把历史占位符解析成默认模型；独立偏好不接受隐式重映射。
+    if (model.providerId !== selection.providerId || model.modelId !== selection.modelId) return null;
+    const level = selection.options?.reasoningLevel;
+    if (level !== undefined && !model.optionSpecs.reasoningLevel.values.includes(level)) return null;
+    return { model, selection };
+  } catch {
+    // 原始异常可能含模型地址或鉴权信息，不能通过回退诊断写盘。
+    return null;
+  }
 }

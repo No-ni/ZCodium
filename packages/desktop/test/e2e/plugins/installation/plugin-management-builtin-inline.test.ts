@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { clearAppData, getE2EAppDataPaths } from "#e2e/helpers/desktop-app";
 import { waitForUpstreamRequestContaining } from "#e2e/helpers/conversation-session-network";
 import { findUpstreamRequestContaining } from "#e2e/helpers/plugin-mcp-skill";
@@ -109,7 +110,7 @@ describe("PLM-LC-006/009 Builtin 抑制恢复与 inline smoke E2E", () => {
 
 async function seedBuiltinUserState(): Promise<void> {
   const { homeDir } = getE2EAppDataPaths();
-  const configPath = join(homeDir, ".zcode", "cli", "config.json");
+  const configPath = join(resolveE2EStorageRoot(homeDir), "cli", "config.json");
   const config = await readOptionalConfig(configPath);
   const plugins = isRecord(config.plugins) ? config.plugins : {};
   const options = isRecord(plugins.options) ? plugins.options : {};
@@ -121,7 +122,7 @@ async function seedBuiltinUserState(): Promise<void> {
 }
 
 async function builtinOptionsExist(): Promise<boolean> {
-  const configPath = join(getE2EAppDataPaths().homeDir, ".zcode", "cli", "config.json");
+  const configPath = join(getE2EAppDataPaths().storageRoot, "cli", "config.json");
   const config = await readOptionalConfig(configPath);
   const plugins = isRecord(config.plugins) ? config.plugins : {};
   const options = isRecord(plugins.options) ? plugins.options : {};

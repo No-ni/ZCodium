@@ -33,8 +33,9 @@ export async function importLiveBigModelCredentials(caseMarker: string): Promise
     projectId: string;
   };
 }> {
+  // 仅为旧版官方入口的显式证据读取保留旧布局，不是 ZCodium profile 的当前默认。
   const sourceHome = process.env.R3_LIVE_SOURCE_HOME?.trim();
-  if (!sourceHome) throw new Error(`${caseMarker}: 需设置 R3_LIVE_SOURCE_HOME（本机真实 HOME）`);
+  if (!sourceHome) throw new Error(`${caseMarker}: 需设置 R3_LIVE_SOURCE_HOME（显式准备的旧版只读 profile）`);
   const username = userInfo().username;
   const sourceCipher = createCredentialCipherProvider({
     env: {
@@ -64,7 +65,7 @@ export async function importLiveBigModelCredentials(caseMarker: string): Promise
     );
   }
   const paths = getE2EAppDataPaths();
-  // services 的数据根是 HOME 级目录（其下 .zcode/v2），与 desktop-app helper 的 credentialsFile 同一文件。
+  // services 的数据根是 HOME 级目录（其下 .zcodium/v2），与 desktop-app helper 的 credentialsFile 同一文件。
   setDataBaseDir(paths.homeDir);
   const targetCipher = createCredentialCipherProvider({
     env: {

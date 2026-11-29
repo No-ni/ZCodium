@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import type { ImageProcessorPort, ModelImageContentBlock } from "@zcode/contracts";
+import type { ModelImagePolicy } from "@zcode/shared";
 import {
   CoreErrorType,
   MEDIA_BUDGET_CURRENT_ATTACHMENT_TOO_LARGE_ERROR_CODE,
@@ -42,6 +45,196 @@ export interface MediaBudgetProjection {
   totalMediaBytes: number;
 }
 
+type ImageProjection = { policyKey: string; block?: ModelImageContentBlock; evicted?: boolean };
+export type ImageRequestHistory = Map<string, ImageProjection>;
+
+export interface ImagePolicyRuntime {
+  readonly imageProcessorPort?: ImageProcessorPort;
+  readonly resolveModelImagePolicy?: () => Promise<ModelImagePolicy | undefined>;
+}
+
+export function readImagePolicyForMessages(
+  runtime: ImagePolicyRuntime,
+  messages: ModelInputMessage[],
+): Promise<ModelImagePolicy | undefined> | undefined {
+  if (!runtime.resolveModelImagePolicy || !messages.some((message) => Array.isArray(message.content) && message.content.some((block) => block.type === "image"))) return;
+  return runtime.resolveModelImagePolicy();
+}
+
+/** 只投影出站图片；旧图记号归驻留 runtime，不写原附件或 UI 历史。 */
+export async function projectRequestImages(
+  messages: ModelInputMessage[],
+  options: {
+    abortSignal?: AbortSignal;
+    policy: ModelImagePolicy;
+    imageProcessor?: ImageProcessorPort;
+    latestRealUserMessageIndex?: number;
+    origins?: readonly ({ time?: number } | undefined)[];
+    state?: ImageRequestHistory;
+  },
+): Promise<{ messages: ModelInputMessage[]; commit(): void }> {
+  const latestUserIndex = resolveLatestRealUserMessageIndex(messages, options.latestRealUserMessageIndex);
+  const { policy, abortSignal } = options;
+  const maxImageBytes = policy.imageKb * 1000;
+  const maxTotalBytes = Math.round(policy.totalMb * 1_000_000);
+  const policyKey = policy.imageKb + ":" + policy.longestEdge;
+  const protectedContent = messages[latestUserIndex]?.content;
+  if (Array.isArray(protectedContent)) {
+    const protectedCount = protectedContent.filter((block) => block.type === "image").length;
+    if (protectedCount > policy.maxImages) {
+      throwCurrentAttachmentsTooLarge({ protectedCount, maxImages: policy.maxImages });
+    }
+  }
+  const retained = new Set(collectMediaBlocks(messages, -1).map(mediaKey));
+  const staged: ImageRequestHistory = new Map();
+  const counts = new Map<string, number>();
+  const eligible: Array<{ key: string; bytes: number; markEvicted(): void }> = [];
+  let imageCount = 0;
+  let imageBytes = 0;
+  let protectedCount = 0;
+  let protectedBytes = 0;
+  const next = messages.slice();
+  let changed = false;
+
+  for (const [messageIndex, message] of messages.entries()) {
+    if (!Array.isArray(message.content) || !message.content.some((block) => block.type === "image")) continue;
+    const origin = options.origins?.[messageIndex];
+    const isProtected = messageIndex === latestUserIndex;
+    for (const [blockIndex, block] of message.content.entries()) {
+      if (block.type !== "image") continue;
+      abortSignal?.throwIfAborted();
+      const key = mediaKey({ messageIndex, blockIndex });
+      // 历史会重新克隆条目，不能用对象身份或易变的请求索引记淘汰。
+      // 附件 URI、工具调用 ID 和原始数据指纹在不同请求中稳定；同源重复图片再按出现顺序区分。
+      const identity = options.state
+        ? imageRequestIdentity(block, message, origin?.time, counts)
+        : undefined;
+      const prior = identity === undefined ? undefined : options.state?.get(identity);
+      if (identity !== undefined && !isProtected && prior?.evicted) {
+        staged.set(identity, prior);
+        retained.delete(key);
+        changed = true;
+        continue;
+      }
+      const signed = officialCuaImageRefIndexesForUnavailableMedia(message.content, new Set([blockIndex])).size > 0;
+      const blockForRequest = prior?.policyKey === policyKey && !prior.evicted
+        ? prior.block && { ...block, dataUrl: prior.block.dataUrl, mediaType: prior.block.mediaType }
+        : await prepareRequestImage(block, signed, maxImageBytes, policy.longestEdge, options);
+      abortSignal?.throwIfAborted();
+      if (identity !== undefined) staged.set(identity, { block: blockForRequest, policyKey });
+      if (!blockForRequest) {
+        if (isProtected) throwCurrentAttachmentsTooLarge({ imageNumber: protectedCount + 1 });
+        retained.delete(key);
+        changed = true;
+        continue;
+      }
+      if (blockForRequest !== block) {
+        if (next[messageIndex] === message) next[messageIndex] = { ...message, content: message.content.slice() };
+        (next[messageIndex]!.content as ModelMessageContentBlock[])[blockIndex] = blockForRequest;
+        changed = true;
+      }
+      const bytes = mediaRequestBytes(blockForRequest);
+      imageCount++;
+      imageBytes += bytes;
+      if (isProtected) {
+        protectedCount++;
+        protectedBytes += bytes;
+      } else {
+        eligible.push({
+          key, bytes,
+          markEvicted: () => {
+            if (identity !== undefined) staged.set(identity, { evicted: true, policyKey });
+          },
+        });
+      }
+    }
+  }
+
+  if (protectedCount > policy.maxImages || protectedBytes > maxTotalBytes) {
+    throwCurrentAttachmentsTooLarge({ protectedCount, protectedBytes, maxTotalBytes, maxImages: policy.maxImages });
+  }
+  for (let start = 0; imageCount > policy.maxImages || imageBytes > maxTotalBytes; start += policy.evictBatch) {
+    for (const item of eligible.slice(start, start + policy.evictBatch)) {
+      retained.delete(item.key);
+      item.markEvicted();
+      imageCount--;
+      imageBytes -= item.bytes;
+    }
+    changed = true;
+  }
+  const omittedIndexes = new Set<number>();
+  for (const ref of collectMediaBlocks(messages, -1)) {
+    if (!retained.has(mediaKey(ref))) omittedIndexes.add(ref.messageIndex);
+  }
+  return {
+    messages: changed ? next.map((message, index) => omittedIndexes.has(index)
+      ? { ...message, content: projectContent(message.content, index, retained) }
+      : message) : messages,
+    commit() {
+      options.state?.clear();
+      for (const [key, image] of staged) options.state?.set(key, image);
+    },
+  };
+}
+
+function imageRequestIdentity(
+  block: ModelImageContentBlock,
+  message: ModelInputMessage,
+  originTime: number | undefined,
+  counts: Map<string, number>,
+): string {
+  const id = block.source?.uri?.startsWith("zcode-artifact://")
+    ? block.source.uri
+    : JSON.stringify([
+        message.toolCallId ?? originTime ?? null,
+        block.source?.id ?? null,
+        createHash("sha256").update(block.dataUrl).digest("hex"),
+      ]);
+  const order = (counts.get(id) ?? 0) + 1;
+  counts.set(id, order);
+  return id + ":" + order;
+}
+
+async function prepareRequestImage(
+  block: ModelImageContentBlock,
+  signed: boolean,
+  maxBase64Bytes: number,
+  maxDimension: number,
+  options: { imageProcessor?: ImageProcessorPort; abortSignal?: AbortSignal },
+): Promise<ModelImageContentBlock | undefined> {
+  const base64 = /^data:image\/[^;,]+;base64,([A-Za-z0-9+/=]+)$/i.exec(block.dataUrl)?.[1];
+  if (!base64) return undefined;
+  // 签名坐标引用和栅格是原子证据，不能发改尺寸后的栅格配旧引用。
+  if (signed && base64.length > maxBase64Bytes) return undefined;
+  if (!options.imageProcessor) return undefined;
+  try {
+    const result = await options.imageProcessor.prepareForModel({
+      data: Buffer.from(base64, "base64"),
+      mediaType: block.mediaType,
+      maxBase64Bytes,
+      maxDimension,
+      maxRawBytes: Math.floor(maxBase64Bytes * 0.75),
+    }, { signal: options.abortSignal });
+    const encoded = Buffer.from(result.data).toString("base64");
+    if (!encoded || encoded.length > maxBase64Bytes || (result.width ?? 0) > maxDimension || (result.height ?? 0) > maxDimension) return undefined;
+    if (result.mediaType === "image/webp" && (result.width === undefined || result.height === undefined)) return undefined;
+    if (signed) return encoded === base64 && result.mediaType === block.mediaType ? block : undefined;
+    const dataUrl = "data:" + result.mediaType + ";base64," + encoded;
+    return dataUrl === block.dataUrl ? block : { ...block, dataUrl, mediaType: result.mediaType };
+  } catch {
+    options.abortSignal?.throwIfAborted();
+    return undefined;
+  }
+}
+
+function throwCurrentAttachmentsTooLarge(context: Record<string, number>): never {
+  const error = createCoreError(CoreErrorType.InvalidInput,
+    "Current attachments exceed the image request limits. Remove, compress, or re-encode the image and try again.",
+    { context: { ...context, code: MEDIA_BUDGET_CURRENT_ATTACHMENT_TOO_LARGE_ERROR_CODE }, recoverable: true });
+  error.code = MEDIA_BUDGET_CURRENT_ATTACHMENT_TOO_LARGE_ERROR_CODE;
+  throw error;
+}
+
 export interface ModelMediaPolicyProjection {
   capabilityProjection: MediaCapabilityProjection;
   mediaBudgetProjection: MediaBudgetProjection;
@@ -64,6 +257,28 @@ export function projectMessagesForModelMediaPolicy(
     mediaBudgetProjection,
     messages: mediaBudgetProjection.messages,
   };
+}
+
+/** 辅助任务同样遵守上限，但不保护历史图片，也不写主会话的淘汰状态。 */
+export async function projectMessagesForAuxiliaryModelMediaPolicy(
+  messages: ModelInputMessage[],
+  inputFormat: ModelInputFormat,
+  runtime: ImagePolicyRuntime | undefined,
+  abortSignal?: AbortSignal,
+): Promise<ModelMediaPolicyProjection> {
+  if (!runtime?.resolveModelImagePolicy) return projectMessagesForModelMediaPolicy(messages, inputFormat);
+  const capabilityProjection = projectMessagesForInputFormat(messages, inputFormat);
+  const policy = await readImagePolicyForMessages(runtime, capabilityProjection.messages);
+  const imageProjection = policy && await projectRequestImages(capabilityProjection.messages, {
+    policy,
+    imageProcessor: runtime?.imageProcessorPort,
+    abortSignal,
+    latestRealUserMessageIndex: -1,
+  });
+  const mediaBudgetProjection = projectMessagesForMediaBudget(
+    imageProjection ? imageProjection.messages : capabilityProjection.messages,
+  );
+  return { capabilityProjection, mediaBudgetProjection, messages: mediaBudgetProjection.messages };
 }
 
 interface MediaBudgetProjectionOptions {

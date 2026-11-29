@@ -32,7 +32,7 @@ import type {
   ApplicationIconInfo,
   ApplicationIconRequest,
   Locale,
-  WebRemoteControlContext,
+  WebRemoteControlStartRequest,
   WebRemoteControlReconnectWorkspaceRequest,
   WebRemoteControlReconnectWorkspaceResult,
   WebRemoteControlRendererActionRequest,
@@ -104,7 +104,7 @@ declare global {
       }): Promise<import("@zcode/shared").BindRemoteWorkspaceSessionContextIpcResult>;
       /** 为当前 workspace 开启 Web 远程控制 */
       startWebRemoteControl(
-        context: WebRemoteControlContext,
+        context: WebRemoteControlStartRequest,
       ): Promise<WebRemoteControlStartOperationResult>;
       /** 关闭当前窗口的 Web 远程控制 */
       stopWebRemoteControl(): Promise<void>;
@@ -310,7 +310,7 @@ declare global {
       reportRendererHeapSample?(sample: RendererHeapSample): void;
       /** 触发任务状态对应的系统通知 */
       showTaskNotification(payload: TaskNotificationPayload): void;
-      /** 导出日志：打包 ~/.zcode/v2 及外部 agent 日志为 zip 并在 Finder 中显示 */
+      /** 导出日志：打包 ~/.zcodium/v2 及外部 agent 日志为 zip 并在 Finder 中显示 */
       exportLogs(): Promise<{
         success: boolean;
         path?: string;

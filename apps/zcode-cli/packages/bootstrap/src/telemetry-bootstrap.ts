@@ -1,4 +1,4 @@
-import { getCapturedZCodeAgentTelemetryEnv } from "@zcode/shared";
+import { resolveZCodeAgentTelemetryEnv } from "@zcode/shared";
 import {
   prepareModelTelemetryEnv,
   shutdownPreparedModelTelemetry,
@@ -13,10 +13,7 @@ export async function prepareZCodeTelemetryEnv(
   env: NodeJS.ProcessEnv = process.env,
   options: PrepareModelTelemetryOptions = {},
 ): Promise<NodeJS.ProcessEnv> {
-  const prepared = await prepareModelTelemetryEnv({
-    ...getCapturedZCodeAgentTelemetryEnv(),
-    ...env,
-  }, {
+  const prepared = await prepareModelTelemetryEnv(resolveZCodeAgentTelemetryEnv(env), {
     ...options,
     productVersion: options.productVersion ?? env.ZCODE_APP_VERSION,
   });

@@ -1,3 +1,4 @@
+import { resolveE2EStorageRoot } from "./e2e-runtime-paths.js";
 import assert from "node:assert/strict";
 import { readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -18,6 +19,7 @@ export async function admitCreateBeforeExit(envelope: CommandEnvelope, workspace
     `
 import { DatabaseSync } from "node:sqlite";
 import { writeFileSync } from "node:fs";
+import { resolveE2EStorageRoot } from "./e2e-runtime-paths.js";
 const prepare = DatabaseSync.prototype.prepare;
 DatabaseSync.prototype.prepare = function(sql) {
   const database = this;
@@ -38,7 +40,7 @@ DatabaseSync.prototype.prepare = function(sql) {
 };
 `,
   );
-  const configPath = join(homeDir, ".zcode/cli/config.json");
+  const configPath = join(resolveE2EStorageRoot(homeDir), "cli/config.json");
   const originalConfig = await readFile(configPath).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -53,7 +55,7 @@ DatabaseSync.prototype.prepare = function(sql) {
       () => {},
     );
     const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
-    const database = new DatabaseSync(join(homeDir, ".zcode/cli/db/db.sqlite"), { readOnly: true });
+    const database = new DatabaseSync(join(resolveE2EStorageRoot(homeDir), "cli/db/db.sqlite"), { readOnly: true });
     try {
       const input = database.prepare("SELECT * FROM session_input WHERE id=?").get(receipt.inputId);
       assert.equal(input?.status, "admitted");

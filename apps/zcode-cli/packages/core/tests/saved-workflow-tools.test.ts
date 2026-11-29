@@ -1031,6 +1031,13 @@ describe("built-in tool registry", () => {
   });
 
   // 读清单不写不跑：那两道 gate 的理由（写仓库 / 执行代码）都不适用。
+  it("describes the ZCodium global archive without renaming the project directory", () => {
+    const { description } = listSavedWorkflowsToolEntry.metadata;
+    expect(description).toContain("~/.zcodium/workflows");
+    expect(description).toContain("`.zcode/workflows/`");
+    expect(description).not.toContain("~/.zcode/workflows");
+  });
+
   it("leaves ListSavedWorkflows ungated and read-only", () => {
     expect(listSavedWorkflowsToolEntry.metadata.readOnly).toBe(true);
     expect(listSavedWorkflowsToolEntry.metadata.needsApproval).toBe(false);

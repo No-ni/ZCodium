@@ -10,7 +10,12 @@ import {
 } from "@/web-remote-control/domain/presentation.js";
 import { memo, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
-import { DesktopCommandIds, type BotProvider, type WebRemoteControlStatus } from "@zcode/shared";
+import {
+  DesktopCommandIds,
+  type BotProvider,
+  type WebRemoteControlConnection,
+  type WebRemoteControlStatus,
+} from "@zcode/shared";
 import {
   Bot as BotIcon,
   CopyIcon,
@@ -24,6 +29,7 @@ import {
 import { BotsDialog } from "@/BotsDialog.js";
 import { ProviderIcon } from "@/BotsDialog/shared.js";
 import { Button } from "@/components/ui/button.js";
+import { WebRemoteControlConnectionControls } from "./WebRemoteControlConnectionControls.js";
 import {
   Dialog,
   DialogContent,
@@ -32,9 +38,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog.js";
 import { toast } from "@/components/ui/toast.js";
-import { useZCodeStore } from "@/store/StoreProvider.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
-import { useOAuth } from "@/hooks/useOAuth.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { getBotProviderRegionTagLabelId } from "@/botsUi.js";
@@ -49,34 +53,6 @@ const REMOTE_CONTROL_BOT_ENTRIES: Array<{
   { provider: "lark" },
   { provider: "telegram" },
 ];
-
-function WebRemoteControlLoginButton({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
-  const { intl } = useZCodeIntl();
-  const hasUser = useZCodeStore((state) => Boolean(state.user));
-  const requestLoginEntry = useZCodeStore((state) => state.requestLoginEntry);
-  const { activeProvider, loadingProviders, refreshProviders } = useOAuth();
-
-  return (
-    <Button
-      type="button"
-      data-testid="web-remote-control-login"
-      className="enabled:cursor-pointer"
-      disabled={loadingProviders}
-      onClick={() => {
-        // 远控401不清全局用户；必须指定当前渠道建立新登录尝试，避免统一入口把缓存用户当作成功。
-        if (hasUser && !activeProvider) {
-          toast(intl.formatMessage({ id: "login.oauth.loginFailure" }));
-          void refreshProviders();
-          return;
-        }
-        onOpenChange(false);
-        requestLoginEntry(activeProvider ?? undefined, "app-login");
-      }}
-    >
-      {intl.formatMessage({ id: "webRemoteControl.authRequired.login" })}
-    </Button>
-  );
-}
 
 export const WebRemoteControlDialog = memo(function WebRemoteControlDialogComponent({
   open,
@@ -99,6 +75,9 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
     status: "idle",
   });
   const [loading, setLoading] = useState(false);
+  const [editingRelay, setEditingRelay] = useState(false);
+  const [connectionFailed, setConnectionFailed] = useState(false);
+  const selectingRelay = editingRelay || status.connectionMode === "relay";
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [botsDialogOpen, setBotsDialogOpen] = useState(false);
   const [botEntryProvider, setBotEntryProvider] = useState<RemoteControlBotProvider | null>(null);
@@ -135,6 +114,8 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
         const currentStatus = await platform.getWebRemoteControlStatus();
         let nextStatus: WebRemoteControlStatus;
         if (
+          currentStatus.relayConfigurationIssue ||
+          (currentStatus.status === "error" && !!currentStatus.connectionMode) ||
           currentStatus.status === "auth-required" ||
           isSameWebRemoteControlTarget(
             currentStatus,
@@ -171,7 +152,14 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
         }
       } catch (error) {
         const currentStatus = await platform.getWebRemoteControlStatus().catch(() => null);
-        if (currentStatus?.status === "auth-required") {
+        if (currentStatus?.connectionMode) {
+          if (!cancelled) {
+            setStatus(currentStatus);
+            setConnectionFailed(!currentStatus.error && !currentStatus.relayConfigurationIssue);
+          }
+          return;
+        }
+        if (currentStatus?.relayConfigurationIssue || currentStatus?.status === "auth-required") {
           if (!cancelled) setStatus(currentStatus);
           return;
         }
@@ -213,6 +201,8 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
 
     let cancelled = false;
 
+    if (loading) return;
+
     const pollWebRemoteControlStatus = async () => {
       try {
         const nextStatus = await platform.getWebRemoteControlStatus();
@@ -253,7 +243,7 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [open, platform, remoteSessionId, workspaceIdentity, workspacePath]);
+  }, [loading, open, platform, remoteSessionId, workspaceIdentity, workspacePath]);
 
   useEffect(() => {
     if (!status.qrUrl) {
@@ -303,6 +293,36 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
     }
   };
 
+  const handleConnection = async (connection: WebRemoteControlConnection) => {
+    setEditingRelay(false);
+    setConnectionFailed(false);
+    setLoading(true);
+    // 连接切换前清除旧 QR，避免用户扫到一个正在撤销授权的会话。
+    setQrDataUrl(null);
+    setStatus({ status: "starting", connectionMode: connection.mode });
+    try {
+      const result = await platform.startWebRemoteControl({
+        workspacePath,
+        workspaceIdentity,
+        remoteSessionId,
+        initialTaskId,
+        connection,
+      });
+      setStatus(
+        result.status === "cancelled"
+          ? { status: "idle", connectionMode: connection.mode }
+          : result,
+      );
+    } catch {
+      const current = await platform.getWebRemoteControlStatus().catch(() => null);
+      setStatus({ ...(current ?? { status: "idle" }), connectionMode: connection.mode });
+      setConnectionFailed(!current?.relayConfigurationIssue && !current?.error);
+      setEditingRelay(connection.mode === "relay");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleStop = async () => {
     setLoading(true);
     try {
@@ -333,6 +353,10 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
   };
 
   const handleDialogOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      setEditingRelay(false);
+      setConnectionFailed(false);
+    }
     logger.info("[WebRemoteControlDialog] 弹层开关状态变化", {
       workspacePath,
       remoteSessionId: remoteSessionId ?? "none",
@@ -412,6 +436,19 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
               </div>
             </DialogHeader>
 
+            {status.connectionMode ? (
+              <WebRemoteControlConnectionControls
+                mode={status.connectionMode}
+                hasQr={!!status.qrUrl}
+                loading={loading}
+                selectingRelay={selectingRelay}
+                showRelayForm={selectingRelay && (editingRelay || !!status.relayConfigurationIssue)}
+                onCancelRelayEdit={() => setEditingRelay(false)}
+                onEditRelay={() => setEditingRelay(true)}
+                onConnection={handleConnection}
+              />
+            ) : null}
+
             <div
               data-testid="web-remote-control-main-grid"
               className="mt-5 grid gap-4 md:grid-cols-[minmax(0,1.45fr)_minmax(300px,1fr)]"
@@ -420,7 +457,48 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
                 data-testid="web-remote-control-scan-card"
                 className="flex min-h-[360px] flex-col rounded-xl border border-border bg-card p-4"
               >
-                {status.status === "auth-required" ? (
+                {status.relayConfigurationIssue ? (
+                  <div
+                    data-testid="web-remote-control-relay-configuration"
+                    className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-6 text-center"
+                    role="status"
+                  >
+                    <MonitorSmartphone className="size-8 text-foreground-subtle" />
+                    <div className="space-y-2">
+                      <h3 className="text-ui-base font-medium text-foreground">
+                        {intl.formatMessage({ id: "webRemoteControl.relayConfiguration.title" })}
+                      </h3>
+                      <p className="text-ui-base/relaxed text-foreground-subtle">
+                        {intl.formatMessage({
+                          id:
+                            "webRemoteControl.relayConfiguration." + status.relayConfigurationIssue,
+                        })}
+                      </p>
+                      <p className="text-ui-base/relaxed text-foreground-subtle">
+                        {intl.formatMessage({ id: "webRemoteControl.connection.relayHint" })}
+                      </p>
+                    </div>
+                  </div>
+                ) : editingRelay ||
+                  connectionFailed ||
+                  (status.connectionMode && status.error && !status.sessionId) ? (
+                  <div
+                    role="status"
+                    className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center text-ui-base text-foreground-subtle"
+                  >
+                    <MonitorSmartphone className="size-8" />
+                    <p>
+                      {intl.formatMessage({
+                        id:
+                          status.error === "lan-no-interface"
+                            ? "webRemoteControl.connection.noLan"
+                            : connectionFailed || status.error
+                              ? "webRemoteControl.connection.failed"
+                              : "webRemoteControl.connection.relayPrompt",
+                      })}
+                    </p>
+                  </div>
+                ) : status.status === "auth-required" ? (
                   <div
                     data-testid="web-remote-control-auth-required"
                     className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-6 text-center"
@@ -428,13 +506,12 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
                     <MonitorSmartphone className="size-8 text-foreground-subtle" />
                     <div className="space-y-2">
                       <h3 className="text-ui-base font-medium text-foreground">
-                        {intl.formatMessage({ id: "webRemoteControl.authRequired.title" })}
+                        {intl.formatMessage({ id: "webRemoteControl.relayAuthFailed.title" })}
                       </h3>
                       <p className="text-ui-base/relaxed text-foreground-subtle">
-                        {intl.formatMessage({ id: "webRemoteControl.authRequired.description" })}
+                        {intl.formatMessage({ id: "webRemoteControl.relayAuthFailed.description" })}
                       </p>
                     </div>
-                    <WebRemoteControlLoginButton onOpenChange={onOpenChange} />
                   </div>
                 ) : (
                   <>
@@ -495,6 +572,7 @@ export const WebRemoteControlDialog = memo(function WebRemoteControlDialogCompon
                             variant="outline"
                             size="default"
                             className="shrink-0 gap-2 enabled:cursor-pointer"
+                            data-testid="web-remote-control-stop"
                             onClick={() => void handleStop()}
                             disabled={status.status === "idle"}
                           >

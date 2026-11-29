@@ -1,5 +1,6 @@
 import { cp, mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { clearAppData, getE2EAppDataPaths } from "#e2e/helpers/desktop-app";
 import {
   PLUGIN_LIFECYCLE_ID,
@@ -68,10 +69,7 @@ describe("PLM-LC-003 全部更新失败继续候选 E2E", () => {
     const failedName = failedId.split("@")[0]!;
     const { homeDir } = getE2EAppDataPaths();
     const original = join(fixture.marketplaceRoot, "plugins", failedName);
-    const managed = join(
-      homeDir,
-      ".zcode",
-      "cli",
+    const managed = join(resolveE2EStorageRoot(homeDir), "cli",
       "plugins",
       "marketplaces",
       PLUGIN_LIFECYCLE_MARKETPLACE_ID,

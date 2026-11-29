@@ -27,7 +27,7 @@ export class PreinstalledToolsCoordinator {
   private readonly owners: Map<string, PreinstalledToolOwner>;
   private readonly queue: QueuedPreparation[] = [];
   private pump?: Promise<void>;
-  private autoInstallEnabled = true;
+  private autoInstallEnabled = false;
   private agentDisabled = new Set<string>();
   private initialization?: Promise<boolean>;
   private initialized = false;

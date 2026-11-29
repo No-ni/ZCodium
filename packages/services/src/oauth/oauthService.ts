@@ -1430,12 +1430,14 @@ export class OAuthService implements IOAuthService {
  */
 export function createOAuthService(
   credentialService: ICredentialService,
-  dependencies: Omit<OAuthServiceDependencies, "adapters"> = {},
+  dependencies: OAuthServiceDependencies = {},
 ): OAuthService {
   return new OAuthService(credentialService, {
     ...dependencies,
-    adapters: createOAuthProviderAdapters(createOAuthRuntimeConfig(dependencies.env), {
-      apiClient: dependencies.apiClient,
-    }),
+    adapters:
+      dependencies.adapters ??
+      createOAuthProviderAdapters(createOAuthRuntimeConfig(dependencies.env), {
+        apiClient: dependencies.apiClient,
+      }),
   });
 }

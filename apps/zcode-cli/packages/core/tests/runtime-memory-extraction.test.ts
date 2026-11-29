@@ -32,7 +32,8 @@ import {
   createTestModelFactory,
   type TestModelExecutionObservation,
 } from "./test-runtime-model.js";
-import type { RuntimeModelFactory } from "../src/runtime/types.js";
+import type { SummaryModelPurpose } from "@zcode/shared/model-selection";
+import type { AgentRuntimeDeps, RuntimeModelFactory } from "../src/runtime/types.js";
 
 const CLI_STORAGE_ROOT = "/storage/cli";
 const WORKSPACE_PATH = "/workspace/project";
@@ -40,6 +41,37 @@ const EXTRACTION_PROMPT_MARKER = "memory extraction subagent";
 const TEST_MODEL_REF = createTestModelSelection("test/memory-extraction");
 
 describe("AgentRuntime background Memory extraction", () => {
+  it("reads only the memory preference for each extraction and does not change the main model", async () => {
+    const models: Array<[boolean, string, string]> = [];
+    const purposes: SummaryModelPurpose[] = [];
+    let memory = createTestModelSelection("private/memory");
+    const runtime = createExtractionRuntime({
+      resolveSummaryModelSelection: async (purpose) => {
+        purposes.push(purpose);
+        return purpose === "memory" ? memory : createTestModelSelection("private/title");
+      },
+      async generateText(request, observation) {
+        const extraction = isExtractionRequest(request);
+        models.push([extraction, observation.model.providerId, observation.model.modelId]);
+        return textResult(request, extraction ? "Nothing to save." : "main answer");
+      },
+    });
+    await runtime.executeTurn("Remember the first project preference");
+    await runtime.drainMemoryExtractions();
+    memory = createTestModelSelection("private/later-memory");
+    await runtime.executeTurn("Remember another project preference");
+    await runtime.drainMemoryExtractions();
+    expect(purposes).toEqual(["memory", "memory"]);
+    expect(models.filter(([extraction]) => extraction)).toEqual([
+      [true, "private", "memory"],
+      [true, "private", "later-memory"],
+    ]);
+    const main = models.filter(([extraction]) => !extraction);
+    expect(main).toHaveLength(2);
+    expect(main[0]).toEqual(main[1]);
+    expect(main[0]?.[1]).not.toBe("private");
+  });
+
   it("skips only the turn carrying the per-turn Extraction policy", async () => {
     let extractionRequestCount = 0;
     const runtime = createExtractionRuntime({
@@ -901,6 +933,7 @@ describe("AgentRuntime background Memory extraction", () => {
 });
 
 function createExtractionRuntime(input: {
+  resolveSummaryModelSelection?: AgentRuntimeDeps["resolveSummaryModelSelection"];
   toolSearch?: { mode: "native" | "local" | "off" | "auto" };
   artifactStore?: ToolArtifactStorePort;
   bashShellSelection?: ExecutionShellSelection;
@@ -942,6 +975,7 @@ function createExtractionRuntime(input: {
       executionPort: input.executionPort,
       fileSystemPort,
       isRemoteWorkspace: input.isRemoteWorkspace,
+      resolveSummaryModelSelection: input.resolveSummaryModelSelection,
       modelFactory:
         input.modelFactory ??
         createTestModelFactory({

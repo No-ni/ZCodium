@@ -2,9 +2,13 @@
 
 将 Main 的 HTTP、存储和 device WebSocket 与 manager 装配隔离。
 
-仅 index.ts/contract.ts 供外部消费。manager 仍唯一拥有 window runtime 与 attachment；transport 唯一拥有 socket/generation。storage 只保存非敏感身份，clearLegacy 合并并发且失败可重试。凭据从注入端口读取，HTTP 错误只返回分类。
+仅 index.ts/contract.ts 供运行时代码消费；自托管 CLI 直接调用同一服务端适配器。manager 仍唯一拥有 window runtime 与 attachment；transport 唯一拥有 socket/generation。storage 只保存非敏感身份，clearLegacy 合并并发且失败可重试。凭据从注入端口读取，HTTP 错误只返回分类。
 
 完整语义见 [Relay V2 spec](../../../../../docs/web-remote-control/relay-v2-pairing.md)。
+
+## 本地监听
+
+窗口 manager 持有唯一 listener lease；监听适配器复用外部自托管中继的配对协议，只增加私网准入和内置静态页面。listener 不持有工作区状态，关闭立即撤销全部配对。契约见 [ZCodium 手机远控](../../../../../docs/specs/zcodium/remote-and-bots.md#手机远控)。
 
 ## 通知上报 owner
 

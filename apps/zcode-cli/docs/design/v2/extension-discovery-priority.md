@@ -17,9 +17,9 @@ The rule is intentionally scoped to extension discovery. General runtime prefere
 Default skill roots are resolved in this order:
 
 1. explicitly configured `skills.roots`, in configured order
-2. user native root: `~/.zcode/skills`
+2. user native root: `~/.zcodium/skills`
 3. user agent-compatible root: `~/.agents/skills`
-4. project native roots from `workingDirectory` up to the git worktree root: `<dir>/.zcode/skills`
+4. project native roots from `workingDirectory` up to the git worktree root: `<dir>/.zcodium/skills`
 5. project agent-compatible roots from `workingDirectory` up to the git worktree root: `<dir>/.agents/skills`
 6. enabled plugin-provided roots
 

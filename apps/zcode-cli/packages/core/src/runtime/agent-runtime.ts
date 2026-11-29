@@ -194,6 +194,8 @@ export class AgentRuntime {
   private hookRunner?: HookRunner;
   private workspaceHookAdmission?: WorkspaceHookRuntimeAdmissionPort;
   private modelFactory: AgentRuntimeDeps["modelFactory"];
+  private resolveModelImagePolicy?: AgentRuntimeDeps["resolveModelImagePolicy"];
+  private resolveSummaryModelSelection?: AgentRuntimeDeps["resolveSummaryModelSelection"];
   private modelIoDir?: string;
   private providerRuntimeHeadersPort?: AgentRuntimeDeps["providerRuntimeHeadersPort"];
   private readReplyLanguage?: AgentRuntimeDeps["readReplyLanguage"];
@@ -360,6 +362,8 @@ export class AgentRuntime {
     this.now = deps.now ?? (() => new Date());
     this.isRemoteWorkspace = deps.isRemoteWorkspace ?? (() => false);
     this.modelFactory = deps.modelFactory;
+    this.resolveModelImagePolicy = deps.resolveModelImagePolicy;
+    this.resolveSummaryModelSelection = deps.resolveSummaryModelSelection;
     this.modelIoDir = deps.modelIoDir;
     this.providerRuntimeHeadersPort = deps.providerRuntimeHeadersPort;
     this.readReplyLanguage = deps.readReplyLanguage;

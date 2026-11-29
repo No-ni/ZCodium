@@ -1,5 +1,7 @@
 # Workspace Sidebar Footer
 
+> **ZCodium 差异**：下文记录官方基线。ZCodium 的底栏使用统一的「偏好设置」，保留本机用量，不显示官方账号、登录、用户 ID 或套餐入口。实际行为见[定制总表](../specs/zcodium/product-boundaries.md)，验收见[偏好菜单与离线用量场景](../specs/zcodium/acceptance.md)（`ZC4-UI-02`、`ZC4-USAGE-01`）。
+
 ## 目标
 
 统一 workspace 侧边栏与 Settings 侧边栏底部的账号区交互，避免两处入口行为不一致。
@@ -25,7 +27,6 @@
 - 复制复用浏览器 Clipboard API，与现有 UI 复制操作一致：点击复制按钮 → 写入剪贴板 → 成功后提示「用户 ID 已复制」；不可用或写入失败时提示「复制失败，请重试」，不误报成功。
 - 中文和英文、桌面和手机 Web、Zai Light 和 Zai Dark 均保持一致行为。
 - 验收：仅图标按钮复制、点击 ID 不复制、套餐与用户名同行、完整 ID 复制、长 ID 截断但复制完整、键盘激活、未登录/空 ID 隐藏、剪贴板拒绝和不可用提示失败。
-- 浏览器候选用例：`packages/ui/test/browser/manual-review/pending/sidebar-user-id.test.mjs`（真实 footer 组件，账号与平台数据使用 fixture；不等同 Electron 宿主验收）。
 
 ## 实现位置
 

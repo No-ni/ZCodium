@@ -149,8 +149,8 @@ export function spawnPreinstalledToolsProcess(options: {
     .then((configuration) => {
       if (!disposing) fork(true, configuration);
     })
-    .catch((error) => {
-      options.logger.error("[preinstalled-tools] process start failed", error);
+    .catch(() => {
+      options.logger.error("[preinstalled-tools] process start failed");
       // 同一原因：没有子进程会发 initialized，放行等待中的查询。
       resolveInitialized();
     });

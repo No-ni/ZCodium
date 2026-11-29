@@ -10,6 +10,8 @@ import {
   type TelemetryEventPayload,
   type WebRemoteControlContext,
   type WebRemoteControlStartResult,
+  type WebRemoteControlStartRequest,
+  webRemoteControlConnectionSchema,
   type WebRemoteControlStatus,
 } from "@zcode/shared";
 import type { WebRemoteControlStartAuthorization } from "./webRemoteControlManager.js";
@@ -23,6 +25,7 @@ export interface WebRemoteControlIpcManager {
     windowId: number,
     context: WebRemoteControlContext,
     authorization: WebRemoteControlStartAuthorization,
+    connection?: WebRemoteControlStartRequest["connection"],
   ) => Promise<WebRemoteControlStartResult>;
   notifyAuthStateChanged(windowId: number, change: WebRemoteControlAuthStateChange): Promise<void>;
   stop(windowId: number): Promise<void>;
@@ -110,18 +113,24 @@ export function registerWebRemoteControlIpcHandlers(
   });
   ipcMain.handle(
     PlatformChannels.StartWebRemoteControl,
-    async (event, context: WebRemoteControlContext) =>
-      runStartOperation({
+    async (event, { connection, ...context }: WebRemoteControlStartRequest) => {
+      // Renderer 只提交桌面连接配置；拒绝无效载荷时不回显原始值或校验对象。
+      const parsed = webRemoteControlConnectionSchema.optional().safeParse(connection);
+      if (!parsed.success || event.senderFrame !== event.sender.mainFrame) {
+        throw new Error("Invalid remote control start request");
+      }
+      return runStartOperation({
         context,
         sender: event.sender,
         missingWindowMessage: "未找到当前窗口，无法开启 Web 远程控制",
         operation: (windowId) => {
           const manager = dependencies.webRemoteControlManager;
           const authorization = manager.authorizeStart(windowId, context);
-          return manager.startAuthorized(windowId, context, authorization);
+          return manager.startAuthorized(windowId, context, authorization, parsed.data);
         },
         reportRemoteUsageEvent: dependencies.reportRemoteUsageEvent,
-      }),
+      });
+    },
   );
 
   ipcMain.handle(PlatformChannels.StopWebRemoteControl, async (event) => {

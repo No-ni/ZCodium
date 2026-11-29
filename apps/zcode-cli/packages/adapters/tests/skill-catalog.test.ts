@@ -29,8 +29,8 @@ beforeEach(async () => {
   const root = await mkdtemp(join(tmpdir(), "skill-catalog-"));
   const home = join(root, "home");
   const workspace = join(root, "workspace");
-  const userConfig = join(home, ".zcode", "cli", "config.json");
-  const plugins = join(home, ".zcode", "cli", "plugins");
+  const userConfig = join(home, ".zcodium", "cli", "config.json");
+  const plugins = join(home, ".zcodium", "cli", "plugins");
   await mkdir(plugins, { recursive: true });
   await mkdir(join(home, ".zcode", "skills"), { recursive: true });
   await mkdir(join(workspace, ".git"), { recursive: true });

@@ -1,3 +1,4 @@
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -32,7 +33,7 @@ const UNDECRYPTABLE_VALUE = [
 
 describe(`${CASE_MARKER}: 旧远程凭据无法解密时升级启动`, () => {
   const { credentialsFile, homeDir } = getE2EAppDataPaths();
-  const tasksIndexFile = join(homeDir, ".zcode/v2/tasks-index.sqlite");
+  const tasksIndexFile = join(resolveE2EStorageRoot(homeDir), "v2", "tasks-index.sqlite");
 
   after(async () => {
     await browser.electron.restoreAllMocks();

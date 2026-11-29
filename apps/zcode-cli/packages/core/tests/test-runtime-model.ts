@@ -72,20 +72,34 @@ export function createTestRuntimeModel(input: {
     },
     generateText: input.generateText,
     async *streamText(request) {
-      const result = await input.generateText(request);
-      if (result.text) {
-        yield { id: "test-text", type: "text_start" };
-        yield { id: "test-text", type: "text_delta", text: result.text };
-        yield { id: "test-text", type: "text_end" };
-      }
-      yield {
-        type: "finish",
-        finishReason: result.finishReason,
-        usage: result.usage,
-      };
+      yield* modelResultAsStream(await input.generateText(request));
     },
   };
   return model;
+}
+
+export async function* modelResultAsStream(result: ModelResult): AsyncIterable<ModelEvent> {
+  for (const [index, block] of (result.reasoning ?? []).entries()) {
+    const id = `test-reasoning-${index}`;
+    yield { id, type: "reasoning_start" };
+    yield { id, type: "reasoning_delta", text: block.text };
+    yield { id, type: "reasoning_end", providerMetadata: block.providerOptions };
+  }
+  if (result.text) {
+    yield { id: "test-text", type: "text_start" };
+    yield { id: "test-text", type: "text_delta", text: result.text };
+    yield { id: "test-text", type: "text_end" };
+  }
+  for (const toolCall of result.toolCalls ?? []) {
+    yield { type: "tool_call", toolCall };
+  }
+  yield {
+    type: "finish",
+    finishReason: result.finishReason,
+    providerMetadata: result.providerMetadata,
+    signedReasoningReset: result.signedReasoningReset,
+    usage: result.usage ?? {},
+  };
 }
 
 export interface TestModelExecutionObservation {

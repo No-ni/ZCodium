@@ -125,7 +125,7 @@ Default roots, in priority order:
    `.agents/commands/**/*.md`.
 4. Project Claude compatibility roots:
    `.claude/commands/**/*.md`.
-5. User native root: `~/.zcode/commands/**/*.md`.
+5. User native root: `~/.zcodium/commands/**/*.md`.
 6. User `.agents` compatibility root: `~/.agents/commands/**/*.md`.
 7. User Claude compatibility root: `~/.claude/commands/**/*.md`.
 

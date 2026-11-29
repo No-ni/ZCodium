@@ -26,7 +26,7 @@ to this contract reach existing sessions only at those points; see
 
 | Section              | Purpose                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Static Default Body  | ZCode role, authorized-security boundary, and compact harness guidance.                                       |
+| Static Default Body  | ZCode role and compact harness guidance.                                                                      |
 | Dynamic Default Body | Code style, pronouns, risk, session guidance, memory, context management, finishing work, memory notes.       |
 
 The provider-visible `system[0]` CLI prefix is exactly
@@ -41,10 +41,13 @@ static/global-cache boundary:
 1. An unheaded intro that describes working toward the user's goals and using
    judgment, without limiting those goals to software engineering. Its exact text
    is `You are an agent working with the user toward their goals, using your own judgment along the way.`
-2. Authorized security boundary.
-3. `# Harness` section for terminal markdown, permission denial handling,
+2. `# Harness` section for terminal markdown, permission denial handling,
    system-controlled mid-conversation updates and hook feedback, dedicated tool
    preference, parallel independent tool calls, and clickable file references.
+
+ZCodium does not append the upstream built-in security notice. Tool permissions
+and the rest of the system prompt are unchanged; see the
+[ZCodium prompt contract](../../../../../../docs/specs/zcodium/prompt-text.md).
 
 Every Harness bullet starts with one ASCII space followed by `- `, including
 when the same Harness block is used by a workflow actor. The provider-visible
@@ -240,10 +243,6 @@ The stable prompt must include guidance equivalent to:
 - External publishing may be cached or indexed and needs care.
 - The agent inspects a target before deleting or overwriting it, especially when
   it did not create that target or the observed state contradicts the request.
-- Authorized security work (defensive security, vulnerability analysis, CTF,
-  education) is allowed; malicious-intent requests (destructive techniques, DoS,
-  mass targeting, supply-chain compromise, detection evasion) are refused, and
-  dual-use tooling needs a clear authorization context.
 - The agent reports outcomes faithfully: failed tests, skipped checks, and
   verified completion are stated plainly.
 - Slash skill requests use the Skill tool only for listed skills; the agent does
@@ -331,8 +330,7 @@ Required Explore prompt behavior:
 - Stable system prompt contains safety boundaries with destructive-action
   examples.
 - Stable system prompt contains validation and truthful-reporting guidance.
-- Stable system prompt contains the authorized-security / refuse-malicious
-  policy and the no-URL-fabrication rule.
+- The built-in security notice is not injected; the no-URL-fabrication rule is unchanged.
 - Stable system prompt tells the agent not to retry a denied tool call
   unchanged.
 - Provider-visible static `system[1]` starts with the ZCode intro, uses compact

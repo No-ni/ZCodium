@@ -8,7 +8,11 @@ import "core-js/stable/array/to-sorted";
 import "core-js/stable/array/to-reversed";
 import "core-js/stable/object/group-by";
 import { createWebPlatform } from "#src/platform/index.js";
-import { mobilePluginDiscoveryTelemetrySchema } from "@zcode/shared";
+import {
+  mobilePluginDiscoveryTelemetrySchema,
+  parseWebRemoteControlExternalQrParams,
+} from "@zcode/shared";
+import { WebRemoteControlV2ConnectionError } from "@zcode/shared/web-remote-relay";
 import {
   sessionCreateTelemetrySchema,
   WEB_REMOTE_CONTROL_WORKSPACE_RECONNECT_TIMEOUT_MS,
@@ -40,22 +44,6 @@ import {
   createAcknowledgedWebRemoteControlRelayProtocol,
 } from "@zcode/client";
 
-import { WebCallbackPage } from "./auth/WebCallbackPage.js";
-import { WebLoginPage } from "./auth/WebLoginPage.js";
-import { createWebAuthService } from "./auth/webAuthService.js";
-import { WEB_ZAI_OAUTH_CONFIG, resolveWebAuthDevReturnTo } from "./auth/webZaiOAuthConfig.js";
-import {
-  ConversationShareLandingLoader,
-  ConversationShareLandingStatus,
-} from "./share/ConversationShareLandingPage.js";
-import {
-  ConversationSharePreviewClient,
-  resolveConversationShareRouteLocale,
-} from "./share/conversationSharePreviewClient.js";
-import {
-  isConversationSharePath,
-  resolveConversationShareCodeFromPath,
-} from "./share/conversationShareRoute.js";
 import type {
   WebRemoteControlFailure,
   WebRemoteControlFailureReason,
@@ -76,12 +64,8 @@ import type {
 } from "@zcode/shared";
 
 import {
-  WebRemoteControlEntry,
-  isWebRemoteControlOAuthCallback,
   type WebRemoteControlEntryConnection,
   createWebRemoteControlV2TokenClient,
-  readKnownDevices,
-  createWebRemoteControlDeviceClient,
   createWebRemoteControlBridgeRecoveryRunner,
   acceptWebRemoteControlBridgeInvalidation,
   resolveWebRemoteControlRecoveryTarget,
@@ -107,7 +91,6 @@ import {
 } from "#src/web-remote-control/index.js";
 
 import {
-  WebRemoteControlDeviceListPage,
   WebRemoteControlLoadingScreen,
   type WebRemoteControlConnectingDevice,
   WebRemoteControlFailureScreen,
@@ -199,10 +182,7 @@ function resolveWebThemePreference(defaultTheme: Theme = WEB_REMOTE_CONTROL_DEFA
 // 初始化主题：默认 Zai dark，后续由 useTheme hook 接管
 // system 模式下需要查询系统偏好；非 system 模式直接用存储值
 {
-  // 分享页没有本地主题配置时使用浅色，已有配置仍然沿用；其他 Web 页面继续默认深色。
-  const saved = resolveWebThemePreference(
-    isConversationSharePath(window.location.pathname) ? "zai-light" : undefined,
-  );
+  const saved = resolveWebThemePreference();
   const resolved =
     saved === "system"
       ? window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -227,7 +207,6 @@ function resolveWebThemePreference(defaultTheme: Theme = WEB_REMOTE_CONTROL_DEFA
 }
 
 const root = createRoot(document.getElementById("root")!);
-const webAuthService = createWebAuthService();
 let isPageUnloading = false;
 
 // 初始化 Web 端流式 clientId，确保所有 hook 在首次渲染前就使用稳定 ID
@@ -257,185 +236,66 @@ function renderWebRemoteControlFailure(failure: WebRemoteControlFailure): void {
     <WebRemoteControlFailureScreen
       failure={failure}
       locale={resolveWebRemoteControlScreenLocale(navigator.language)}
-      primaryActionLabel={
-        failure.reason === "device-not-owned"
-          ? isZhLocale()
-            ? "切换账号"
-            : "Switch account"
-          : undefined
-      }
-      secondaryAction={
-        isWebRemoteControlRoute()
-          ? {
-              label: isZhLocale() ? "选择其他设备" : "Choose another device",
-              onClick: () => {
-                void remoteEntry.chooseOtherDevice();
-              },
-            }
-          : undefined
-      }
-      onReload={() => {
-        if (failure.reason === "device-not-owned") void remoteEntry.switchAccount();
-        else window.location.reload();
-      }}
+      onReload={() => window.location.reload()}
     />,
   );
 }
 
-function isWebOAuthCallback(params: URLSearchParams): boolean {
-  return (
-    isWebRemoteControlOAuthCallback(new URL(window.location.href)) ||
-    (["/cn/share/callback", "/share/callback"].includes(window.location.pathname) &&
-      params.has("state") &&
-      // BigModel 的 authCode 要先进入回调页，才能由 provider 归一化为 code。
-      (params.has("code") || params.has("authCode") || params.has("error")))
-  );
-}
-
-function renderWebAuthCallbackPage(): void {
-  document.title = "ZCode - Web Remote Control Sign In";
-  // 区域登录的 state 来自服务端，回跳地址只记在 pending 里；必须在 handleCallback 取出前读取。
-  const safeRetryTarget = webAuthService.resolveCallbackReturnTo(window.location.href);
-  root.render(
-    <WebCallbackPage
-      authService={webAuthService}
-      onSuccess={({ appReturnTo }) => {
-        window.location.replace(appReturnTo ?? "/remote/v4");
-      }}
-      onRetry={() => {
-        window.location.replace(safeRetryTarget ?? "/remote/v4");
-      }}
-    />,
-  );
-}
-
-async function renderConversationSharePage(): Promise<void> {
-  // 页面语言跟随路径前缀：/cn/share 中文，裸 /share 英文。
-  const routeLocale = resolveConversationShareRouteLocale(window.location.pathname);
-  // index.html 固定 lang="en"；不同步会让中文分享页对无障碍与浏览器翻译都报错语言。
-  document.documentElement.lang = routeLocale;
-  // 分享页必须设置 title：否则浏览器标签只显示 index.html 的通用标题。
-  // 会话标题要等 preview 加载完，先给一个语言正确的兜底。
-  document.title = routeLocale === "zh-CN" ? "ZCode 会话分享" : "ZCode Conversation Share";
-  const shareCode = resolveConversationShareCodeFromPath(window.location.pathname);
-  if (!shareCode) {
-    root.render(
-      <ConversationShareLandingStatus
-        state={{ kind: "error", error: "invalid_contract" }}
-        locale={routeLocale}
-      />,
-    );
+async function startSelfHostedRemoteControl(): Promise<void> {
+  const url = new URL(window.location.href);
+  const grant = new URLSearchParams(url.hash.slice(1)).get("pair");
+  const params = parseWebRemoteControlExternalQrParams(url.searchParams);
+  // 初次进入就去掉配对授权；重连沿用当前页内存会话，刷新要重新扫码。
+  url.hash = "";
+  window.history.replaceState(window.history.state, "", url.href);
+  if (!params?.deviceSid || !grant || !/^[A-Za-z0-9_-]{43}$/.test(grant)) {
+    renderWebRemoteControlFailure({ reason: "invalid-mobile-connection" });
     return;
   }
-
-  const endpointOrigin =
-    import.meta.env.VITE_ZCODE_BASE_URL?.trim().replace(/\/+$/u, "") || window.location.origin;
-  const mockMode =
-    import.meta.env.DEV && import.meta.env.VITE_CONVERSATION_SHARE_PREVIEW_MOCK === "true";
-  // Share 加载失败不能只有通用 network 文案：需要区分 mock、endpoint 配置或跨域 fetch。
-  // 这里只记录运行时路由与 endpoint，不记录完整 pathname，避免把 share code 写入日志。
-  console.info("[conversation-share-web]", "preview_runtime_initialized", {
-    browserOrigin: window.location.origin,
-    routeKind: "canonical",
-    endpointOrigin,
-    transport: mockMode ? "mock" : "fetch",
-  });
-  const client = mockMode
-    ? new (
-        await import("./share/mockConversationSharePreviewClient.js")
-      ).MockConversationSharePreviewClient()
-    : new ConversationSharePreviewClient({ baseUrl: `${endpointOrigin}/api/v1` });
-  const getMockToken = () =>
-    mockMode && window.sessionStorage.getItem("zcode:share:mock-auth") === "owner"
-      ? "mock-owner-token"
-      : null;
-  const onLogout = () => {
-    if (mockMode) {
-      window.sessionStorage.removeItem("zcode:share:mock-auth");
-      window.location.reload();
-      return;
-    }
-    void webAuthService.logout();
-  };
-  root.render(
-    <ConversationShareLandingLoader
-      shareCode={shareCode}
-      client={client}
-      getAccessToken={() => getMockToken() ?? webAuthService.getZCodeJwtToken()}
-      onLogin={(provider, signal) => {
-        if (mockMode) {
-          window.sessionStorage.setItem("zcode:share:mock-auth", "owner");
-          window.location.reload();
-          return;
-        }
-        return webAuthService.startLogin({
-          signal,
-          provider,
-          appReturnTo: window.location.href,
-          redirectUri: WEB_ZAI_OAUTH_CONFIG.shareRedirectUri,
-          devReturnTo: resolveWebAuthDevReturnTo(WEB_ZAI_OAUTH_CONFIG, "share"),
-        });
-      }}
-      onLogout={onLogout}
-      locale={routeLocale}
-      theme={resolveWebThemePreference("zai-light")}
-    />,
-  );
-}
-
-function renderWebLoginPage(): void {
-  document.title = "ZCode - Web Remote Control Sign In";
-  root.render(
-    <WebLoginPage onLogin={(provider, signal) => remoteEntry.startLogin(provider, signal)} />,
-  );
-}
-
-// 访问 window.localStorage 本身在部分浏览器会抛错，统一包在方法里交给调用方兜底。
-const webRemoteControlStorage: Pick<Storage, "getItem" | "setItem"> = {
-  getItem: (key) => window.localStorage.getItem(key),
-  setItem: (key, value) => window.localStorage.setItem(key, value),
-};
-
-const remoteEntry = new WebRemoteControlEntry({
-  auth: webAuthService,
-  getHref: () => window.location.href,
-  replaceHref: (href) => window.history.replaceState(window.history.state, "", href),
-  storage: webRemoteControlStorage,
-  locale: resolveWebRemoteControlScreenLocale(navigator.language),
-  devices: createWebRemoteControlDeviceClient(window.location.origin),
-  subscribeVisible: (listener) => {
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") listener();
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
-  },
-  loginOptions: { devReturnTo: resolveWebAuthDevReturnTo(WEB_ZAI_OAUTH_CONFIG) },
-  token: createWebRemoteControlV2TokenClient(window.location.origin),
-  connect: (connection) => {
-    void bootstrapExternalRelayWebRemoteControl(connection);
-  },
-  onView: (view) => {
-    if (view.kind === "callback") renderWebAuthCallbackPage();
-    else if (view.kind === "login") renderWebLoginPage();
-    else if (view.kind === "devices") {
-      document.title = "ZCode - Web Remote Control";
-      root.render(
-        <WebRemoteControlDeviceListPage
-          view={view}
-          onSelect={(sid) => remoteEntry.selectDevice(sid)}
-          onRefresh={() => {
-            void remoteEntry.refreshDevices();
-          }}
-          onSwitchAccount={() => {
-            void remoteEntry.switchAccount();
-          }}
-          locale={resolveWebRemoteControlScreenLocale(navigator.language)}
-        />,
+  const controller = new AbortController();
+  let session: string;
+  try {
+    const response = await fetch("/api/v1/remote/zcodium/exchange", {
+      method: "POST",
+      mode: "same-origin",
+      credentials: "omit",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sid: params.deviceSid, grant }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok)
+      throw new WebRemoteControlV2ConnectionError(
+        response.status === 401 ? "auth-required" : "relay-unavailable",
       );
-    } else if (view.kind === "failure") renderWebRemoteControlFailure(view.failure);
-  },
-});
+    const result = (await response.json()) as { data?: { session?: unknown } };
+    const value = result.data?.session;
+    if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value))
+      throw new Error("invalid_session");
+    session = value;
+  } catch (error) {
+    renderWebRemoteControlFailure({
+      reason:
+        error instanceof WebRemoteControlV2ConnectionError && error.reason === "auth-required"
+          ? "session-expired"
+          : "relay-unavailable",
+    });
+    return;
+  }
+  const getToken = createWebRemoteControlV2TokenClient(url.origin);
+  await bootstrapExternalRelayWebRemoteControl({
+    params: { ...params, deviceSid: params.deviceSid },
+    signal: controller.signal,
+    selfHosted: true,
+    getToken: (signal) => getToken(session, signal),
+    onPaired: () => {},
+    onFailure: (failure) =>
+      renderWebRemoteControlFailure(
+        failure.reason === "auth-required" ? { reason: "session-expired" } : failure,
+      ),
+  });
+}
 
 function toWebRemoteControlFailure(
   reason: WebRemoteControlFailureReason,
@@ -819,15 +679,11 @@ function resolveExternalRelayWsUrl(): string {
   return resolveWebRemoteControlRelayWsUrl({ endpointOrigin: window.location.origin });
 }
 
-function isZhLocale(): boolean {
-  return /^zh\b/i.test(navigator.language);
-}
-
 function renderWebRemoteControlLoading(
   state: WebRemoteControlTerminalTransportState,
   device: WebRemoteControlConnectingDevice,
 ): void {
-  document.title = "ZCode - Web Remote Control";
+  document.title = "ZCodium - Web Remote Control";
   root.render(
     <WebRemoteControlLoadingScreen
       state={state}
@@ -838,7 +694,7 @@ function renderWebRemoteControlLoading(
 }
 
 async function bootstrapExternalRelayWebRemoteControl(
-  connection: WebRemoteControlEntryConnection,
+  connection: WebRemoteControlEntryConnection & { selfHosted?: boolean },
 ): Promise<void> {
   if (connection.signal.aborted) return;
   const { params: relayParams, getToken } = connection;
@@ -847,16 +703,13 @@ async function bootstrapExternalRelayWebRemoteControl(
   // 平台只是展示偏好：取本机按 MID 记住的记录，扫码直连的陌生设备显示通用电脑图标。
   const connectingDevice: WebRemoteControlConnectingDevice = {
     name: relayParams.deviceName,
-    platform: relayParams.deviceMid
-      ? readKnownDevices(webRemoteControlStorage).get(relayParams.deviceMid)?.platform
-      : undefined,
   };
   // 只由入口 owner 负责取消连接并选设备；不能重启 start()，否则会自动连回最近设备。
   const deviceNavigation = {
     deviceName: relayParams.deviceName,
     devicePlatform: connectingDevice.platform,
     chooseOtherDevice: () => {
-      if (!connection.signal.aborted) void remoteEntry.chooseOtherDevice();
+      if (!connection.signal.aborted) window.location.reload();
     },
   };
 
@@ -873,6 +726,8 @@ async function bootstrapExternalRelayWebRemoteControl(
   const checkVersionOnRecovery = window.location.pathname.replace(/\/+$/, "") === "/remote/v4";
   let disposeVersionNotice: (() => void) | undefined;
   const versionGuard = createWebRemoteControlVersionGuard({
+    // 自托管只有一份静态资源，跳转会丢掉已消费配对码换来的内存会话。
+    allowVersionNavigation: !connection.selfHosted,
     requestBootstrap: () => requestBootstrap(),
     onAccepted: (result) => {
       if (terminalTransportState === "paired") taskViewPublisher.seed(result.mobileTaskViewEpoch);
@@ -1547,7 +1402,7 @@ async function bootstrapExternalRelayWebRemoteControl(
   ) => {
     if (terminated || versionGuard.isBlocked()) return;
     ready = true;
-    document.title = "ZCode - Web Remote Control";
+    document.title = "ZCodium - Web Remote Control";
     root.render(
       <AppErrorBoundary key={bridge.bridgeSessionId}>
         <ZCodeIntlProvider
@@ -1594,7 +1449,7 @@ async function bootstrapExternalRelayWebRemoteControl(
             restoreSession={false}
             allowOpenWorkspace={false}
             webRemoteControlWorkspaceSwitcher={{
-              deviceNavigation,
+              ...(connection.selfHosted ? {} : { deviceNavigation }),
               listWorkspaces,
               onWorkspaceListUpdated: subscribeWorkspaceListUpdates,
               openProjectDraft,
@@ -1678,7 +1533,7 @@ async function bootstrapExternalRelayWebRemoteControl(
     currentWorkspaceKey = workspaceKey;
     currentTaskId = taskId;
     await updateMobileViewState(workspaceKey, taskId);
-    document.title = "ZCode - Web Remote Control";
+    document.title = "ZCodium - Web Remote Control";
     if (terminated || versionGuard.isBlocked()) return;
     // Bug 原因：staging 合并 a861a83cbc 丢了这里的 ready 标记，home-only 挂载后每次配对状态抖动
     // 都会被 onStateChange 当成首屏重渲染加载页，配对恢复后再整页重挂，引导与本地状态全部丢失。
@@ -1716,7 +1571,7 @@ async function bootstrapExternalRelayWebRemoteControl(
             restoreSession={false}
             allowOpenWorkspace={false}
             webRemoteControlWorkspaceSwitcher={{
-              deviceNavigation,
+              ...(connection.selfHosted ? {} : { deviceNavigation }),
               listWorkspaces: async () => ({
                 ...(await listWorkspaces()),
                 activeWorkspaceKey: currentWorkspaceKey,
@@ -1830,22 +1685,13 @@ async function bootstrapExternalRelayWebRemoteControl(
 }
 
 async function bootstrapWebApp() {
-  const params = new URLSearchParams(window.location.search);
-  if (isWebRemoteControlRoute() || isWebRemoteControlOAuthCallback(new URL(window.location.href))) {
-    document.documentElement.lang = resolveWebRemoteControlScreenLocale(navigator.language);
-  }
-  if (isWebOAuthCallback(params)) {
-    renderWebAuthCallbackPage();
-    return;
-  }
-
-  if (isConversationSharePath(window.location.pathname)) {
-    await renderConversationSharePage();
-    return;
-  }
-
   if (isWebRemoteControlRoute()) {
-    await remoteEntry.start();
+    document.documentElement.lang = resolveWebRemoteControlScreenLocale(navigator.language);
+    await startSelfHostedRemoteControl();
+    return;
+  }
+  if (/^\/(?:cn\/)?share(?:\/|$)/.test(window.location.pathname)) {
+    renderWebRemoteControlFailure({ reason: "invalid-mobile-connection" });
     return;
   }
 
@@ -1869,7 +1715,7 @@ async function bootstrapWebApp() {
       onClose: () => {},
     });
     const platform = createWebPlatform();
-    document.title = "ZCode - Web + Server";
+    document.title = "ZCodium - Web + Server";
 
     root.render(
       <AppErrorBoundary>

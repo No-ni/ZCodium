@@ -103,6 +103,8 @@ export interface AgentRuntimeInternal
   hookRunner?: HookRunner;
   workspaceHookAdmission?: WorkspaceHookRuntimeAdmissionPort;
   modelFactory: AgentRuntimeDeps["modelFactory"];
+  resolveModelImagePolicy?: AgentRuntimeDeps["resolveModelImagePolicy"];
+  resolveSummaryModelSelection?: AgentRuntimeDeps["resolveSummaryModelSelection"];
   modelIoDir?: string;
   providerRuntimeHeadersPort?: ProviderRuntimeHeadersPort;
   readReplyLanguage?: AgentRuntimeDeps["readReplyLanguage"];

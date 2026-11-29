@@ -27,6 +27,7 @@ import type { Locale } from "./protocol.js";
 export const botProviders = [
   "telegram",
   "webhook",
+  "astrbot",
   "feishu",
   "lark",
   "weixin",

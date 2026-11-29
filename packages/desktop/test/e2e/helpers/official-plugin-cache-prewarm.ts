@@ -15,7 +15,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const OFFICIAL_PLUGIN_CACHE_SEGMENTS = [
-  ".zcode",
+  ".zcodium",
   "cli",
   "plugins",
   "cache",

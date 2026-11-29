@@ -105,7 +105,7 @@ Electron 用例不声称覆盖这些微观竞态。AUTH-06 保持 pending，Pro 
 ## 默认启动凭据合同
 
 普通、本地 Personal Provider、远程回放以及未知 spec 默认向隔离 HOME 的
-`~/.zcode/v2/credentials.json` 写入空对象。未提供 spec、空列表或套件 glob 也不能
+`<E2E HOME>/.zcodium/v2/credentials.json` 写入空对象。未提供 spec、空列表或套件 glob 也不能
 隐式恢复假 OAuth / JWT；新增普通用例不需要再登记“无账号例外”。
 
 ```text
@@ -176,7 +176,7 @@ JWT 仍按现有明确专项保留，不因为存在账号 mock 就默认注入�
 ### 操作步骤
 
 1. WDIO `beforeSession` 清理隔离 HOME。
-2. `wdio.conf.ts` 识别 `oauth-credential-recovery.test.ts` 后，在 `~/.zcode/v2/credentials.json` 写入损坏 OAuth seed。
+2. `wdio.conf.ts` 识别 `oauth-credential-recovery.test.ts` 后，在 `<E2E HOME>/.zcodium/v2/credentials.json` 写入损坏 OAuth seed。
 3. 启动桌面端本地默认窗口。
 4. 等待登录入口渲染。
 5. 检查 Z.ai 与 BigModel 登录渠道均可见。
@@ -195,7 +195,7 @@ JWT 仍按现有明确专项保留，不因为存在账号 mock 就默认注入�
 ### Fixture 合同
 
 - 本 case 不触发 provider 请求，manifest 使用 `providerRequestPolicy: "none"` 和空 `requests`。
-- 本 case 的输入 fixture 是 WDIO 冷启动 seed：`~/.zcode/v2/credentials.json`。
+- 本 case 的输入 fixture 是 WDIO 冷启动 seed：`<E2E HOME>/.zcodium/v2/credentials.json`。
 - 需要清理的 key 包含 `oauth:active_provider`、Z.ai/BigModel access token、refresh token、user info，以及旧 `zcodejwttoken`。
 
 ### 转正说明
@@ -329,7 +329,7 @@ Welcome 展示 Z.ai + BigModel 登录入口
 ### Fixture 合同
 
 - manifest 使用 `providerRequestPolicy: "none"`、`noProviderRequests: true` 和空 `requests`。
-- 输入 fixture 是 WDIO 在 App 启动前写入隔离 HOME 的 `~/.zcode/v2/credentials.json`。
+- 输入 fixture 是 WDIO 在 App 启动前写入隔离 HOME 的 `<E2E HOME>/.zcodium/v2/credentials.json`。
 - JWT 只包含测试用 header/payload/signature；payload 的 `exp` 固定在过去，不依赖签名有效性。
 - 需要清理的 key 包含 `oauth:active_provider`、Z.ai access token、refresh token、user info 和 `zcodejwttoken`。
 - 当前位于 `manual-review/pending`；人工确认可视交互后才能移动到正式路径并更新本节状态。

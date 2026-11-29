@@ -155,6 +155,7 @@ export function GeneralSectionContent({
   onMobilePushEnabledChange = async () => {},
   desktopChromiumHardwareAccelerationEnabled = true,
   receivePreviewUpdates,
+  desktopUpdateSettingsMode,
   autoDownloadAndInstallUpdates,
   dataBaseDir,
   terminalInheritSystemProfile = true,
@@ -200,6 +201,7 @@ export function GeneralSectionContent({
   onMobilePushEnabledChange?: (enabled: boolean) => Promise<void>;
   desktopChromiumHardwareAccelerationEnabled?: boolean;
   receivePreviewUpdates: boolean;
+  desktopUpdateSettingsMode: "github" | "manifest" | null;
   autoDownloadAndInstallUpdates: boolean;
   dataBaseDir: string;
   terminalInheritSystemProfile: boolean;
@@ -634,42 +636,59 @@ export function GeneralSectionContent({
                 />
               }
             />
-            <SettingsRow
-              searchId="settings.receivePreviewUpdates"
-              label={intl.formatMessage({ id: "settings.receivePreviewUpdates" })}
-              description={intl.formatMessage({
-                id: "settings.receivePreviewUpdatesDescription",
-              })}
-              control={
-                <Switch
-                  aria-label={intl.formatMessage({ id: "settings.receivePreviewUpdates" })}
-                  checked={receivePreviewUpdates}
-                  onCheckedChange={(checked) => {
-                    void onReceivePreviewUpdatesChange(checked);
-                  }}
-                />
-              }
-            />
-            <SettingsRow
-              searchId="settings.autoDownloadAndInstallUpdates"
-              label={intl.formatMessage({
-                id: "settings.autoDownloadAndInstallUpdates",
-              })}
-              description={intl.formatMessage({
-                id: "settings.autoDownloadAndInstallUpdatesDescription",
-              })}
-              control={
-                <Switch
-                  aria-label={intl.formatMessage({
-                    id: "settings.autoDownloadAndInstallUpdates",
-                  })}
-                  checked={autoDownloadAndInstallUpdates}
-                  onCheckedChange={(checked) => {
-                    void onAutoDownloadAndInstallUpdatesChange(checked);
-                  }}
-                />
-              }
-            />
+            {desktopUpdateSettingsMode === "manifest" ? (
+              <SettingsRow
+                searchId="settings.receivePreviewUpdates"
+                label={intl.formatMessage({ id: "settings.receivePreviewUpdates" })}
+                description={intl.formatMessage({
+                  id: "settings.receivePreviewUpdatesDescription",
+                })}
+                control={
+                  <Switch
+                    aria-label={intl.formatMessage({ id: "settings.receivePreviewUpdates" })}
+                    checked={receivePreviewUpdates}
+                    onCheckedChange={(checked) => {
+                      void onReceivePreviewUpdatesChange(checked);
+                    }}
+                  />
+                }
+              />
+            ) : null}
+            {desktopUpdateSettingsMode ? (
+              <SettingsRow
+                searchId={
+                  desktopUpdateSettingsMode === "github"
+                    ? "settings.githubAutoDownloadUpdates"
+                    : "settings.autoDownloadAndInstallUpdates"
+                }
+                label={intl.formatMessage({
+                  id:
+                    desktopUpdateSettingsMode === "github"
+                      ? "settings.githubAutoDownloadUpdates"
+                      : "settings.autoDownloadAndInstallUpdates",
+                })}
+                description={intl.formatMessage({
+                  id:
+                    desktopUpdateSettingsMode === "github"
+                      ? "settings.githubAutoDownloadUpdatesDescription"
+                      : "settings.autoDownloadAndInstallUpdatesDescription",
+                })}
+                control={
+                  <Switch
+                    aria-label={intl.formatMessage({
+                      id:
+                        desktopUpdateSettingsMode === "github"
+                          ? "settings.githubAutoDownloadUpdates"
+                          : "settings.autoDownloadAndInstallUpdates",
+                    })}
+                    checked={autoDownloadAndInstallUpdates}
+                    onCheckedChange={(checked) => {
+                      void onAutoDownloadAndInstallUpdatesChange(checked);
+                    }}
+                  />
+                }
+              />
+            ) : null}
           </>
         ) : null}
         <SettingsRow

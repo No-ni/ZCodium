@@ -10,6 +10,7 @@ declare const __ZCODE_ENV__: string;
 declare const __ZCODE_PRODUCT_FLAVOR__: string;
 declare const __ZCODE_ARMS_RUM_ENDPOINT__: string;
 declare const __ZCODE_TELEMETRY_REPORT_ENDPOINT__: string;
+declare const __ZCODIUM_UPDATE_ORIGIN__: string;
 declare const __ZCODE_AUTO_UPDATE_ENABLED__: boolean;
 
 export function normalizeZCodeEnv(value: string | undefined): ZCodeEnv {
@@ -64,6 +65,8 @@ export const ZCODE_TELEMETRY_REPORT_ENDPOINT: string =
     ? __ZCODE_TELEMETRY_REPORT_ENDPOINT__
     : "";
 /** 桌面自动更新是否启用。 */
+export const ZCODIUM_UPDATE_ORIGIN =
+  typeof __ZCODIUM_UPDATE_ORIGIN__ !== "undefined" ? __ZCODIUM_UPDATE_ORIGIN__ : "";
 export const ZCODE_AUTO_UPDATE_ENABLED: boolean =
   typeof __ZCODE_AUTO_UPDATE_ENABLED__ !== "undefined" ? __ZCODE_AUTO_UPDATE_ENABLED__ : false;
 

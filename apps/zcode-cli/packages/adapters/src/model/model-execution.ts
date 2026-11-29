@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { withoutRequestVerificationHeaders } from "@zcode/shared";
 /* eslint-disable max-lines -- AI SDK 模型执行装配集中维护 provider factory、鉴权和网络错误适配，拆分会让状态同步更脆弱。 */
 // ============================================================
@@ -11,6 +12,7 @@ import type { LanguageModel } from "ai";
 import {
   compileModelOptionMaps,
   type CompiledModelOptionMaps,
+  type JsonObject,
   type ModelOptionValues,
 } from "@zcode/model-option-map";
 import {
@@ -18,16 +20,26 @@ import {
   type ModelId,
   type ModelProviderId,
   type ModelRequestAuth,
+  type ModelResponsesContinuation,
   type ProviderEndpointRoutingPort,
 } from "@zcode/contracts";
-import type { RegistryProviderConfig } from "@zcode/provider";
+import { isOfficialOpenAIResponsesApi, type ProviderRequestCompression, type RegistryProviderConfig } from "@zcode/provider";
+import {
+  createRequestCompressionFetch,
+  resolveRequestCompression,
+  type RequestCompressionState,
+} from "./request-compression/index.js";
+import { ModelRequestRecording, type ModelRequestRecordTarget } from "./request-recording/index.js";
 import { withOpenRouterAttributionHeaders } from "@zcode/shared";
 import { createAnthropicCompatFetch } from "./anthropic-stream-compat.js";
 import { createModelRequestSecurityState } from "./request-security-edition/index.js";
 import type { ModelRequestSecurityState, ModelRequestSecurityPort } from "./request-security.js";
 import { createOpenAIResponsesJsonCompatFetch } from "./openai-responses-json-compat.js";
 import { createModelOptionMapFetch, type RawRequestBodyCapture } from "./model-option-map-fetch.js";
-import { createNetworkProxyFetch } from "../network/proxy-fetch.js";
+import {
+  createNetworkProxyFetch,
+  withNetworkRequestSendObservation,
+} from "../network/proxy-fetch.js";
 import { createProviderEndpointRoutingFetch } from "./provider-endpoint-routing-fetch.js";
 import { normalizeModelTlsFailure } from "./failure-tls.js";
 import {
@@ -44,6 +56,8 @@ export type EnvRecord = Record<string, string | undefined>;
 
 interface AiSdkProviderConfig {
   access: RegistryProviderConfig["access"];
+  requestCompression?: ProviderRequestCompression;
+  responsesStateful?: boolean;
   kind: AiSdkProviderKind;
   apiKey?: string;
   baseURL: string;
@@ -84,15 +98,22 @@ export interface AiSdkResolvedModel {
   providerOptions?: Record<string, unknown>;
   rawRequestBodyCapture?: RawRequestBodyCapture;
   requestObservations?: ModelRequestSecurityPort;
+  requestRecording?: ModelRequestRecording;
+  responsesContinuation?: ModelResponsesContinuation;
   /** 每次 resolveRequest 独立持有，不能跨并发请求或重试共享。 */
   streamTiming?: { firstContentAt?: number };
 }
 
 export interface AiSdkBoundModelResolution {
   readonly resolved: AiSdkResolvedModel;
+  readonly responsesContinuationScope?: string;
   resolveRequest(input: {
     readonly options: ModelOptionValues;
     readonly requestAuth?: ModelRequestAuth;
+    readonly requestRecordTarget?: ModelRequestRecordTarget;
+    readonly cacheKey?: string;
+    readonly skipDefaultMessagesCache?: boolean;
+    readonly responsesContinuation?: ModelResponsesContinuation;
   }): AiSdkResolvedModel;
 }
 
@@ -107,6 +128,8 @@ export interface ProviderBusinessErrorFetchOptions {
   providerId: string;
   providerKind: AiSdkProviderKind;
   streamTiming?: { firstContentAt?: number };
+  onPreviousResponseRejected?: () => void;
+  onFirstStreamOutput?: () => void;
   fetch?: ProviderFetch;
   httpProxy?: string;
   noProxy?: string;
@@ -180,6 +203,7 @@ export class AiSdkModelExecution {
   private readonly observeTransport?: AiSdkModelExecutionOptions["observeTransport"];
   private readonly providerTransports = new Map<string, ProviderFetch>();
   private readonly requestSecurity: ModelRequestSecurityPort;
+  private readonly requestCompressionStates = new Map<string, RequestCompressionState>();
 
   constructor(config: AiSdkModelExecutionConfig = {}, options: AiSdkModelExecutionOptions = {}) {
     this.env = config.env ?? process.env;
@@ -202,6 +226,7 @@ export class AiSdkModelExecution {
    */
   bindModel(input: {
     readonly providerId: string;
+    readonly providerName?: string | null;
     readonly modelId: string;
     readonly providerConfig: RegistryProviderConfig;
     readonly supportsJsonSchemaOutput: boolean;
@@ -213,15 +238,19 @@ export class AiSdkModelExecution {
     const snapshot = this.captureModelSnapshot(input);
     const optionMaps = compileModelOptionMaps(input.optionSpecs);
     return {
+      responsesContinuationScope: resolveResponsesScope(snapshot),
       // 这里只构造不执行请求的基础 Model；真正请求必须通过 resolveRequest 绑定完整 options。
       resolved: this.resolveSnapshot(snapshot, undefined, undefined, undefined),
-      resolveRequest: ({ options, requestAuth }) =>
-        this.resolveSnapshot(snapshot, requestAuth, optionMaps, options),
+      resolveRequest: ({ options, requestAuth, requestRecordTarget, cacheKey, skipDefaultMessagesCache, responsesContinuation }) =>
+        this.resolveSnapshot(snapshot, requestAuth, optionMaps, options, requestRecordTarget, {
+          cacheKey, skipDefaultMessagesCache, responsesContinuation,
+        }),
     };
   }
 
   private captureModelSnapshot(input: {
     readonly providerId: string;
+    readonly providerName?: string | null;
     readonly modelId: string;
     readonly providerConfig: RegistryProviderConfig;
     readonly supportsJsonSchemaOutput: boolean;
@@ -244,6 +273,7 @@ export class AiSdkModelExecution {
           : {}),
       },
       providerId: input.providerId as ModelProviderId,
+      providerName: input.providerName,
       modelId: input.modelId as ModelId,
       supportsJsonSchemaOutput: input.supportsJsonSchemaOutput,
     };
@@ -254,12 +284,25 @@ export class AiSdkModelExecution {
     requestAuth: ModelRequestAuth | undefined,
     optionMaps: CompiledModelOptionMaps | undefined,
     optionValues: ModelOptionValues | undefined,
+    requestRecordTarget?: ModelRequestRecordTarget,
+    requestPolicy?: ModelWirePolicy,
   ): AiSdkResolvedModel {
     const providerConfig = applyModelRequestAuth(snapshot.providerConfig, requestAuth);
+    const responsesScope = resolveResponsesScope({ ...snapshot, providerConfig });
+    if (requestPolicy?.responsesContinuation && requestPolicy.responsesContinuation.scope !== responsesScope) {
+      throw new Error("Responses continuation binding changed before dispatch");
+    }
     // Model 创建时的 Provider 事实必须被冻结在当前 binding 中。若按 providerId 缓存
     // factory，配置更新后创建的新 Model 会错误复用旧 Endpoint / Header / API Key。
     const rawRequestBodyCapture: RawRequestBodyCapture = {};
     const streamTiming: NonNullable<AiSdkResolvedModel["streamTiming"]> = {};
+    const requestRecording = requestRecordTarget
+      ? new ModelRequestRecording(requestRecordTarget, {
+          provider: String(snapshot.providerId),
+          providerName: snapshot.providerName,
+          model: String(snapshot.modelId),
+        })
+      : undefined;
     const factory = this.createFactory(
       snapshot.providerId,
       providerConfig,
@@ -269,6 +312,8 @@ export class AiSdkModelExecution {
       streamTiming,
       snapshot.supportsJsonSchemaOutput,
       snapshot.providerConfig.access?.type === "zhipu-account" ? requestAuth?.apiKeyId : undefined,
+      requestRecording,
+      { ...requestPolicy, responsesStore: responsesScope !== undefined },
     );
     return {
       baseURL: providerConfig.baseURL,
@@ -280,6 +325,8 @@ export class AiSdkModelExecution {
       providerOptions: withOpenAiResponsesReplayOptions(providerConfig, optionMaps, optionValues),
       rawRequestBodyCapture,
       requestObservations: this.requestSecurity,
+      requestRecording,
+      responsesContinuation: requestPolicy?.responsesContinuation,
       streamTiming,
     };
   }
@@ -293,6 +340,8 @@ export class AiSdkModelExecution {
     streamTiming: NonNullable<AiSdkResolvedModel["streamTiming"]>,
     supportsJsonSchemaOutput: boolean,
     apiKeyId?: string,
+    requestRecording?: ModelRequestRecording,
+    wirePolicy?: ModelWirePolicy,
   ): LanguageModelFactory {
     const apiKey = this.resolveApiKey(providerConfig);
     // SDK 会合并 factory 默认 header；必须在这里去掉静态来源，才能保证缺失时真正省略。
@@ -303,33 +352,63 @@ export class AiSdkModelExecution {
       providerId,
     );
     // ID 属于当前 attempt，不能放入按 Provider 缓存的 transport，避免切换账号后串用。
-    const providerTransport = this.endpointRoutingPort
-      ? createProviderEndpointRoutingFetch({
-          fetch: networkTransport,
-          routingPort: this.endpointRoutingPort,
-          apiKeyId,
-        })
-      : networkTransport;
+    const routeTransport = (fetch: ProviderFetch) =>
+      this.endpointRoutingPort
+        ? createProviderEndpointRoutingFetch({
+            fetch,
+            routingPort: this.endpointRoutingPort,
+            apiKeyId,
+          })
+        : fetch;
+    const algorithm = resolveRequestCompression(providerConfig.requestCompression, providerConfig.baseURL);
+    // 明文 option map 与安全装配先完成，压缩后才交给 v4 路由和网络层。
     const requestTransport = this.requestSecurity.protectTransport({
       providerId,
       providerConfig,
-      transport: providerTransport,
+      transport: createRequestCompressionFetch({
+        fetch: routeTransport(networkTransport),
+        ...(requestRecording
+          ? {
+              // 装饰器必须在路由之后命中；路由阶段失败不算实际出站。
+              observeAttempt: (attempt) =>
+                routeTransport(
+                  requestRecording.wrap(
+                    networkTransport,
+                    attempt,
+                    withNetworkRequestSendObservation,
+                  ),
+                ),
+            }
+          : {}),
+        providerId,
+        algorithm,
+        ...(algorithm === "brotli" || algorithm === "zstd"
+          ? { state: this.getRequestCompressionState(providerId, providerConfig) }
+          : {}),
+        ...(this.logger ? { logger: this.logger } : {}),
+      }),
     });
+    const continuation = wirePolicy?.responsesContinuation;
     const fetch = createProviderBusinessErrorFetch({
       fetch: requestTransport,
       providerId,
       providerKind: providerConfig.kind,
       streamTiming,
+      onFirstStreamOutput: requestRecording ? () => requestRecording.markOutput() : undefined,
+      onPreviousResponseRejected: continuation?.previousResponseId
+        ? () => continuation.onRejected()
+        : undefined,
     });
+    const policyFetch = createModelWirePolicyFetch(fetch, providerConfig.kind, wirePolicy, rawRequestBodyCapture);
     const optionFetch =
       optionMaps && optionValues
         ? createModelOptionMapFetch({
             capture: rawRequestBodyCapture,
-            fetch,
+            fetch: policyFetch,
             maps: optionMaps,
             values: optionValues,
           })
-        : fetch;
+        : policyFetch;
 
     switch (providerConfig.kind) {
       case "openai": {
@@ -370,6 +449,15 @@ export class AiSdkModelExecution {
     }
   }
 
+  private getRequestCompressionState(providerId: string, config: AiSdkProviderConfig) {
+    const key = JSON.stringify([providerId, config.baseURL, config.kind]);
+    const existing = this.requestCompressionStates.get(key);
+    if (existing) return existing;
+    const state: RequestCompressionState = { brotliUnsupported: false };
+    this.requestCompressionStates.set(key, state);
+    return state;
+  }
+
   private resolveApiKey(providerConfig: AiSdkProviderConfig): string | undefined {
     return providerConfig.apiKey;
   }
@@ -380,6 +468,7 @@ export class AiSdkModelExecution {
       return current;
     }
     const networkTransport = createProviderProxyFetch({
+      observeRequestBodySend: true,
       caCertFile: this.network.caCertFile,
       env: this.env,
       fetch: this.baseTransport,
@@ -396,6 +485,7 @@ export class AiSdkModelExecution {
 interface AiSdkModelSnapshot {
   readonly supportsJsonSchemaOutput: boolean;
   readonly providerConfig: AiSdkProviderConfig;
+  readonly providerName?: string | null;
   readonly providerId: ModelProviderId;
   readonly modelId: ModelId;
 }
@@ -409,6 +499,9 @@ function toAiSdkProviderConfig(
       ? { apiKey: config.access.apiKey }
       : {}),
     baseURL: config.api.baseUrl,
+    ...(config.api.requestCompression ? { requestCompression: config.api.requestCompression } : {}),
+    responsesStateful: config.api.responsesStateful !== false && config.access.type !== "zhipu-account" &&
+      isOfficialOpenAIResponsesApi(config.api.type, config.api.baseUrl),
     ...(config.api.headers ? { headers: { ...config.api.headers } } : {}),
     providerOptions: { apiFormat: config.api.type },
     access: config.access,
@@ -451,6 +544,118 @@ function withOpenAiResponsesReplayOptions(
         : {}),
     },
   };
+}
+
+interface ModelWirePolicy {
+  cacheKey?: string;
+  skipDefaultMessagesCache?: boolean;
+  responsesStore?: boolean;
+  responsesContinuation?: ModelResponsesContinuation;
+}
+
+function resolveResponsesScope(snapshot: Pick<AiSdkModelSnapshot, "providerConfig" | "providerId" | "modelId">): string | undefined {
+  const { providerConfig: config } = snapshot;
+  if (!config.responsesStateful) return undefined;
+  // 指纹只比较本机绑定；凭据、项目/组织头或模型变动时，不向新绑定送出旧响应 ID。
+  return createHash("sha256").update(JSON.stringify([
+    snapshot.providerId, snapshot.modelId, config.baseURL, config.apiKey,
+    [...new Headers(config.headers).entries()].sort(),
+  ])).digest("hex");
+}
+
+export function createModelPromptCacheKey(providerId: string, sessionId: unknown): string {
+  const scope = typeof sessionId === "string" && sessionId ? sessionId : randomUUID();
+  return createHash("sha256").update(JSON.stringify([providerId, scope])).digest("hex");
+}
+
+function createModelWirePolicyFetch(
+  send: ProviderFetch,
+  kind: AiSdkProviderKind,
+  policy: ModelWirePolicy | undefined,
+  capture: RawRequestBodyCapture,
+): ProviderFetch {
+  return async (input, init) => {
+    const previous = policy?.responsesContinuation?.previousResponseId;
+    if (typeof init?.body !== "string") {
+      if (previous) throw new Error("Responses continuation requires a JSON request body");
+      return send(input, init);
+    }
+    const body = asRecord(JSON.parse(init.body));
+    if (!body) {
+      if (previous) throw new Error("Responses continuation requires a JSON request object");
+      return send(input, init);
+    }
+    if (kind === "anthropic") {
+      if (policy?.skipDefaultMessagesCache || !applyDefaultMessagesCache(body)) return send(input, init);
+    } else {
+      body.prompt_cache_key = policy?.cacheKey ?? createModelPromptCacheKey(kind, undefined);
+      if (kind === "openai") {
+        // SDK 按 store:false 序列化完整历史，避免冷恢复时生成远端不存在的 item_reference；
+        // 真正的保存/续接只在最终 JSON 决定，不让模型 option map 将其覆盖。
+        body.store = policy?.responsesStore === true;
+        delete body.conversation;
+        if (previous) body.previous_response_id = previous;
+        else delete body.previous_response_id;
+      }
+    }
+    capture.body = body as JsonObject; // 已从 JSON 解析，此处只写入 JSON 标量或字面对象。
+    const headers = new Headers(init.headers);
+    headers.delete("content-length");
+    return send(input, {
+      ...init,
+      headers,
+      body: JSON.stringify(body),
+      ...(kind === "openai" && policy?.responsesStore ? { redirect: "error" as const } : {}),
+    });
+  };
+}
+
+function applyDefaultMessagesCache(body: Record<string, unknown>): boolean {
+  const blocks = (value: unknown) => Array.isArray(value)
+    ? value.map(asRecord).filter((block): block is Record<string, unknown> => block !== undefined)
+    : [];
+  const messages = blocks(body.messages);
+  const system = blocks(body.system);
+  if (body.cache_control || [...system, ...blocks(body.tools), ...messages.flatMap((msg) => blocks(msg.content))]
+    .some((part) => part.cache_control)) return false;
+  const target = system.findLast((part) => part.type === "text" && part.text)
+    ?? messages.filter((msg) => msg.role === "user").flatMap((msg) => blocks(msg.content))
+      .findLast((part) => part.type === "text" || part.type === "tool_result" || part.type === "image");
+  if (!target) return false;
+  target.cache_control = { type: "ephemeral" };
+  return true;
+}
+
+async function rejectedPreviousResponse(response: Response): Promise<boolean> {
+  if (response.status !== 400 && response.status !== 404) return false;
+  const reader = response.clone().body?.getReader();
+  if (!reader) return false;
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      bytes += next.value.byteLength;
+      if (bytes > 16_384) return false;
+      text += decoder.decode(next.value, { stream: true });
+    }
+    const error = asRecord(asRecord(JSON.parse(text + decoder.decode()))?.error);
+    return isRejectedPreviousResponseError(error);
+  } catch {
+    return false;
+  } finally {
+    void reader.cancel().catch(() => undefined);
+  }
+}
+
+function isRejectedPreviousResponseError(error: Record<string, unknown> | undefined): boolean {
+  return error?.code === "previous_response_not_found" || error?.param === "previous_response_id";
+}
+
+export function openAIResponseIdFromMetadata(metadata: unknown): unknown {
+  return asRecord(asRecord(metadata)?.openai)?.responseId;
 }
 
 function applyModelRequestAuth(
@@ -543,6 +748,10 @@ export function createProviderBusinessErrorFetch(
     // Content-Type: application/json。若只在启发式命中时才读 body，fetch 会把 403 原样交给
     // AI SDK，流式请求可能以空 completion 结束，core 最终误报 suspicious empty。
     if (!response.ok) {
+      // 在业务错误包装前识别明确的 ID 拒绝；只有持有上一条 ID 的请求才需要检查。
+      if (options.onPreviousResponseRejected && await rejectedPreviousResponse(response)) {
+        options.onPreviousResponseRejected();
+      }
       const nonOkBusinessError = await detectProviderBusinessError(response, options);
       if (nonOkBusinessError) {
         await consumeBusinessErrorResponseBodyBestEffort(response);
@@ -636,6 +845,7 @@ async function consumeBusinessErrorResponseBodyBestEffort(response: Response): P
 }
 
 interface ProviderProxyFetchOptions {
+  observeRequestBodySend?: boolean;
   caCertFile?: string;
   env?: EnvRecord;
   fetch?: ProviderFetch;
@@ -832,6 +1042,16 @@ function createProviderBusinessErrorSseResponse(
   );
 }
 
+type ProviderSseFailure = Pick<
+  ProviderBusinessErrorOptions,
+  "providerCode" | "providerMessage" | "providerRequestId" | "responseBodySummary" | "statusCode"
+>;
+
+interface ProviderSseState {
+  failed: boolean;
+  canReplayPreviousResponse: boolean;
+}
+
 function createProviderBusinessErrorSseTransform(
   options: ProviderBusinessErrorFetchOptions,
   responseStatus: number,
@@ -840,11 +1060,11 @@ function createProviderBusinessErrorSseTransform(
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let pending = "";
-  let streamFailed = false;
+  const state: ProviderSseState = { failed: false, canReplayPreviousResponse: true };
 
   return new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
-      if (streamFailed) {
+      if (state.failed) {
         return;
       }
 
@@ -856,13 +1076,11 @@ function createProviderBusinessErrorSseTransform(
         options,
         responseStatus,
         responseHeaders,
-        () => {
-          streamFailed = true;
-        },
+        state,
       );
     },
     flush(controller) {
-      if (streamFailed) {
+      if (state.failed) {
         return;
       }
 
@@ -874,11 +1092,9 @@ function createProviderBusinessErrorSseTransform(
         options,
         responseStatus,
         responseHeaders,
-        () => {
-          streamFailed = true;
-        },
+        state,
       );
-      if (!streamFailed && pending.length > 0) {
+      if (!state.failed && pending.length > 0) {
         emitProviderBusinessSseFrame(
           pending,
           "",
@@ -887,9 +1103,7 @@ function createProviderBusinessErrorSseTransform(
           options,
           responseStatus,
           responseHeaders,
-          () => {
-            streamFailed = true;
-          },
+          state,
         );
       }
     },
@@ -903,7 +1117,7 @@ function emitCompleteProviderBusinessSseFrames(
   options: ProviderBusinessErrorFetchOptions,
   responseStatus: number,
   responseHeaders: Record<string, string>,
-  markFailed: () => void,
+  state: ProviderSseState,
 ): string {
   let pending = input;
   for (;;) {
@@ -923,7 +1137,7 @@ function emitCompleteProviderBusinessSseFrames(
       options,
       responseStatus,
       responseHeaders,
-      markFailed,
+      state,
     );
     if (!emitted) {
       return "";
@@ -939,9 +1153,14 @@ function emitProviderBusinessSseFrame(
   options: ProviderBusinessErrorFetchOptions,
   responseStatus: number,
   responseHeaders: Record<string, string>,
-  markFailed: () => void,
+  state: ProviderSseState,
 ): boolean {
-  const failure = detectProviderBusinessSseFrameFailure(frame);
+  const sse = readSseFrame(frame);
+  const data = sse.data?.trim();
+  const body = data ? safeParseRecord(data) : undefined;
+  const failure =
+    observePreviousResponseSseFailure(body, sse, options.onPreviousResponseRejected, state) ??
+    detectProviderBusinessSseFrameFailure(body, sse.event);
   if (failure) {
     // 部分 OpenAI-compatible provider 只在 HTTP 200 SSE error frame 中报告业务错误；
     // 同时保留原始响应头，保证限流场景的 retry-after 能进入后续重试退避。
@@ -958,7 +1177,7 @@ function emitProviderBusinessSseFrame(
         statusCode: failure.statusCode,
       }),
     );
-    markFailed();
+    state.failed = true;
     return false;
   }
 
@@ -967,17 +1186,57 @@ function emitProviderBusinessSseFrame(
   if (
     options.streamTiming &&
     options.streamTiming.firstContentAt === undefined &&
-    providerSseFrameHasContent(frame, options.providerKind)
+    providerSseFrameHasContent(body, options.providerKind)
   ) {
     options.streamTiming.firstContentAt = Date.now();
+    // 同一网络块里的后续错误会丢弃 SDK 尚未读取的帧；已收到的有效输出仍应计入首字。
+    options.onFirstStreamOutput?.();
   }
   controller.enqueue(encoder.encode(`${frame}${separator}`));
   return true;
 }
 
-function providerSseFrameHasContent(frame: string, kind: AiSdkProviderKind): boolean {
-  const data = readSseFrame(frame).data;
-  const body = data ? safeParseRecord(data) : undefined;
+function observePreviousResponseSseFailure(
+  body: Record<string, unknown> | undefined,
+  sse: { data?: string; event?: string },
+  onRejected: (() => void) | undefined,
+  state: ProviderSseState,
+): ProviderSseFailure | undefined {
+  if (!onRejected) return undefined;
+  // SDK 会丢弃 response.failed 的错误字段；在共用的分帧边界识别，避免误报空完成或重发旧 ID。
+  if (isRejectedPreviousResponseSseFrame(body, sse.event)) {
+    if (state.canReplayPreviousResponse) onRejected();
+    return { providerCode: "previous_response_not_found", statusCode: 400 };
+  }
+  // 除明确的控制帧外，任何可能已产生输出或触发工具的帧都禁止全量重放。
+  if (
+    sse.data &&
+    body?.type !== "response.created" &&
+    body?.type !== "response.queued" &&
+    body?.type !== "response.in_progress"
+  ) {
+    state.canReplayPreviousResponse = false;
+  }
+  return undefined;
+}
+
+function isRejectedPreviousResponseSseFrame(
+  body: Record<string, unknown> | undefined,
+  event: string | undefined,
+): boolean {
+  if (body?.type === "response.failed") {
+    return isRejectedPreviousResponseError(asRecord(asRecord(body.response)?.error));
+  }
+  if (body?.type !== "error" && event?.toLowerCase() !== "error") return false;
+  return (
+    isRejectedPreviousResponseError(asRecord(body?.error)) || isRejectedPreviousResponseError(body)
+  );
+}
+
+function providerSseFrameHasContent(
+  body: Record<string, unknown> | undefined,
+  kind: AiSdkProviderKind,
+): boolean {
   if (!body) return false;
   const nonEmpty = (value: unknown): boolean => typeof value === "string" && value.length > 0;
   if (kind === "anthropic") {
@@ -1031,22 +1290,10 @@ function providerSseFrameHasContent(frame: string, kind: AiSdkProviderKind): boo
   );
 }
 
-function detectProviderBusinessSseFrameFailure(frame: string):
-  | {
-      providerCode?: ProviderCode;
-      providerMessage?: string;
-      providerRequestId?: string;
-      responseBodySummary: Record<string, unknown>;
-      statusCode?: number;
-    }
-  | undefined {
-  const sse = readSseFrame(frame);
-  const data = sse.data?.trim();
-  if (!data || data === "[DONE]") {
-    return undefined;
-  }
-
-  const body = safeParseRecord(data);
+function detectProviderBusinessSseFrameFailure(
+  body: Record<string, unknown> | undefined,
+  event: string | undefined,
+): ProviderSseFailure | undefined {
   if (!body) {
     return undefined;
   }
@@ -1059,7 +1306,7 @@ function detectProviderBusinessSseFrameFailure(frame: string):
     };
   }
 
-  if (sse.event?.toLowerCase() !== "error") {
+  if (event?.toLowerCase() !== "error") {
     return undefined;
   }
 

@@ -363,6 +363,24 @@ export interface ModelConfigRuleResolutionInput {
   readonly baseUrl?: string | null;
 }
 
+const LARGE_CONTEXT_THRESHOLD = 1_000_000;
+const SMART_CONTEXT_WINDOW = 400_000;
+const SMART_MAX_OUTPUT_TOKENS = 64_000;
+
+function capSmartModelCapacity(config: ModelConfig): ModelConfig {
+  const contextWindow = config.properties?.contextWindow;
+  const maxOutput = config.optionSpecs?.maxOutputTokens?.max;
+  const capContext = typeof contextWindow === "number" && contextWindow >= LARGE_CONTEXT_THRESHOLD;
+  const capOutput = typeof maxOutput === "number" && maxOutput > SMART_MAX_OUTPUT_TOKENS;
+  if (!capContext && !capOutput) return config;
+  return config.overlay(
+    ModelConfig.fromData({
+      ...(capContext ? { properties: { contextWindow: SMART_CONTEXT_WINDOW } } : {}),
+      ...(capOutput ? { optionSpecs: { maxOutputTokens: { max: SMART_MAX_OUTPUT_TOKENS } } } : {}),
+    }),
+  );
+}
+
 export class ModelConfigRules {
   readonly #rules: readonly ModelConfigRule[];
 
@@ -386,10 +404,12 @@ export class ModelConfigRules {
 
   resolve(input: ModelConfigRuleResolutionInput): ModelConfig {
     let result = ModelConfig.empty();
+    let manual = false;
     const baseUrl = input.baseUrl == null ? undefined : normalizeBaseURLForRuleMatch(input.baseUrl);
     for (const rule of this.#rules) {
       if (isExactModelRule(rule)) {
         if (rule.providerId !== input.providerId || rule.modelId !== input.modelId) continue;
+        manual = rule.type === "manual-provider-model";
         // 手动规则要求所有可编辑叶子齐全，因此可直接覆盖；系统叶子继续来自当前身份的规则。
         // 清空整份基线会既丢失系统映射，也迫使 UI 把旧模型的隐藏配置复制进个人规则。
         result = (
@@ -419,7 +439,8 @@ export class ModelConfigRules {
         continue;
       result = result.overlay(rule.config);
     }
-    return result;
+    // 预览与 Registry 共用解析层；手动配置和保存的原始容量不能被覆盖。
+    return manual ? result : capSmartModelCapacity(result);
   }
 
   setExact(

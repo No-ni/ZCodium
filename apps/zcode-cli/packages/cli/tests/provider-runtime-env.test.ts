@@ -59,7 +59,7 @@ test("resolves the development ZCode Built-in Config and shared Personal Config"
   assertActiveConfigPath(prepared[ZCODE_BUILTIN_PROVIDER_CONFIG_FILE_ENV], join(root, "home"));
   assert.equal(
     prepared[ZCODE_PERSONAL_PROVIDER_CONFIG_FILE_ENV],
-    join(root, "home/.zcode/v2/provider_config.json"),
+    join(root, "home/.zcodium/v2/provider_config.json"),
   );
   const activeFilePath = prepared[ZCODE_BUILTIN_PROVIDER_CONFIG_FILE_ENV];
 

@@ -23,9 +23,9 @@ afterEach(async () => {
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), "mcp-settings-switch-"));
   isolated.home = root;
-  await mkdir(join(root, ".zcode/cli"), { recursive: true });
+  await mkdir(join(root, ".zcodium/cli"), { recursive: true });
   await writeFile(
-    join(root, ".zcode/cli/config.json"),
+    join(root, ".zcodium/cli/config.json"),
     JSON.stringify({ storage: { dir: join(root, "storage") }, plugins: { enabled: false } }),
   );
   return root;

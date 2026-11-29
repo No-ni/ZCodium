@@ -12,6 +12,8 @@
 
 唯一事实源：`packages/shared/src/protocol.ts` 的 `SUPPORTED_LOCALES`（`Locale` 类型由它推导）。
 本名表 `LOCALE_NATIVE_NAMES` 与辅助函数在 `packages/shared/src/locale.ts`。
+涉及应用数据路径的翻译须与[实际存储目录](../desktop/configurable-data-directory.md)一致；各语言的数据存储后缀由工程门禁检查。
+
 设置页语言下拉、侧栏个人菜单「界面语言」和 `LocaleSwitcher` 都按 `SUPPORTED_LOCALES` 渲染，
 选项显示本名，不随界面语言翻译。手机 Web 远控复用同一个设置页组件。
 

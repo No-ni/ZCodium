@@ -4,6 +4,7 @@
 //   pnpm --filter @zcode/desktop test:e2e -- --spec './test/e2e/feedback/logs/export-logs-jsonl-redaction.test.ts'
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { TID_TASK_SETTINGS_BUTTON, TID_WORKSPACE_HELP_MENU_TRIGGER } from "@zcode/shared/test-ids";
 import yauzl from "yauzl";
 import { DEFAULT_WORKSPACE, waitForWorkspaceApp } from "#e2e/helpers/desktop-app";
@@ -231,8 +232,8 @@ async function exportLogsFromHelpMenu(): Promise<string> {
 
 describe("导出日志 JSONL 脱敏", () => {
   const homeDir = process.env.ZCODE_E2E_HOME_DIR;
-  const rolloutDir = homeDir ? join(homeDir, ".zcode", "cli", "rollout") : "";
-  const cliLogDir = homeDir ? join(homeDir, ".zcode", "cli", "log") : "";
+  const rolloutDir = homeDir ? join(resolveE2EStorageRoot(homeDir), "cli", "rollout") : "";
+  const cliLogDir = homeDir ? join(resolveE2EStorageRoot(homeDir), "cli", "log") : "";
 
   before(async () => {
     if (!homeDir) throw new Error("缺少 ZCODE_E2E_HOME_DIR，无法在隔离 HOME 中放置样本");

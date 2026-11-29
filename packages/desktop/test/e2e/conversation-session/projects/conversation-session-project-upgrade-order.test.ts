@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { waitForWorkspaceApp, DEFAULT_WORKSPACE } from "#e2e/helpers/desktop-app";
 import { loginWithApiKey } from "#e2e/helpers/conversation-session";
 import {
@@ -29,7 +30,7 @@ describe("虚拟项目升级顺序", () => {
     );
     const home = process.env.ZCODE_E2E_HOME_DIR;
     if (!home) throw new Error("isolated E2E HOME required");
-    const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"), { readOnly: true });
+    const db = new DatabaseSync(join(resolveE2EStorageRoot(home), "v2/tasks-index.sqlite"), { readOnly: true });
     try {
       expect(db.prepare("SELECT id FROM schema_migration").all()).toEqual([
         { id: "0005_projects" },
@@ -164,7 +165,7 @@ describe("虚拟项目升级顺序", () => {
     await unpinned.$('button[data-testid^="task-archive-"]').click();
     await unpinned.waitForExist({ reverse: true });
     const db = new DatabaseSync(
-      join(process.env.ZCODE_E2E_HOME_DIR!, ".zcode/v2/tasks-index.sqlite"),
+      join(resolveE2EStorageRoot(), "v2/tasks-index.sqlite"),
       { readOnly: true },
     );
     try {

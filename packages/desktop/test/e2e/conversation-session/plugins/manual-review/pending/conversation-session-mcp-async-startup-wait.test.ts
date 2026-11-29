@@ -108,7 +108,7 @@ const SLOW_MCP_SERVER_TIMEOUT_MS = 120_000;
 // 慢 server 进程启动（先加载 MCP SDK 与 zod 才写 started）的等待上限；只防止无限等待。
 const SLOW_MCP_START_WAIT_MS = 15_000;
 const E2E_PATHS = getE2EAppDataPaths();
-const CLI_CONFIG_FILE = join(E2E_PATHS.homeDir, ".zcode", "cli", "config.json");
+const CLI_CONFIG_FILE = join(E2E_PATHS.storageRoot, "cli", "config.json");
 const CASE_ROOT = resolveE2ERuntimePath(CASE);
 const EVENT_LOG = join(CASE_ROOT, "slow-mcp-events.ndjson");
 const RELEASE_FILE = join(CASE_ROOT, "slow-mcp.release");
@@ -918,7 +918,7 @@ describe("会话区 MCP 异步启动与实时搜索 E2E", () => {
         timeoutMs: SLOW_MCP_SERVER_TIMEOUT_MS,
       },
     };
-    await mkdir(join(E2E_PATHS.homeDir, ".zcode", "cli"), { recursive: true });
+    await mkdir(join(E2E_PATHS.storageRoot, "cli"), { recursive: true });
     await writeFile(CLI_CONFIG_FILE, `${JSON.stringify({ ...config, mcp }, null, 2)}\n`, "utf8");
     await browser.waitUntil(
       async () => (await readSlowMcpEvents(MCPW11_LOG)).some((entry) => entry.event === "started"),
@@ -1053,7 +1053,7 @@ describe("会话区 MCP 异步启动与实时搜索 E2E", () => {
     await browser.waitUntil(
       async () =>
         (await browser.execute(readActiveWorkspaceInBrowser)).startsWith(
-          join(E2E_PATHS.homeDir, ".zcode", "workspace"),
+          join(E2E_PATHS.storageRoot, "workspace"),
         ),
       { timeout: 15_000, timeoutMsg: "Native 任务尚未进入独立执行目录" },
     );
@@ -1685,7 +1685,7 @@ async function writeSlowMcpFixture(): Promise<void> {
   };
   mcp.servers = servers;
   config.mcp = mcp;
-  await mkdir(join(E2E_PATHS.homeDir, ".zcode", "cli"), { recursive: true });
+  await mkdir(join(E2E_PATHS.storageRoot, "cli"), { recursive: true });
   await writeFile(CLI_CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`, "utf8");
 }
 

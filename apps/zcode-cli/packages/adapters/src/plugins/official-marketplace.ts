@@ -7,6 +7,8 @@ import { ZCODE_OFFICIAL_PLUGIN_MARKETPLACE } from "@zcode/contracts";
 const BUNDLED_PARTITION_FILE = "bundled-marketplace.json";
 const CDN_PARTITION_FILE = "cdn-marketplace.json";
 const MERGED_MARKETPLACE_FILE = "marketplace.json";
+// 保留已经确认的官方云部署插件排除项，不能经 CDN 刷新补回来。
+export const EXCLUDED_OFFICIAL_PLUGIN_NAME = "zcode-site";
 
 interface BundledMarketplacePartition {
   manifest: Record<string, unknown>;
@@ -88,17 +90,15 @@ async function rebuildOfficialMarketplace(storageRoot: string): Promise<Record<s
   const bundledPartition = await readBundledPartition(storageRoot);
   const cdnManifest = await readJsonRecord(partitionPath(storageRoot, CDN_PARTITION_FILE));
   const bundledManifest = bundledPartition?.manifest;
-  const cdnPlugins = readPluginEntries(cdnManifest);
-  const cdnPluginNames = new Set(cdnPlugins.map(readPluginName).filter(isDefined));
-  const bundledPlugins = readPluginEntries(bundledManifest).filter((plugin) => {
+  const bundledPlugins = readPluginEntries(bundledManifest);
+  const bundledNames = new Set(bundledPlugins.map(readPluginName));
+  const cdnPlugins = readPluginEntries(cdnManifest).filter((plugin) => {
     const name = readPluginName(plugin);
-    return name !== undefined && !cdnPluginNames.has(name);
+    return name !== undefined && name !== EXCLUDED_OFFICIAL_PLUGIN_NAME && !bundledNames.has(name);
   });
 
-  // 内置插件与 CDN 插件曾使用两个 marketplace id，UI 会把内置市场当成
-  // 无 source 的独立市场并在刷新时报 not found。两个分片必须独立持久化后再合并，
-  // 否则应用启动时的 seed 会覆盖 CDN 目录，或 CDN 刷新会覆盖内置目录。同名时以
-  // 可刷新的 CDN 市场条目为准，但只过滤合并目录，不删除应用内置缓存。
+  // 分片独立保留，启动 seed 和刷新不会互相覆盖。内置插件可能已有默认开启状态，
+  // 同名 CDN 条目不能替换其来源，避免仅刷新列表就改变内置插件的安装目标。
   const merged = {
     ...(bundledManifest ?? {}),
     ...(cdnManifest ?? {}),
@@ -128,10 +128,6 @@ function readPluginEntries(
 
 function readPluginName(plugin: Record<string, unknown>): string | undefined {
   return typeof plugin.name === "string" && plugin.name.length > 0 ? plugin.name : undefined;
-}
-
-function isDefined<T>(value: T | undefined): value is T {
-  return value !== undefined;
 }
 
 function isStrictDescendant(parentPath: string, childPath: string): boolean {

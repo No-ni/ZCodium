@@ -28,7 +28,7 @@ import type {
   WorktreeCreationFact,
 } from "@zcode/contracts";
 import type { ZCodeProviderAccountAccess } from "@zcode/shared";
-import type { EffectiveModelSelectionResult } from "@zcode/shared/model-selection";
+import type { EffectiveModelSelectionResult, SummaryModelPurpose } from "@zcode/shared/model-selection";
 import type { RuntimeMessageEntry } from "../agent/message-history.js";
 import type { ProviderToolRound } from "./provider-tool-rounds/contract.js";
 import type {
@@ -383,6 +383,8 @@ export interface AgentRuntimeDeps {
   sessionStore?: SessionStorePort;
   sessionMailboxPort?: SessionMailboxPort;
   modelFactory: RuntimeModelFactory;
+  resolveModelImagePolicy?: () => Promise<import("@zcode/shared").ModelImagePolicy | undefined>;
+  resolveSummaryModelSelection?: (purpose: SummaryModelPurpose) => Promise<ModelSelection | undefined>;
   /** 可选宿主能力：解析未来执行的显式意图；不用于修改已冻结 Model。 */
   resolveEffectiveModelSelection?: (selection: ModelSelection) => EffectiveModelSelectionResult;
   modelIoDir?: string;

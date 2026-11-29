@@ -1,3 +1,4 @@
+import type { Agent as HttpAgent } from "node:http";
 import type { AppSettings, WebRemoteControlAppPayload } from "@zcode/shared";
 import type { WebRemoteControlRelayV2Meta } from "@zcode/shared/web-remote-relay";
 
@@ -9,6 +10,17 @@ export interface WebRemoteControlDeviceStorage {
   save(device: WebRemoteControlRegisteredDevice): Promise<void>;
   clearLegacy(): Promise<void>;
 }
+
+export type WebRemoteControlRelayFetch = (
+  url: URL,
+  options: {
+    method: "GET" | "POST";
+    headers: Record<string, string>;
+    body?: string;
+    signal: AbortSignal;
+    redirect: "error";
+  },
+) => Promise<{ status: number; ok: boolean; text(): Promise<string>; json(): Promise<unknown> }>;
 
 export interface WebRemoteControlLogin {
   userId: string;
@@ -26,6 +38,7 @@ export type WebRemoteControlDeviceTransportState =
 
 export interface WebRemoteControlDeviceTransportOptions {
   relayWsUrl: string;
+  webSocketAgent?: HttpAgent;
   deviceMid: string;
   meta: WebRemoteControlRelayV2Meta;
   getToken(signal: AbortSignal): Promise<string>;

@@ -1,3 +1,4 @@
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { RemoteWorkspaceSessionEntry } from "@zcode/shared";
@@ -181,7 +182,7 @@ async function readSessionEntry(workspacePath: string) {
 describe(`${MARKER}: 迁移的密码 SSH 项目首次安装`, () => {
   const facts: Record<string, unknown> = {};
   const { credentialsFile, homeDir } = getE2EAppDataPaths();
-  const tasksIndexFile = join(homeDir, ".zcode/v2/tasks-index.sqlite");
+  const tasksIndexFile = join(resolveE2EStorageRoot(homeDir), "v2", "tasks-index.sqlite");
   let config: SSHConnectionConfig;
   let container: string;
   let workspacePath: string;

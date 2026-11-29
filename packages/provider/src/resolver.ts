@@ -61,6 +61,12 @@ export function serializeRegistryProviderConfig(
       type: config.api.type,
       baseUrl: config.api.baseUrl,
       ...(config.api.headers == null ? {} : { headers: config.api.headers }),
+      ...(config.api.requestCompression == null
+        ? {}
+        : { requestCompression: config.api.requestCompression }),
+      ...(config.api.responsesStateful === undefined
+        ? {}
+        : { responsesStateful: config.api.responsesStateful }),
     },
     ...(config.builtinModelIds == null ? {} : { builtinModelIds: [...config.builtinModelIds] }),
     ...(config.personalModelIds == null ? {} : { personalModelIds: [...config.personalModelIds] }),

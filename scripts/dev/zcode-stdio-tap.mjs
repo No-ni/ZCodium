@@ -53,7 +53,16 @@ function parseArgs(argv) {
   return {
     command: commandAndArgs[0],
     args: commandAndArgs.slice(1),
-    logDir: logDir || join(homedir(), ".zcode", "v2", "dev", "stdio-traffic"),
+    // Host 会传实际路径；独立调用时也只从自有数据根解析，不回落到旧品牌目录。
+    logDir:
+      logDir ||
+      join(
+        process.env.ZCODE_DATA_BASE_DIR?.trim() || homedir(),
+        ".zcodium",
+        "v2",
+        "dev",
+        "stdio-traffic",
+      ),
     workspaceKey,
   };
 }

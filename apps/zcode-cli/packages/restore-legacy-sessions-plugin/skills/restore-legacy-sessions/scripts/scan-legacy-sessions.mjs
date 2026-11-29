@@ -13,8 +13,8 @@ const { DatabaseSync } = await import("node:sqlite");
 process.emitWarning = originalEmitWarning;
 
 const defaultLegacyDir = join(homedir(), ".zcode", "v2", "sessions");
-const defaultTaskIndexPath = join(homedir(), ".zcode", "v2", "tasks-index.sqlite");
-const defaultCliDbPath = join(homedir(), ".zcode", "cli", "db", "db.sqlite");
+const defaultTaskIndexPath = join(process.env.ZCODE_DATA_BASE_DIR?.trim() || homedir(), ".zcodium", "v2", "tasks-index.sqlite");
+const defaultCliDbPath = join(process.env.ZCODE_DATA_BASE_DIR?.trim() || homedir(), ".zcodium", "cli", "db", "db.sqlite");
 
 function printUsage() {
   console.log(`Usage:

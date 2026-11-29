@@ -4,10 +4,8 @@ type SkillSourceType = "glm" | "unknown";
 
 export function resolveSkillSourceType(skillPath: string): SkillSourceType {
   const normalized = skillPath.replaceAll("\\", "/").toLowerCase();
-  if (normalized.includes("/.zcode/skills/")) {
-    return "glm";
-  }
-  if (normalized.includes("/.zcode/cli/plugins/cache/")) {
+  // 没有来源元数据时仍须识别自有用户根；旧项目及兼容来源保持可见。
+  if (/\/\.(?:zcodium|zcode)\/(?:skills|cli\/plugins\/cache)\//u.test(normalized)) {
     return "glm";
   }
   return "unknown";

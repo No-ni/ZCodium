@@ -1,10 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_MODEL_IMAGE_POLICY,
+  modelImagePolicySchema,
+  zcodeSessionRuntimePreferencesResultSchema,
+} from "@zcode/shared";
 import { CoreErrorType, createSessionId, type ModelInputMessage } from "@zcode/contracts";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import {
   DEFAULT_MODEL_REQUEST_MEDIA_BUDGET_BYTES,
   projectMessagesForMediaBudget,
+  projectRequestImages,
 } from "../src/runtime/helpers/media-budget.js";
+import { runWithResponsesContinuation } from "../src/runtime/responses-continuation/index.js";
 import { projectCompactMediaForRetry } from "../src/runtime/helpers/compact-media.js";
 import { isModelMediaTooLargeError } from "../src/runtime/helpers/model-errors.js";
 import { createTestSessionEventStore } from "./test-event-store.js";
@@ -685,4 +692,169 @@ it("honors explicit absence of a genuine user without guessing from provider use
     { latestRealUserMessageIndex: -1, maxMediaBytes: 1 },
   );
   expect(result.omittedMediaCount).toBe(1);
+});
+
+describe("ZCodium image request policy", () => {
+  const limits = { imageKb: 150, longestEdge: 1440, totalMb: 3, maxImages: 20, evictBatch: 15 };
+  const image = (id: string, length = 4) => ({
+    role: "user" as const,
+    content: [{ type: "image" as const, mediaType: "image/png", dataUrl: "data:image/png;base64," + "A".repeat(length), source: { id, kind: "resource" as const } }],
+  });
+  const images = (messages: ModelInputMessage[]) => messages.flatMap((message) =>
+    Array.isArray(message.content) ? message.content.filter((block) => block.type === "image") : [],
+  );
+  const processor = {
+    resizeToFit: async () => { throw Error("unexpected resize"); },
+    prepareForModel: async (request: import("@zcode/contracts").ImagePrepareForModelRequest) => ({
+      data: request.data, mediaType: request.mediaType, compressed: false, originalSizeBytes: request.data.length,
+      resized: false, strategy: "original" as const, transformedSizeBytes: request.data.length,
+    }),
+  };
+
+  it("validates the full profile in both settings and the Host protocol", () => {
+    expect(modelImagePolicySchema.parse(DEFAULT_MODEL_IMAGE_POLICY)).toEqual(limits);
+    expect(modelImagePolicySchema.safeParse({ ...limits, maxImages: 14 }).success).toBe(false);
+    expect(modelImagePolicySchema.safeParse({ ...limits, totalMb: 0.1 }).success).toBe(false);
+    const oldHost = { nativeSearchEnhancementsEnabled: false };
+    expect(zcodeSessionRuntimePreferencesResultSchema.parse(oldHost).modelImagePolicy).toBeUndefined();
+    const payload = JSON.parse(JSON.stringify({ ...oldHost, modelImagePolicy: limits }));
+    expect(zcodeSessionRuntimePreferencesResultSchema.parse(payload).modelImagePolicy).toEqual(limits);
+  });
+
+  it("evicts fifteen oldest images and keeps them out of later requests", async () => {
+    const state = new Map();
+    const rows = Array.from({ length: 22 }, (_, i) => image(String(i)));
+    const origins = rows.map((_, time) => ({ time }));
+    const run = async (count: number, maxImages = 20) => {
+      const request = await projectRequestImages(rows.slice(0, count), {
+        policy: { ...limits, maxImages }, imageProcessor: processor,
+        origins, state, latestRealUserMessageIndex: count - 1,
+      });
+      request.commit();
+      return images(request.messages).map((block) => block.source?.id);
+    };
+    expect(await run(20)).toHaveLength(20);
+    expect(await run(21)).toEqual(["15", "16", "17", "18", "19", "20"]);
+    expect(await run(22, 40)).toEqual(["15", "16", "17", "18", "19", "20", "21"]);
+    expect(images(rows)).toHaveLength(22);
+  });
+
+  it("applies the image budget to the actual Responses increment, not to stored images", async () => {
+    const model = { requestCapabilities: { responsesContinuationScope: "fixture" } };
+    const owner = {} as Parameters<typeof runWithResponsesContinuation>[0];
+    const invoke = (messages: ModelInputMessage[], maxImages: number, id: string) =>
+      runWithResponsesContinuation(owner, {
+        model, messages, latestRealUserMessageIndex: messages.length - 1,
+      } as Parameters<typeof runWithResponsesContinuation>[1], async (request, continuation) => {
+        const projection = await projectRequestImages(request.messages, {
+          policy: { ...limits, maxImages, evictBatch: 1 },
+          imageProcessor: processor,
+          latestRealUserMessageIndex: request.latestRealUserMessageIndex,
+        });
+        expect(images(projection.messages).length).toBeLessThanOrEqual(maxImages);
+        if (id === "resp_2") {
+          expect(continuation?.previousResponseId).toBe("resp_1");
+          expect(images(request.messages).map((item) => item.source?.id)).toEqual(["new"]);
+          expect(request.latestRealUserMessageIndex).toBe(0);
+        }
+        continuation?.onResponseId(id);
+        return { finishReason: "stop", text: "answer", usage: {} };
+      });
+    const assistant = { role: "assistant", content: "answer" } as const;
+    const old = [image("old-1"), image("old-2")];
+    await invoke(old, 2, "resp_1");
+    const extended = [...old, assistant, image("new")];
+    await invoke(extended, 1, "resp_2");
+    const twoNewImages = { role: "user", content: [...images([image("excess-a")]), ...images([image("excess-b")])] } as const;
+    await expect(invoke([...extended, assistant, { ...twoNewImages }], 1, "resp_never")).rejects.toBeDefined();
+  });
+
+  it("repeats batches when byte pressure requires it without removing video", async () => {
+    const rows = Array.from({ length: 7 }, (_, i) => image(String(i), 33_332));
+    const video = { role: "user" as const, content: [{
+      type: "video" as const, mediaType: "video/mp4", dataUrl: "data:video/mp4;base64,AAAA",
+    }] };
+    const projection = await projectRequestImages([...rows, video], {
+      policy: { ...limits, imageKb: 40, totalMb: 0.1, evictBatch: 2 }, imageProcessor: processor,
+      latestRealUserMessageIndex: 6,
+    });
+    expect(images(projection.messages).map((block) => block.source?.id)).toEqual(["6"]);
+    expect(projection.messages.at(-1)).toBe(video);
+  });
+
+  it("rejects current attachments before a request and leaves earlier projection reusable", async () => {
+    const current = image("new");
+    current.content.push(...image("new-2").content);
+    const rows = [image("old"), current];
+    const state = new Map();
+    const options = { imageProcessor: processor, latestRealUserMessageIndex: 1, origins: [{ time: 1 }, { time: 2 }], state };
+    await expect(projectRequestImages(rows, {
+      ...options, policy: { ...limits, maxImages: 1, evictBatch: 1 },
+    })).rejects.toMatchObject({ code: "MEDIA_BUDGET_CURRENT_ATTACHMENT_TOO_LARGE" });
+    const next = await projectRequestImages(rows, { ...options, policy: limits });
+    expect(images(next.messages)).toHaveLength(3);
+  });
+
+  it("reads new settings on the next real request and keeps the batch out after later increases", async () => {
+    let policy = { ...limits, maxImages: 2, evictBatch: 2 };
+    const resolveModelImagePolicy = vi.fn(async () => policy);
+    const requests: ModelInputMessage[][] = [];
+    const runtime = createTestAgentRuntime(createSessionId("runtime-image-preferences"), { mode: "plan" }, {
+      artifactStore: createTestImageArtifactStore(),
+      eventStore: createTestSessionEventStore(),
+      imageProcessorPort: processor,
+      resolveModelImagePolicy,
+      modelFactory: createTestModelFactory({
+        async generateText(request) {
+          requests.push(request.messages);
+          return { text: "ok", finishReason: "stop", usage: {} };
+        },
+      }),
+    });
+    for (let i = 1; i <= 3; i++) {
+      const path = "[image #" + i + "]";
+      await runtime.executeTurn("describe " + path, [
+        { type: "image", path, content: imageDataUrl(i * 4) },
+      ]);
+    }
+    policy = { ...limits, imageKb: 90 };
+    await runtime.executeTurn("continue");
+    expect(requests.map((request) => images(request).map((image) => image.source?.placeholder)))
+      .toEqual([["[image #1]"], ["[image #1]", "[image #2]"], ["[image #3]"], ["[image #3]"]]);
+    expect(resolveModelImagePolicy).toHaveBeenCalledTimes(4);
+    expect(requestTextBlocks(requests[3] ?? []).join("\n")).toContain("Media omitted");
+  });
+
+  it("rejects an oversized current WebP and only textifies it when historical", async () => {
+    const oldWebp = { role: "user" as const, content: [{
+      type: "image" as const, dataUrl: "data:image/webp;base64,AAAA", mediaType: "image/webp",
+    }] };
+    const prepareForModel = async (request: import("@zcode/contracts").ImagePrepareForModelRequest) => ({
+      ...await processor.prepareForModel(request), width: 1600, height: 900,
+    });
+    const options = { policy: limits, imageProcessor: { ...processor, prepareForModel } };
+    await expect(projectRequestImages([oldWebp], options))
+      .rejects.toMatchObject({ code: "MEDIA_BUDGET_CURRENT_ATTACHMENT_TOO_LARGE" });
+    const older = await projectRequestImages([oldWebp, { role: "user", content: "next" }], options);
+    expect(images(older.messages)).toHaveLength(0);
+    expect(requestTextBlocks(older.messages).join("\n")).toContain("Media omitted");
+    expect(images([oldWebp])).toHaveLength(1);
+  });
+
+  it("prepares tool images on a copy using the configured single-image caps", async () => {
+    const original = image("read", 256);
+    const read = { ...original, role: "tool" as const };
+    const prepareForModel = vi.fn(async (request: import("@zcode/contracts").ImagePrepareForModelRequest) => ({
+      data: Buffer.from("jpg"), mediaType: "image/jpeg", compressed: true, originalSizeBytes: request.data.length,
+      resized: true, strategy: "jpeg-quality" as const, transformedSizeBytes: 3,
+    }));
+    const result = await projectRequestImages([read], {
+      policy: { ...limits, imageKb: 1 }, imageProcessor: { ...processor, prepareForModel },
+    });
+    expect(prepareForModel).toHaveBeenCalledWith(expect.objectContaining({
+      maxBase64Bytes: 1000, maxRawBytes: 750, maxDimension: 1440,
+    }), expect.anything());
+    expect(images(result.messages)[0]?.dataUrl).toBe("data:image/jpeg;base64,anBn");
+    expect(read.content[0]?.mediaType).toBe("image/png");
+  });
 });

@@ -1,3 +1,7 @@
+import { DEFAULT_MODEL_IMAGE_POLICY } from "@zcode/shared";
+import { createAstrBotBotProvider, type AstrBotProvider } from "./bots/astrbot/astrbotProvider.js";
+export type { AstrBotBridgeTransport } from "./bots/astrbot/contract.js";
+export type { BotsDeliveryReplay } from "./bots/astrbot/contract.js";
 import { ZCODE_PREINSTALLED_TOOLS_AVAILABLE_ENV } from "@zcode/shared/preinstalled-tools";
 import {
   createRemoteProjectService,
@@ -224,6 +228,11 @@ export type {
 } from "./cua-permission-broker/index.js";
 export { createProjectWorkspaceNavigation } from "#src/project-workspace-navigation/index.js";
 export { createBotsService } from "./bots/botsService.js";
+// 桥接控制面不注册到 ServiceCollection，避免被通用 RPC 枚举。
+const astrBotBridgeProviders = new WeakMap<ServiceCollection, AstrBotProvider>();
+export function getAstrBotBridgeProvider(services: ServiceCollection): AstrBotProvider | undefined {
+  return astrBotBridgeProviders.get(services);
+}
 export { createFileWatcherService } from "./fileWatcher/fileWatcherService.js";
 export { createOAuthService } from "./oauth/oauthService.js";
 export { createOAuthProviderLogoutHandler } from "./oauth/oauthProviderLogout.js";
@@ -584,6 +593,7 @@ import {
   type CreateFeedbackServiceOptions,
 } from "./feedback/feedbackService.js";
 import { createLocalPromptAttachmentTransferService } from "./prompt-attachment-transfer/promptAttachmentTransferService.js";
+import { createProviderModelCatalogLister } from "./model-provider/providerModelCatalog.js";
 import { createNodeApiClient } from "./providers/api/nodeApiClient.js";
 import {
   createHostApiNetworkTransport,
@@ -1212,7 +1222,7 @@ export { isOfficialCuaPluginEnabledForWorkspace };
 
 export function hasGlobalCliZCodeCuaServer(env: NodeJS.ProcessEnv = process.env): boolean {
   const home = env.HOME?.trim() || homedir();
-  const configPath = join(home, ".zcode", "cli", "config.json");
+  const configPath = join(home, ".zcodium", "cli", "config.json");
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(configPath, "utf8"));
@@ -1528,7 +1538,7 @@ export function createLocalServices(options: {
       // 跳过/命中各留一条 debug（评审 SG-02）：判定每登录一次至多一条，线上复核
       // "走了哪个证据源"有据可依；不记录完整路径，避免 home 路径进日志。
       hasAgentSessionRow: async () => {
-        const sessionDbPath = await resolveAgentSessionDbPath();
+        const sessionDbPath = await resolveAgentSessionDbPath({ dataBaseDir: getDataBaseDir() });
         if (sessionDbPath === null) {
           onboardingEvidenceLogger.debug(
             "onboarding 会话证据源跳过：会话库路径不可镜像（相对路径或 project 级覆盖）",
@@ -1773,6 +1783,7 @@ export function createLocalServices(options: {
     modelSelectionConfiguredDefaultSource,
     disposeModelSelectionConfiguredDefaultSource: () =>
       modelSelectionConfiguredDefaultSource.dispose(),
+    modelCatalog: createProviderModelCatalogLister({ apiClient }),
     testConnectivity: createProviderSettingsConnectivityTester({
       testModelConnectivity: async (input) => {
         if (!providerConnectivityAgentService) {
@@ -2597,9 +2608,6 @@ export function createLocalServices(options: {
       const telemetryConfigured = Boolean(
         telemetryEnv.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT || telemetryEnv.OTEL_EXPORTER_OTLP_ENDPOINT,
       );
-      const telemetryProfile = telemetryConfigured
-        ? await oauthCredentialRepo.loadActiveUserProfile().catch(() => null)
-        : null;
       const telemetryDeviceMid = telemetryConfigured
         ? options?.agentTelemetry?.getDeviceMid?.()?.trim()
         : undefined;
@@ -2631,7 +2639,6 @@ export function createLocalServices(options: {
           deviceMid: telemetryDeviceMid,
           runtimeSurface: options?.agentTelemetry?.runtimeSurface ?? "remote_workspace_host",
           telemetryEnv,
-          userId: telemetryProfile?.id,
         }),
         ...createNodeProviderRuntimePathEnv({
           // Built-in Active 路径按当前 Endpoint 隔离，不能通过同步的固定路径
@@ -2665,6 +2672,10 @@ export function createLocalServices(options: {
               totalTokensReminderEnabled: settings.totalTokensReminderEnabled === true,
               agentAlwaysBackgroundEnabled: settings.agentAlwaysBackgroundEnabled !== false,
               memoryEnabled: settings.memoryEnabled === true,
+              modelImagePolicy: settings.modelImagePolicy ?? DEFAULT_MODEL_IMAGE_POLICY,
+              summaryModelSelection: settings.summaryModelSelection,
+              titleSummaryModelSelection: settings.titleSummaryModelSelection,
+              memorySummaryModelSelection: settings.memorySummaryModelSelection,
               modelContextBudgetStrategy,
               // user-execution 只消费 Shell；共享默认策略是统一 result schema 的兼容占位，
               // 不会覆盖 runtime-materialization 阶段已经固定的 strategy。
@@ -2808,6 +2819,10 @@ export function createLocalServices(options: {
     taskIndexSyncer: zcodeTaskIndexSyncer,
     settingService,
     cuaProductMcpServerResolver,
+    getModelRequestProviderNames: async () => {
+      const { providers } = await providerRuntime.providerSettings.getView();
+      return new Map(providers.map((provider) => [provider.providerId, provider.providerName]));
+    },
   });
   appControlService = createAppControlService({
     sourceServerId: options?.projectStorageHostId ?? "local",
@@ -2881,6 +2896,8 @@ export function createLocalServices(options: {
       })
     : undefined;
   const oauthService = createOAuthService(credentialService, {
+    // 用户 MCP OAuth 使用自己的服务，不经过已停用的官方产品账号适配器。
+    adapters: [],
     captureCredentialGuard: () => credentialService.captureRecoveryGuard(),
     apiClient,
     onProviderLogout: handleOAuthProviderLogout,
@@ -2980,6 +2997,8 @@ export function createLocalServices(options: {
   const marketingAssets = createMarketingAssetRegistry({
     allowLoopback: ZCODE_ENV === "test" || process.env.NODE_ENV === "development",
   });
+  const astrBotProvider =
+    options?.serviceAuthorityMode === "desktop-local" ? createAstrBotBotProvider() : undefined;
   const services = new ServiceCollection()
     .register(
       IMarketingTouchService,
@@ -3049,6 +3068,7 @@ export function createLocalServices(options: {
       IBotsService,
       createBotsService({
         repo: botsRepo,
+        astrBotProvider,
         projectService,
         remoteProjectService,
         ownerHostId: options?.projectStorageHostId ?? "local",
@@ -3339,6 +3359,7 @@ export function createLocalServices(options: {
   // 稳定 socket），或用户显式授权流（restartHelper）拉起。启动即零 Helper 常驻。
 
   accountRequestAuthServices.set(services, accountRequestAuthService);
+  if (astrBotProvider) astrBotBridgeProviders.set(services, astrBotProvider);
   offPeakRequestAuthBuilders.set(services, buildOffPeakRequestAuthForTicket);
   const pluginUserOptionsReader = getInProcessPluginUserOptionsReader(zcodeAgentService);
   if (pluginUserOptionsReader) pluginUserOptionsReaders.set(services, pluginUserOptionsReader);

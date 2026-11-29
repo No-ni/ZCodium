@@ -527,7 +527,7 @@ for (const mode of ["exception", "oom"]) {
       sources: [
         {
           directory: child.directory,
-          archivePrefix: ".zcode/cli/memory-diagnostics",
+          archivePrefix: ".zcodium/cli/memory-diagnostics",
           contentPolicy: "cli-memory",
           onlyCurrentDay: false,
         },

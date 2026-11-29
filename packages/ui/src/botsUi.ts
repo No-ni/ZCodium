@@ -11,6 +11,7 @@ export const BOT_PROVIDERS: BotProviderEntry[] = [
   { id: "weixin", label: "Weixin", implemented: true },
   { id: "feishu", label: "Feishu", implemented: true },
   { id: "lark", label: "Lark", implemented: true },
+  { id: "astrbot", label: "AstrBot", implemented: true },
   { id: "telegram", label: "Telegram", implemented: true },
   { id: "dingding", label: "DingTalk", implemented: false },
   { id: "discord", label: "Discord", implemented: false },

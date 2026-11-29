@@ -82,7 +82,7 @@ interface UpdateSessionInput {
 
 第 4 条的 turn 计数和 runtime 内存里的“已尝试”标记都会在冷恢复时重建：compact 后 active 历史如果只剩摘要和隐藏提醒（保留段里没有真实用户消息），计数会回到 0，新 runtime 的标记也是初始值。所以“是否已生成”只以第 6 条的持久化来源为准：发请求前读一次，`generated` / `custom` 直接跳过，不发标题模型请求；写回时再用 CAS 兜住并发。例外是首次 `/goal`：它借同一个标题请求生成 goal 摘要标题，来源为 `generated` / `custom` 时仍会请求，但结果只写 goal 摘要，不写会话标题。
 
-第一版在主 turn 完成后启动异步 sidecar 请求；它不进入主 `TurnResult.usage`，但会发自己的 model request/model complete/session title event。
+第一版在主 turn 完成后启动异步 sidecar 请求；它不进入主 `TurnResult.usage`，但会发自己的 model request/model complete/session title event。ZCodium 的标题请求使用 Provider 流，最终更新边界见[总结模型契约](../../../../../docs/specs/zcodium/summary-model.md#流式请求与最终更新)。
 
 ## Bootstrap 与入口边界
 

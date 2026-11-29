@@ -33,11 +33,9 @@ import {
   ZCODE_CUA_BUNDLED_HELPER_APP_PATH_ENV,
   ZCODE_WINDOWS_APP_INSTALL_DIR_ENV,
 } from "@zcode/services/node";
-import {
-  resolveRemoteCdnBaseUrls as resolveOrderedRemoteCdnBaseUrls,
-  type ResolveRemoteCdnOptions,
-} from "./remoteCdn.js";
+import { type ResolveRemoteCdnOptions } from "./remoteCdn.js";
 import { getElectronAppPath, isElectronAppPackaged } from "./desktopElectronApp.js";
+import { mergeDesktopEnvLayer } from "./webRemoteControlFeatureGate.js";
 
 declare const __ZCODE_PACKAGED_AGENT_TELEMETRY_ENV__: Readonly<Record<string, string>> | undefined;
 
@@ -59,12 +57,16 @@ function isTruthyRuntimeEnvOverride(name: string): boolean {
   return value === "1" || value === "true" || value === "yes" || value === "on";
 }
 
-// e2e 运行的是生产构建，默认会和本机正式版 ZCode 共用 app name / userData，
+// e2e 运行的是生产构建，默认会和本机正式版 ZCodium 共用 app name / userData，
 // 触发 Electron 单实例锁后只激活已有窗口，Chromedriver 无法接管测试进程。
 // 这里允许测试显式隔离运行时身份，正常桌面/远控路径保持原来的默认值。
 export const runtimeApplicationName =
   readRuntimeEnvOverride("ZCODE_DESKTOP_APPLICATION_NAME") ??
-  (isLocalDevelopmentRuntime ? "ZCode Dev" : isPreviewPackagedRuntime ? "ZCode Preview" : "ZCode");
+  (isLocalDevelopmentRuntime
+    ? "ZCodium Dev"
+    : isPreviewPackagedRuntime
+      ? "ZCodium Preview"
+      : "ZCodium");
 // Electron 的 app.getPath("home") 不一定跟随测试进程里的 HOME 覆盖。
 // e2e 默认工作区依赖 home 路径，因此提供显式覆盖，避免测试写到开发者真实 ~/ZCodeProject。
 export const runtimeHomePath = readRuntimeEnvOverride("ZCODE_DESKTOP_HOME_DIR");
@@ -200,7 +202,7 @@ export function loadHostProcessEnvFromLocalFiles(): Record<string, string> {
     // 之前按 cwd 向上级目录泛搜 .env，容易误读到工作区外的同名文件。
     // 这里将加载范围收敛为 workspace 根与 desktop 包目录，避免配置来源漂移。
     const parsed = parseDotenv(readFileSync(candidate, "utf-8"));
-    Object.assign(merged, parsed);
+    mergeDesktopEnvLayer(merged, parsed);
   }
 
   return applySelectedZCodeEnvLinks(merged);
@@ -226,48 +228,6 @@ export function resolvePackagedAgentTelemetryEnv(
     OTEL_SERVICE_NAME: compiledEnv.OTEL_SERVICE_NAME,
     ZCODE_TELEMETRY_RUNTIME_DISTRIBUTION: compiledEnv.ZCODE_TELEMETRY_RUNTIME_DISTRIBUTION,
   });
-}
-
-function resolveDevelopmentMockCdnDir(): string {
-  return join(import.meta.dirname, "../../mock-cdn");
-}
-
-function resolveAvailableDevelopmentMockCdnDir(): string | undefined {
-  const mockCdnDir = resolveDevelopmentMockCdnDir();
-  const releaseDir = join(mockCdnDir, "releases", ZCODE_VERSION);
-  // 开发态 mock-cdn 是可选离线缓存。当前版本目录不存在时继续传 mockCdnDir，
-  // 会让 WSL/SSH 重连先命中一个必然缺失的本地路径，遮蔽已有的 CDN/cache fallback。
-  return existsSync(releaseDir) ? mockCdnDir : undefined;
-}
-
-function isTruthyEnvFlag(value: string | undefined): boolean {
-  if (!value) {
-    return false;
-  }
-
-  const normalized = value.trim().toLowerCase();
-  return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
-}
-
-function shouldUseRemoteCdnInDevelopment(localEnv: LocalRuntimeEnv = {}): boolean {
-  return isTruthyEnvFlag(resolveEnvValue("ZCODE_DEV_REMOTE_ASSET_USE_CDN", localEnv));
-}
-
-function resolveRemoteCdnBaseUrls(
-  options: ResolveRemoteCdnOptions = {},
-  localEnv: LocalRuntimeEnv = {},
-): string[] {
-  const raw = resolveEnvValue("ZCODE_REMOTE_ASSET_CDN_BASE_URL", localEnv);
-  return resolveOrderedRemoteCdnBaseUrls({
-    ...options,
-    env: ZCODE_ENV,
-    overrideBaseUrl: raw,
-    version: ZCODE_VERSION,
-  });
-}
-
-function resolveEnvValue(envName: string, localEnv: LocalRuntimeEnv = {}): string | undefined {
-  return process.env[envName]?.trim() || localEnv[envName]?.trim() || undefined;
 }
 
 export function resolveZCodeEndpointEnvBaseOrigin(
@@ -316,48 +276,12 @@ function resolveHostProcessNodeEnv(): ZCodeRuntimeEnv {
   return desktopRuntimeEnv;
 }
 
-function resolveRemoteAssetCacheDir(localEnv: LocalRuntimeEnv = {}): string {
-  const overrideCacheDir = resolveEnvValue("ZCODE_REMOTE_ASSET_CACHE_DIR", localEnv);
-  if (overrideCacheDir) {
-    // 开发态需要复用正式版 remote cache 验证下载判断，但不能整体切换 Electron userData。
-    // 因此只允许覆盖 remote assets cache 目录，避免污染登录态、窗口状态等其它开发数据。
-    return resolve(overrideCacheDir);
-  }
-
-  return join(getElectronAppPath("userData"), "remote-assets-cache");
-}
-
 export function resolveRemoteAssetDirs(
-  options: ResolveRemoteCdnOptions = {},
-  localEnv: LocalRuntimeEnv = {},
+  _options: ResolveRemoteCdnOptions = {},
+  _localEnv: LocalRuntimeEnv = {},
 ): RemoteAssetDirs {
-  const remoteCdnBaseUrls = resolveRemoteCdnBaseUrls(options, localEnv);
-  const remoteCdnBaseUrl = remoteCdnBaseUrls[0];
-
-  // remote 资源之前和 desktop 本地 provider 资源共用安装包内路径，
-  // 结果打包后会把整套 Linux 远程运行时一起塞进 .app，和“remote 资源走 CDN / mock-cdn”的职责边界冲突。
-  // 这里改成显式分流：开发态只读仓库里的 mock-cdn；生产态统一走 CDN + 本地缓存目录，
-  // 不再暴露任何安装包内 remote-assets 路径，避免 remote 资源再次被塞回安装包。
-  // 功能开关：开发态默认继续走 mock-cdn，只有显式打开开关才切到公网 CDN。
-  // 这样能兼容离线开发场景，同时允许在开发环境提前验证真实 CDN 下载链路。
-  if (isElectronAppPackaged() || shouldUseRemoteCdnInDevelopment(localEnv)) {
-    return {
-      remoteCdnBaseUrl,
-      remoteCdnBaseUrls,
-      remoteCacheDir: resolveRemoteAssetCacheDir(localEnv),
-    };
-  }
-
-  const developmentMockCdnDir = resolveAvailableDevelopmentMockCdnDir();
-  return {
-    ...(developmentMockCdnDir ? { mockCdnDir: developmentMockCdnDir } : {}),
-    // Bug 原因：ZCODE_ENV 表示测试/生产产品环境，dev:desktop 也可能取 production；
-    // 同版本开发制品刷新必须由未打包 Electron 这一运行形态显式授权。
-    sourceServerArtifactPolicy: "development-content-addressed",
-    remoteCdnBaseUrl,
-    remoteCdnBaseUrls,
-    remoteCacheDir: resolveRemoteAssetCacheDir(localEnv),
-  };
+  // 不下载或嵌入远程运行时；连接预部署 Source Server 不依赖桌面分发制品。
+  return { remoteCdnBaseUrls: [] };
 }
 
 function resolveBundledZCodeAgentBinaryPath(): string | undefined {
@@ -558,7 +482,7 @@ export function buildHostProcessEnv(hostProcessLocalEnv: Record<string, string>)
             )
           ? rawInheritedEnv.ZCODE_CUA_BUNDLED_HELPER_APP_PATH?.trim() ||
             join(
-              rawInheritedEnv.ZCODE_HOME?.trim() || join(homedir(), ".zcode"),
+              rawInheritedEnv.ZCODE_HOME?.trim() || join(homedir(), ".zcodium"),
               "computer-use",
               "dev",
               DEV_HELPER_APP_NAME,

@@ -8,6 +8,7 @@ import {
 } from "@zcode/shared/test-ids";
 import {
   DEFAULT_WORKSPACE,
+  getE2EAppDataPaths,
   clearAppData,
   waitForWorkspaceApp,
   setInputValueByTestIdDom,
@@ -95,7 +96,7 @@ describe("HF01：历史首帧早于 resume hook 完成", () => {
     );
     await waitForV4TimelineContaining("HISTORY_FIRST_OK", 30_000);
     const database = new DatabaseSync(
-      join(DEFAULT_WORKSPACE, "..", ".zcode", "cli", "db", "db.sqlite"),
+      join(getE2EAppDataPaths().storageRoot, "cli", "db", "db.sqlite"),
     );
     try {
       expect(
@@ -121,7 +122,7 @@ describe("HF01：历史首帧早于 resume hook 完成", () => {
     await scrollV4TimelineToTop();
     const scrollBefore = (await getV4TimelineScrollState()).scrollTop;
     const database = new DatabaseSync(
-      join(DEFAULT_WORKSPACE, "..", ".zcode", "cli", "db", "db.sqlite"),
+      join(getE2EAppDataPaths().storageRoot, "cli", "db", "db.sqlite"),
     );
     try {
       // 在 M0 已展示、hook 尚未完成时损坏会话分支字段，触发真实最终物化读取错误。

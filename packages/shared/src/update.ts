@@ -5,6 +5,7 @@ export interface PostUpdateReleaseNotesPayload {
   title: string;
   markdown: string;
   releaseDate?: string;
+  source?: "github";
   releaseNotesByLocale?: Partial<Record<Locale, { title: string; markdown: string }>>;
 }
 
@@ -29,6 +30,11 @@ export type UpdateCheckResultPayload =
 /**
  * 桌面自动更新器的持续状态，用于同步原生菜单和 Windows 自绘标题栏菜单。
  */
+export interface GitHubUpdatePresentation {
+  releaseUrl: string;
+  delivery: "installer" | "disk-image" | "release-page";
+}
+
 export type UpdateStatePayload =
   | { kind: "idle"; enabled: boolean }
   | { kind: "checking"; enabled: boolean }
@@ -38,6 +44,8 @@ export type UpdateStatePayload =
       version: string;
       channel?: ElectronReleaseChannel;
       releaseNotes?: PostUpdateReleaseNotesPayload;
+      githubRelease?: GitHubUpdatePresentation;
+      downloadFailed?: boolean;
     }
   | {
       kind: "download-progress";
@@ -48,6 +56,7 @@ export type UpdateStatePayload =
       version?: string;
       channel?: ElectronReleaseChannel;
       releaseNotes?: PostUpdateReleaseNotesPayload;
+      githubRelease?: GitHubUpdatePresentation;
     }
   | {
       kind: "update-downloaded";
@@ -55,4 +64,5 @@ export type UpdateStatePayload =
       version: string;
       channel?: ElectronReleaseChannel;
       releaseNotes?: PostUpdateReleaseNotesPayload;
+      githubRelease?: GitHubUpdatePresentation;
     };

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { createToolSearchCliFixture } from "#e2e/helpers/toolsearch-cli-process";
 import {
   ensureToolSearchTuiBuild,
@@ -112,9 +113,9 @@ describe("ToolSearch TUI 真实终端", () => {
     fixture = await createToolSearchCliFixture("conversation-session-toolsearch-tui");
     // TUI 现有登录门槛要求一个有效计划连接；请求仍选择隔离的普通测试 Provider。
     // 只在隔离 HOME 中写虚构身份，不读取或复用本机登录凭据。
-    await mkdir(join(fixture.root, ".zcode", "v2"), { recursive: true });
+    await mkdir(join(resolveE2EStorageRoot(fixture.root), "v2"), { recursive: true });
     await writeFile(
-      join(fixture.root, ".zcode", "v2", "credentials.json"),
+      join(resolveE2EStorageRoot(fixture.root), "v2", "credentials.json"),
       JSON.stringify({
         "account-provider:account:zai-individual-coding-plan:identity": "toolsearch-e2e",
         "account-provider:coding-plan:account:zai-individual-coding-plan:account:toolsearch-e2e:api-key":

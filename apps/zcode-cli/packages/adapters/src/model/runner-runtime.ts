@@ -3,6 +3,7 @@ import { generateText as aiGenerateText, streamText as aiStreamText } from "ai";
 import type {
   ModelProperties,
   ModelRequestAuth,
+  ModelResponsesContinuation,
   ModelRequestSessionFeature,
   ModelTextRequest,
   TraceContext,
@@ -26,6 +27,7 @@ export interface AiSdkModelRuntime {
 
 export interface AiSdkModelTextRequest extends ModelTextRequest {
   abortSignal?: AbortSignal;
+  responsesContinuation?: ModelResponsesContinuation;
   traceContext?: TraceContext;
   // Start Plan 的账号鉴权材料按 attempt 刷新；adapter 内部 retry 也是真实模型请求，
   // 必须在每个 attempt 发送前给 core/host 一个刷新机会。

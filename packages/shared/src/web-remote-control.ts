@@ -39,6 +39,20 @@ export interface WebRemoteControlContext {
 }
 
 /** Renderer 只通知会话变化；main 必须重新读取本地凭据。 */
+export const webRemoteControlConnectionSchema = z.discriminatedUnion("mode", [
+  z.strictObject({ mode: z.literal("lan") }),
+  z.strictObject({
+    mode: z.literal("relay"),
+    origin: z.string().max(2048).optional(),
+    deviceKey: z.string().max(256).optional(),
+  }),
+]);
+export type WebRemoteControlConnection = z.infer<typeof webRemoteControlConnectionSchema>;
+export type WebRemoteControlConnectionMode = WebRemoteControlConnection["mode"];
+export type WebRemoteControlStartRequest = WebRemoteControlContext & {
+  connection?: WebRemoteControlConnection;
+};
+
 export const webRemoteControlAuthStateChangeSchema = z
   .object({
     state: z.enum(["signed-in", "signed-out"]),
@@ -242,6 +256,7 @@ export function resolveWebRemoteControlFailureReasonFromCloseCode(
 }
 
 export interface WebRemoteControlStartResult {
+  connectionMode?: WebRemoteControlConnectionMode;
   status: Extract<WebRemoteControlStatusKind, "running" | "connecting" | "active">;
   sessionId: string;
   windowControlSessionId?: string;
@@ -265,8 +280,18 @@ export type WebRemoteControlStartOperationResult =
   | WebRemoteControlStartResult
   | WebRemoteControlStartCancelledResult;
 
+/** 仅桌面 Main → Renderer 的启动配置状态，不进入手机中继协议。 */
+export type WebRemoteControlRelayConfigurationIssue =
+  | "missing-config"
+  | "missing-origin"
+  | "missing-device-key"
+  | "invalid-origin"
+  | "invalid-device-key";
+
 export interface WebRemoteControlStatus {
+  connectionMode?: WebRemoteControlConnectionMode;
   status: WebRemoteControlStatusKind;
+  relayConfigurationIssue?: WebRemoteControlRelayConfigurationIssue;
   sessionId?: string;
   windowControlSessionId?: string;
   deviceToken?: string;

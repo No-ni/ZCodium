@@ -44,9 +44,8 @@ export function isE2EHomeDirName(name: string): boolean {
 }
 
 export function resolveE2EStorageRoot(e2eHomeDir = resolveE2EHomeDir()): string {
-  // Bug 根因：回滚 storage profile 时删除了仍被 E2E 用例依赖的路径 helper。
-  // E2E 继续隔离 HOME，但 CLI 根固定使用历史目录 .zcode，不再区分 dev/stable profile。
-  return join(e2eHomeDir, ".zcode");
+  // 修复原因：旧夹具写进 .zcode，ZCodium 的 App/CLI 却从隔离 HOME 下的 .zcodium 读取。
+  return join(e2eHomeDir, ".zcodium");
 }
 
 export function resolveE2ERuntimeRoot(e2eHomeDir = resolveE2EHomeDir()): string {

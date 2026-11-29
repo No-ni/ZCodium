@@ -1,5 +1,6 @@
 import { mkdtemp, mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { resolveE2EStorageRoot } from "./e2e-runtime-paths.js";
 import {
   type ModelSelectionViewInput,
   ApiKeyAccessConfig,
@@ -47,7 +48,7 @@ export async function createBotWorkerIntegration(baseUrl: string, dropTextContai
     if (errors.length) throw new AggregateError(errors, "Bot worker fixture cleanup failed");
   };
   try {
-    const personalFilePath = join(home, ".zcode/v2/provider_config.json");
+    const personalFilePath = join(resolveE2EStorageRoot(home), "v2/provider_config.json");
     const modelSelection = {
       providerId: "e2e-bot-worker",
       modelId: "e2e-bot-model",

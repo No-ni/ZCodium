@@ -92,7 +92,7 @@ Electron Main
 
 | 数据                                                             | 唯一 owner                                                                          | 其他方怎么拿                                                                                    |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| 插件清单、启用状态、`userConfig` 值                              | CLI（`plugins/list`；普通值在 `~/.zcode/cli/config.json`，敏感值在私有文件，§16.7） | 清单与启用状态：Window Host 读出后推给扩展进程；设置值：扩展经能力 `settings.*` 按需读（§16.7） |
+| 插件清单、启用状态、`userConfig` 值                              | CLI（`plugins/list`；普通值在 `~/.zcodium/cli/config.json`，敏感值在私有文件，§16.7） | 清单与启用状态：Window Host 读出后推给扩展进程；设置值：扩展经能力 `settings.*` 按需读（§16.7） |
 | 插件清单「变了」                                                 | Window Host 的插件管理服务（安装、卸载、启停、配置都经过它）                        | Window Host 操作成功后重推                                                                      |
 | 静态声明：`slots`、命令、视图、清单状态（invalid、incompatible） | Window Host 的 `extensions-service`（§16.1）                                        | 带 `rev` 的整份静态表，推给 Renderer；合法兼容的扩展声明推给扩展进程                            |
 | 扩展运行状态（activating、active、failed）                       | 扩展进程                                                                            | 带 `gen`/`rev` 的整份快照，推给 Window Host，再推给 Renderer                                    |
@@ -663,7 +663,7 @@ interface GenerationMetrics {
 - **存活探测**：Main 每 5 秒经 parentPort 发一次探测。连续 3 次（15 秒）没有回应，判为卡死：杀掉进程，计入崩溃预算。探测由扩展进程的事件循环回应，所以一个扩展写了死循环也能发现。所有构建行为相同（P1 不支持给扩展进程挂断点调试）。
 - **环境变量白名单**：扩展进程不继承 Window Host 的环境（里面有遥测凭据与 OAuth 配置，`main/desktopRuntimeEnv.ts:160-172`）。只传：`PATH`、`HOME`、`USERPROFILE`、`TMPDIR`、`TEMP`、`TMP`、`LANG`、`LC_ALL`、`LC_CTYPE`、`SystemRoot`、`windir`、`APPDATA`、`LOCALAPPDATA`、`NODE_ENV`，以及 `ZCODE_PROCESS_LABEL=extension-host`。白名单在监管器里一处定义。代理、No Proxy 与 `NODE_EXTRA_CA_CERTS` 不在白名单里，只由设置页注入（见下一条）。
   - 事实：系统在子进程启动时还会注入少量键，不来自 Window Host 的环境，也不含凭据。macOS 上实测为 `MACH_PORT_RENDEZVOUS_PEER_VALDATION`（Chromium 子进程启动器）与 `__CF_USER_TEXT_ENCODING`（CoreFoundation）。白名单约束的是 Main 传给扩展进程的环境，不清理这些系统键。
-- **网络跟随设置页**（P4 H3，§18.1）：监管器每次启动扩展进程前，经 Main 的设置服务读一次设置页的 HTTP 代理、No Proxy 与自定义证书（与 Window Host 读的是同一个 `~/.zcode/v2/setting.json`）。翻译方式与 CLI 给工具子进程的相同（`apps/zcode-cli/packages/adapters/src/network/subprocess-env.ts`）：
+- **网络跟随设置页**（P4 H3，§18.1）：监管器每次启动扩展进程前，经 Main 的设置服务读一次设置页的 HTTP 代理、No Proxy 与自定义证书（与 Window Host 读的是同一个 `~/.zcodium/v2/setting.json`）。翻译方式与 CLI 给工具子进程的相同（`apps/zcode-cli/packages/adapters/src/network/subprocess-env.ts`）：
   - 代理：裸 `host:port` 补 `http://`，写 `HTTP_PROXY`、`HTTPS_PROXY` 与两个小写形式。No Proxy：按逗号拆开、去掉空项，写 `NO_PROXY`、`no_proxy`。证书路径写 `NODE_EXTRA_CA_CERTS`。
   - 只认设置页（用户决策，2026-11-05）：和 CLI 一样，代理、No Proxy 与证书只来自设置页；设置页留空就直连，不读 shell 环境里的同名变量。两种大小写都写（Node 的环境代理小写优先）；Windows 的变量名不分大小写，只写一份。读设置失败时记一条 warn，按留空处理（直连）。日志只记每项是否由设置页配置，不记地址与路径。
   - 扩展进程启动时、加载任何扩展之前调一次 `http.setGlobalProxyFromEnv()`（Electron 44 的 Node 24.21 提供，无需替代方案），全局 `fetch` 与 `http(s).request` 从此走环境代理并遵守 No Proxy。这是全局状态，只由宿主调。代理地址不合法时只记错误码，扩展照常加载，请求直连。`NODE_EXTRA_CA_CERTS` 由 Node 在进程启动时读取，utilityProcess 实测生效（Electron 44.7.0：自签 CA 的 https 请求在设置后成功，未设置时报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`；PLM-EXT-H3 里经 MITM 代理、环境里是另一个 CA 时报 `CERT_SIGNATURE_FAILURE`）。
@@ -674,7 +674,7 @@ interface GenerationMetrics {
 - **重新加载**：命令中心 `app` 分区加「重新加载扩展」（`packages/ui/src/quickpick/quickPickCommands.ts`），启动页「扩展已停止」一行也有这个操作。链路：Renderer → `IExtensionsService.reload()` → Window Host 经 parentPort 发给 Main → Main 做计划重启，并清零崩溃预算。不经过扩展进程，所以扩展进程卡死或已停止时也能用。开发插件时改完代码，用它代替重启整个 App。
 - **Window Host 断开**：能力调用返回 `host-unavailable`，订阅暂停。扩展代码照常运行，动态值保留在扩展进程内存里。Window Host 重新就绪后 Main 重新牵线，扩展进程推一份完整快照，并重新订阅仍在监听的能力。
 - **退出**：接入 `prepareAppQuit` 的并行收口（`main/index.ts:1287-1332`）。Main 发 dispose，扩展的 `deactivate` 共用 1 秒预算，Main 在 1.5 秒后强杀。
-- **日志**：扩展进程经 parentPort 发日志，Main 以 `[extension-host]` 前缀写进 `~/.zcode/v2/logs/<日期>.log`，照 `hostLogRelay.ts`。同一行同时进监管器的环形缓冲，供日志控制台使用（§16.8）。
+- **日志**：扩展进程经 parentPort 发日志，Main 以 `[extension-host]` 前缀写进 `<data-base-dir>/.zcodium/v2/logs/<日期>.log`，照 `hostLogRelay.ts`。同一行同时进监管器的环形缓冲，供日志控制台使用（§16.8）。
 - **构建**：照 scheduler 加 tsup 目标（`tsup.config.ts:378-406`）、`tsconfig.extension-host.json`、dev ready 标记、E2E 产物清单（`scripts/ensure-e2e-desktop-build.mjs:30-66`）、`desktopRuntimeEnv.ts` 的模块路径。
   - `resourceManagerWindow.ts` 的资源角色登记推迟：新增角色要改共享的 `PROCESS_RESOURCE_ROLES`（`shared/src/processResourceTelemetry.ts`），即资源埋点的 `process_role` 取值，属于埋点变更，需单独按埋点流程验收。在此之前扩展进程的资源计入 `chromium_other`。
   - 事实：scheduler 现在有几处不一致——dev ready 标记的类型不含它（`tsup.config.ts:238`），`scripts/dev.mjs:14-16` 只等三个标记，生产构建清理列表没有它（`run-production-build.mjs:14-25`）。扩展进程不复制这些遗漏。
@@ -1030,7 +1030,7 @@ Renderer：selectSlotEntries(静态表, 快照, 扩展进程状态) → 插槽�
   - `onDidChange(pluginId)`：只推给该插件的订阅者；没有订阅者时不读值。订阅后不推初始值，扩展先调 `get`。
   - 不记任何值。日志只有插件 id 与键数。
 - **信号**：插件管理服务的成功信号带上动作、插件 id 与 scope：`onMutationSucceeded({ action, pluginId?, scope? })`（`action` 与遥测的动作名相同）。Window Host 收到后照旧重读静态表；动作是 `configure` 或 `reset_config`，且 scope 不是 `workspace`（扩展只认 user 层）时，再通知该插件的设置订阅者。通知串行执行（先读值再推），后一次排在前一次之后，订阅者最后收到的总是最新的值。
-- 不监听文件变化：直接改 `~/.zcode/cli/config.json`、`plugin-secrets.json`，或用 CLI 改设置，不触发 `onDidChange`（与静态表的重读时机一致）。
+- 不监听文件变化：直接改 `~/.zcodium/cli/config.json`、`plugin-secrets.json`，或用 CLI 改设置，不触发 `onDidChange`（与静态表的重读时机一致）。
 
 ```text
 设置页保存（PluginConfigControls → IPluginManagementService.configurePlugin，scope user）
@@ -1319,7 +1319,7 @@ sessionReads（每个连接一份，换代或断开时整体释放）
 }
 ```
 
-- 授权记录只由 `extensions-service` 保存：`~/.zcode/v2/extensions/grants.json`（`{ version, plugins: { <pluginId>: { grants, consentedVersion, consentedAt, consentRevision? } } }`）。没有记录就拒绝。卸载删除记录，禁用不删。`consentRevision` 是会话档位含义的版本：低于当前值的记录要重新确认（§17.12「已有授权要重新确认」）。
+- 授权记录只由 `extensions-service` 保存：`<dataBaseDir>/.zcodium/v2/extensions/grants.json`（`{ version, plugins: { <pluginId>: { grants, consentedVersion, consentedAt, consentRevision? } } }`）。没有记录就拒绝。卸载删除记录，禁用不删。`consentRevision` 是会话档位含义的版本：低于当前值的记录要重新确认（§17.12「已有授权要重新确认」）。
 - 扩展进程没有授予自己权限的入口：`extension-window` 只有 call 与 subscribe。授予与撤销只走 `IExtensionsService.grant / revoke`，它不在手机远控的白名单里。
 - 未授权（用户决策）：扩展照常激活，调用会话能力报 `not-granted`。启动页「扩展」分区显示「需要授权」，点击弹授权对话框。
 - 启用确认（用户决策）：只要已有扩展持有会话权限，再启用任何带代码的扩展，也要确认一次，并说明它的代码同样能用这些权限。
@@ -1352,7 +1352,7 @@ sessionReads（每个连接一份，换代或断开时整体释放）
 - **插件发的消息**：`conversationInputSourceSchema` 加 `{ kind: "extension", pluginId }`（`zcode-protocol-v4/input-intent.ts`）；`createSession.firstInput` 加 `source`。CLI 在 `runtime/capabilities` 声明 `extensionInputSource: true`，App 用 `ZCodeAgent.supportsExtensionInputSource` 读取；不支持时 app-control 报 `unavailable`，不退化成不标。消息行复用「来自插件 X」的文案，桌面与手机都显示。CLI 契约见 [会话输入来源](../../apps/zcode-cli/docs/design/v2/conversation-input-source.md)。
 - **插件建的会话**：放在插件项目里（§17.4），项目名就是标识。
 - **改名、置顶、归档、中断、打开**：进审计日志，插件详情页「最近操作」可见。
-- **审计日志**：`~/.zcode/v2/extensions/audit/<日期>.jsonl`，由 `extensions-service` 写，保留 30 天。写操作每次一行；读操作只记订阅的开始与结束（debug 级进普通日志）。字段：`v, ts, gen, pluginId, capability, grant, requestId, commandId, target{sourceServerId, sessionId, projectId}, outcome, errorCode, promptChars, durationMs`。不写提示词、标题、正文、路径、设置值、错误原文。pluginId 是扩展进程自报的，审计只用于归因（§7.3）。
+- **审计日志**：`<dataBaseDir>/.zcodium/v2/extensions/audit/<日期>.jsonl`，由 `extensions-service` 写，保留 30 天。写操作每次一行；读操作只记订阅的开始与结束（debug 级进普通日志）。字段：`v, ts, gen, pluginId, capability, grant, requestId, commandId, target{sourceServerId, sessionId, projectId}, outcome, errorCode, promptChars, durationMs`。不写提示词、标题、正文、路径、设置值、错误原文。pluginId 是扩展进程自报的，审计只用于归因（§7.3）。
   - 实现（P3a）：日期是本机日期；写入串行追加（0600）；日期变化后的第一次写清理 30 天以前的文件，不用定时器。授权与撤销各记一行：`capability` 为 `grants.grant` / `grants.revoke`，`grant` 为最高档位，`gen` 为当时连接的扩展进程代际（没有时为 `null`），`outcome: "ok"`。卸载删除记录也记 `grants.revoke`。四个读动作的调用只在普通日志里按 debug 记一行（不含入参）。
   - 实现（P3c-1）：八个写动作每次调用一行，在调用结束时写（成功或失败都写）。`capability` 为能力 id，`grant` 为 `sessions.write`，`gen` 为调用到达的代际。`requestId` 是这次实际用的值（插件传的或扩展进程补的）；`commandId` 只在结果带 `operation` 时记（`createSession`、`sendToSession`），其余动作的命令 id 由 app-control 派生，不复算。`target` 记 `sourceServerId`、`sessionId`（入参的 `sessionId`、入参引用或结果里的会话）、`projectId`（`createSession` 的项目或会话引用里的项目）。`promptChars` 只在 `createSession` / `sendToSession` 记提示词长度。`outcome`：调用抛错为 `error`，`errorCode` 是扩展错误码；正常返回但结果是 `rejected` / `unknown`（`status`、`creation` 或 `admission`）也记 `error`，`errorCode` 为 `result.rejected` / `result.unknown`；其余为 `ok`。结果里的 `reason` 可能是自由文本，不记。插件详情页「最近操作」把八个写动作显示成动作名（如「重命名会话」），失败加「失败」。
 

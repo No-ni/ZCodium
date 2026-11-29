@@ -1,5 +1,7 @@
 # Model Provider Config Metadata Merge
 
+> 历史边界：下文的文件布局记录旧 Provider 实现。ZCodium v4 不应按旧路径手工设置，当前契约见[模型与设置](specs/zcodium/provider-and-settings.md)。
+
 ## 背景
 
 App 侧模型供应商权威源是 `~/.zcode/v2/config.json` 的 `provider` 字段。这个文件可能来自

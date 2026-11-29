@@ -1,11 +1,10 @@
 /**
- * 草稿态空态问候：时间问候语 + ZCode Logo。
+ * 草稿态空态问候：时间问候语 + ZCodium Logo。
  * 自旧版 ChatView/ChatViewEmptyState.tsx 恢复（该组件随旧 ChatView 删除，
  * i18n key `chat.empty.greeting.*` 一直保留）；边界时刻自动换档逻辑保真。
  * 手机远控复用同一组件，但继续保留 20px 紧凑标题；桌面草稿首页才按标题自身宽度适配。
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import darkEmptyStateLogoUrl from "@/assets/Z.svg";
 import { cn } from "@/components/lib/utils.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useIsOfficeMode } from "@/hooks/useInterfaceMode.js";
@@ -208,39 +207,39 @@ export function ConversationDraftEmptyState({
   );
 }
 
+// 旧版自有珊瑚水印的轮廓，来自旧版 public/logo/watermark.png 的 alpha 描摹。
+const ZCODIUM_WATERMARK_PATH =
+  "M250.9 102.4c-12.9 4.6 -20.1 15 -19.4 28.2c0.3 8.5 3.3 14.4 16 32c30.1 41.4 34.2 48.9 39.1 71.9c1.4 6.5 1.4 28 0 34.6c-6.6 31.1 -31.7 56.4 -49.3 49.8c-18.4 -6.9 -20.1 -31 -3 -42.7c2.3 -1.6 8.5 -4.6 13.7 -6.6c16.4 -6.4 19.9 -8.6 23.1 -14.7c2.6 -5.2 2.9 -8.5 1.2 -12.9c-5.1 -12.7 -18.5 -14.2 -35.2 -4c-4.9 3.1 -9.4 3.9 -10.7 1.9c-0.3 -0.6 -0.7 -9.7 -0.9 -20.3c-0.2 -20.8 -0.5 -22.6 -8.2 -44.1c-10.3 -29 -20 -38.8 -37.6 -38.1c-19.5 0.8 -32.2 18.4 -26.1 36.2c2.2 6.6 4.7 9.7 13.5 16.8c12.5 10.1 17.1 16.8 20.4 29.2c1.5 5.8 1.6 28.4 0.1 35.9c-0.7 3.4 -1.3 7.1 -2.1 13c-0.4 2.2 -0.8 5.1 -1.1 6.5c-0.3 1.4 -0.5 5.4 -0.5 8.9c0 12.8 -4.3 13.6 -15.7 2.7c-9.6 -9.1 -14.2 -21.1 -14.8 -38.1c-0.7 -21 -6.9 -30 -22.2 -32.1c-18.8 -2.5 -31.9 12.3 -28.7 32.3c6.4 39.2 32.4 67.2 78 83.8c22 8.1 32.4 14.3 39.7 24c8.8 11.6 8.9 20 0.7 37c-3.9 8.2 -4.4 9 -13.9 24.2c-3 4.8 -5.7 9.1 -5.8 9.6c-0.2 0.4 8.3 0.6 18.9 0.5l19.3 -0.3l11.5 -17.1c6.4 -9.4 14.8 -22.5 18.6 -29c21.9 -37.1 41 -50.9 71.5 -51.9c11.5 -0.4 21.3 0.7 37.1 3.9c29.3 6.1 48.6 -5.4 43.5 -25.9c-2.5 -10 -10.2 -14 -26.6 -14l-12.5 0l-0.3 -2.6c-0.2 -1.9 1.4 -4.8 6.8 -11.5c9.2 -11.5 19.4 -26.7 21.7 -32.4c8.2 -20.5 -7.6 -37.4 -29.6 -31.5c-12.6 3.4 -22.1 15.9 -24.6 32.5c-2.3 14.8 -13.1 32.8 -24.9 41.6c-10.9 8.2 -14.1 5.7 -10.3 -7.9c4.8 -17.3 5.8 -24.4 5.6 -39.7c-0.2 -19.4 0 -21.6 2.1 -27.3c4.1 -10.9 12.8 -19.1 28.5 -26.8c20.8 -10.2 25.7 -32.8 9.6 -43.5c-11.8 -7.8 -27.3 -2.6 -43.6 14.6c-17.2 18.1 -28 13.2 -31.9 -14.5c-0.4 -2.2 -0.8 -5.1 -1.1 -6.5c-0.2 -1.4 -0.7 -4.3 -1 -6.5c-2.2 -15.2 -8.3 -24.8 -18.2 -28.5c-6.1 -2.3 -15 -2.6 -20.4 -0.6z";
+
 function ZCodeEmptyStateLogo({ className }: { className?: string }) {
+  // 沿用官方浅色主题那版的手法：内联矢量 + currentColor，由 DOM 同步绘制。
+  // 不能改回位图蒙版——`mask-image` 指向 PNG 时，元素光栅化若早于图片解码完成，
+  // Chromium 只画出当时已就绪的那一段轮廓，水印会缺掉半截并一直留到下次重绘。
+  // 轮廓取自珊瑚单色 alpha 资产（public/logo/watermark.png）；应用图标是黑底 +
+  // 白珊瑚的双色设计，整体压到 14% 透明度时白珊瑚会先消失，只剩一块灰方块，
+  // 所以水印只用轮廓并跟随主题前景色。viewBox 与原资产同构，contain 由
+  // preserveAspectRatio 默认值负责，水印的大小与位置和位图版完全一致。
+  //
+  // 底端渐隐：珊瑚墨迹底边比 composer 卡片顶边低约 5px（标题字号变化时 3~11px），
+  // 而卡片只是 3% 的染色（bg-surface 带 alpha）、阴影还会从卡片顶边往上溢约 3px，
+  // 否则那一小段珊瑚会画进输入框的染色/阴影里。渐隐到 78% 处全透明，比阴影带上沿
+  // 还高约 9px；官方浅色那版 logo 也有同样的底端渐隐，rebrand 成珊瑚时漏掉了。
   return (
-    <>
-      {/* 修复原因：夜间资源已自带渐变和透明度，公共容器叠加遮罩会让它重复变淡；渐隐效果只属于浅色线框。 */}
-      <svg
-        aria-hidden="true"
-        className={cn(
-          className,
-          "opacity-70 dark:hidden",
-          "[-webkit-mask-image:linear-gradient(to_bottom,black_0%,transparent_70%,transparent_100%)]",
-          "[-webkit-mask-repeat:no-repeat] [-webkit-mask-size:100%_100%]",
-          "[mask-image:linear-gradient(to_bottom,black_0%,transparent_70%,transparent_100%)]",
-          "[mask-repeat:no-repeat] [mask-size:100%_100%]",
-        )}
-        width="400"
-        height="320"
-        viewBox="0 0 400 320"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <path
-          d="M398.97 0.5L147.576 319.5H1.03027L37.5996 273.081L120.167 169.603L120.171 169.598L215.342 47.5605L215.343 47.5615L252.424 0.5H398.97ZM264.544 273.271H372.527L336.082 319.498H189.886L202.642 303.307C217.584 284.34 240.398 273.271 264.544 273.271ZM209.164 0.5L202.786 8.58887C183.782 32.6885 154.782 46.752 124.091 46.752H25.9805L62.4268 0.5H209.164Z"
-          stroke="currentColor"
-        />
-      </svg>
-      {/* 深色资源包含专用渐变与模糊效果，不能通过 currentColor 复刻；主题类保证两套 Logo 互斥显示。 */}
-      <img
-        aria-hidden="true"
-        className={cn(className, "hidden dark:block")}
-        data-v4-draft-logo="dark"
-        src={darkEmptyStateLogoUrl}
-        alt=""
-      />
-    </>
+    <svg
+      aria-hidden="true"
+      data-v4-draft-logo="zcodium"
+      viewBox="0 0 512 512"
+      fill="currentColor"
+      className={cn(
+        "opacity-[0.14] dark:opacity-[0.2]",
+        "[mask-image:linear-gradient(to_bottom,black_0%,black_60%,transparent_78%)]",
+        "[mask-repeat:no-repeat] [mask-size:100%_100%]",
+        "[-webkit-mask-image:linear-gradient(to_bottom,black_0%,black_60%,transparent_78%)]",
+        "[-webkit-mask-repeat:no-repeat] [-webkit-mask-size:100%_100%]",
+        className,
+      )}
+    >
+      <path d={ZCODIUM_WATERMARK_PATH} />
+    </svg>
   );
 }

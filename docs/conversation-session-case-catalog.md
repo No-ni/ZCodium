@@ -1,5 +1,9 @@
 # Conversation Session Case Catalog
 
+ZCodium 模型渠道候选场景：[ZC4-RESPONSES-01 与 ZC4-IMAGE-01](specs/zcodium/acceptance.md)，验证续接链隔离、图片和协议实际出站；[ZC4-COMPRESS-01 与 ZC4-GH-01](specs/zcodium/acceptance.md) 验证渠道草稿和手动检查。
+
+ZCodium 定制场景：[ZC4-REQUESTS-01 会话请求记录](specs/zcodium/acceptance.md)，验证独立侧页、按会话归属的逐次出站记录及缓存率。
+
 2026-11-12：本轮 33 个候选文件完成正式独立夹具与默认回放后转正；当前状态与逐文件证据见[覆盖矩阵](testing/conversation-session-e2e-coverage-matrix.md#2026-11-12-对话与会话候选转正)。旧日期的 pending 记录仅表示当时状态。
 
 ## 会话活动退出确认（SAC，2026-11-12 accepted）
@@ -3866,7 +3870,7 @@ agents、commands、skills、logs 与 rollout 继续使用 `<HOME>/.zcode/cli`�
 
 | ID    | 前置状态                                                                                                                 | 用户/系统事件                                                              | 规则命中                            | 期望结果                                                                                                                                                                                                             | Review        |
 | ----- | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| CDD01 | Desktop 本地 `desktop-continuous`；项目 workspace；已有 completed task；目标目录存在且为空；CLI 位于 `<HOME>/.zcode/cli` | 设置页选择目标并保存；不再执行业务操作，立即完整冷重启；在原 task 继续对话 | idleEmptyTargetImmediateColdRestart | UI 显示待重启；bootstrap 指针保存目标；App `v2` canary/task index 被复制；重启后原历史可见且 follow-up completed；新 task-index 更新只发生在目标 App 根；CLI 根与项目 `.zcode/*` 保持不变，目标下不出现 `.zcode/cli` | accepted      |
+| CDD01 | Desktop 本地 `desktop-continuous`；项目 workspace；已有 completed task；目标目录存在且为空；夹具显式固定 CLI 库于 `<HOME>/.zcodium/cli` | 设置页选择目标并保存；不再执行业务操作，立即完整冷重启；在原 task 继续对话 | idleEmptyTargetImmediateColdRestart | UI 显示待重启；bootstrap 指针保存目标；App `v2` canary/task index 被复制；重启后原历史可见且 follow-up completed；新 task-index 更新只发生在目标 App 根；CLI 根与项目 `.zcode/*` 保持不变，不把 CLI 会话库复制到目标 | accepted      |
 | CDD02 | 非项目 conversation workspace 已有用户文件；目标目录为空                                                                 | 保存新目录并完整冷重启                                                     | copyConversationWorkspace           | `<old>/.zcode/workspace` 非覆盖复制到目标且文件可继续使用；当前 `copyDataDirectory()` 只复制 `.zcode/v2`，实现与已确认 spec 冲突                                                                                     | bug-candidate |
 | CDD03 | 当前 task 为 busy/streaming，或保存成功后尚未重启                                                                        | 用户尝试迁移，或继续发起会写 App 数据的操作                                | idleOnlyAndPendingRestartWriteBlock | busy 时不开始复制；保存成功后进入待重启态并阻止继续写旧 App 根。CDD01 只用 idle 前置并立即重启，不把测试约束冒充产品 guard                                                                                           | planned       |
 | CDD04 | 目标目录已有 `.zcode/v2`、task index、provider/credential/session 等任一 ZCode 数据                                      | 用户尝试保存该目录                                                         | rejectNonEmptyZCodeTarget           | 迁移被拒绝，旧根和目标根均不修改；不执行逐文件 `force:false` 拼接，也不尝试合并 SQLite、凭据、provider 或 session 状态                                                                                               | planned       |
@@ -6322,8 +6326,8 @@ IPE05/IPE06：图库导航位于底角，与侧边工具栏分离；390/1100px�
 
 ## 内置预装资源与真实 CDN（2026-11-06，pending）
 
-- accepted：`conversation-session/conversation-session-preinstalled-tools-builtin-cdn.test.ts` 清除 catalog 和基址覆盖，按当前平台使用内置目标，从默认 `cdn-zcode.z.ai` 自动下载并安装；核对五工具顺序、普通聊天不被后台准备阻塞、安装记录的资源身份与入口定义，以及公开入口的实际运行结果。没有平台资源的工具保持无目标。
-- accepted：普通 E2E 默认注入五工具空资源清单；资源夹具用例继续覆盖它。`preinstalled-tools-empty-catalog` 保留无目标、无下载操作和普通聊天可完成的验收。
+- accepted：`conversation-session/conversation-session-preinstalled-tools-builtin-cdn.test.ts` 清除 catalog 和基址覆盖，不预设自动预装偏好，验证开关默认开启；按当前平台使用内置目标，不操作面板也从默认 `cdn-zcode.z.ai` 串行准备；核对五工具顺序、普通聊天不被后台准备阻塞、安装记录的资源身份与入口定义，以及公开入口的实际运行结果。没有平台资源的工具保持无目标。
+- accepted：普通 E2E 默认注入五工具空资源清单；资源夹具用例继续覆盖它。`preinstalled-tools-empty-catalog` 验证默认开启但无目标时没有下载操作，普通聊天可完成。
 - 真实网络断连时保留失败投影与日志，仅允许通过现有“重试”按钮恢复一次；摘要、解压和运行检查错误直接失败，第二次网络失败也直接失败。
 - 验证：macOS 26.5.2 arm64、Node 24.14.0、Electron 44.7.0，`desktop-e2e-20261106070932810-p22478-6662e2670f4e28ce` 两例 2/2 PASS。默认 CDN 无覆盖，五工具均为 ready，7 项公开入口运行检查通过；普通聊天与显式空清单通过，截图与 `builtin-cdn-facts.json` 已检查。本轮未触发网络重试分支（recoveries=0），不把它计为已覆盖。
 - 之前的 `desktop-e2e-20261106064509698-p14813-11f12ebf9c0d2ed1` 中空清单通过，新用例的关闭/重开步骤被退场遮罩拦截；用例改为先聊天再打开一次弹窗。`desktop-e2e-20261106065123648-p43730-449bc107f1055640` 的前四工具通过，LibreOffice 约 208 MiB 处发生 `UND_ERR_SOCKET`；失败日志保留，不改安装器或放宽完整性检查。低带宽导致的预算中止记录也保留。其他平台原生验收与法务状态不由本轮结果替代；候选不转正。

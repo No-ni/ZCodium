@@ -26,7 +26,7 @@ afterEach(async () => {
 async function setup(options: { pinOs?: boolean } = {}) {
   const home = await mkdtemp(join(tmpdir(), "zcode-server-credential-file-"));
   dirs.push(home);
-  const sharedDir = join(home, ".zcode", "v2");
+  const sharedDir = join(home, ".zcodium", "v2");
   await mkdir(sharedDir, { recursive: true });
   if (options.pinOs ?? true) {
     await writeFile(join(sharedDir, "credential-source"), "os\n", { mode: 0o600 });

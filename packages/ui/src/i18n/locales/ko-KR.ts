@@ -502,7 +502,7 @@ const koKR: Record<string, string> = {
   "startPlan.recommendation.dismiss": "다시 표시하지 않기",
   "occupationOnboarding.stepMode": "UI 모드",
   "occupationOnboarding.modeTitle": "UI 모드 선택",
-  "occupationOnboarding.modeDescription": "ZCode가 작업을 어떻게 보여 주길 원하시나요?",
+  "occupationOnboarding.modeDescription": "ZCodium가 작업을 어떻게 보여 주길 원하시나요?",
   "occupationOnboarding.coding": "코딩 모드",
   "occupationOnboarding.codingDescription":
     "개발 과정 전반에서 코드, 명령 출력, 변경 세부 정보를 보고 싶습니다.",
@@ -554,27 +554,27 @@ const koKR: Record<string, string> = {
   "occupationOnboarding.migrationDescription": "Claude Code의 대화 기록을 마이그레이션합니다",
   "occupationOnboarding.memory": "워크스페이스 메모리 사용",
   "occupationOnboarding.memoryDescription":
-    "ZCode가 사용자의 선호와 작업 컨텍스트를 기억하도록 합니다.",
+    "ZCodium가 사용자의 선호와 작업 컨텍스트를 기억하도록 합니다.",
   "occupationOnboarding.suggestions": "능동적 작업 제안 사용",
   "occupationOnboarding.suggestionsDescription":
     "새 대화에 제안을 표시합니다. 클릭하면 입력창에 채워집니다.",
   "occupationOnboarding.close": "온보딩 종료",
-  "startup.global.silent": "ZCode 시작 중",
+  "startup.global.silent": "ZCodium 시작 중",
   "startup.global.upgrading": "로컬 데이터 업그레이드 중",
   "startup.global.initializing": "로컬 데이터 초기화 중",
   "startup.global.waiting": "데이터베이스 준비 대기 중",
   "startup.global.saving": "업데이트 저장 중",
   "startup.global.finishing": "시작 마무리 중",
   "startup.global.servicesFailed":
-    "로컬 데이터는 준비되었지만 앱 서비스를 시작하지 못했습니다. 진단 정보를 복사한 후 ZCode를 종료하고 다시 여세요.",
+    "로컬 데이터는 준비되었지만 앱 서비스를 시작하지 못했습니다. 진단 정보를 복사한 후 ZCodium를 종료하고 다시 여세요.",
   "startup.global.starting": "로컬 데이터 준비 중",
   "startup.global.preparing_host_storage": "작업 인덱스 준비 중",
   "startup.global.preparing_session_storage": "채팅 기록 준비 중",
-  "startup.global.starting_services": "ZCode 시작 중",
+  "startup.global.starting_services": "ZCodium 시작 중",
   "startup.global.ready": "로컬 데이터 준비 완료",
   "startup.global.failed": "시작 준비 실패",
   "startup.global.help":
-    "준비가 끝나면 ZCode가 열립니다. 기록이 많으면 시간이 더 걸릴 수 있습니다. 앱을 계속 실행해 두세요.",
+    "준비가 끝나면 ZCodium가 열립니다. 기록이 많으면 시간이 더 걸릴 수 있습니다. 앱을 계속 실행해 두세요.",
   "startup.global.diagnostic": "진단 ID",
   "startup.global.copy": "진단 정보 복사",
   "startup.global.exportLogs": "로그 내보내기",
@@ -599,15 +599,15 @@ const koKR: Record<string, string> = {
   "startup.global.error.open_failed":
     "데이터베이스를 열 수 없습니다. 데이터 디렉터리가 존재하고 액세스할 수 있는지 확인한 후 다시 시도하세요.",
   "startup.global.error.lock_timeout":
-    "데이터베이스 쓰기 잠금 대기 시간이 초과되었습니다. 다른 ZCode 또는 CLI 프로세스가 데이터를 업데이트하는 중일 수 있습니다. 완료된 후 다시 시도하세요.",
+    "데이터베이스 쓰기 잠금 대기 시간이 초과되었습니다. 다른 ZCodium 또는 CLI 프로세스가 데이터를 업데이트하는 중일 수 있습니다. 완료된 후 다시 시도하세요.",
   "startup.global.error.sql_failed":
     "준비가 완료되지 않았습니다. 진단 정보를 복사하고 로그를 확인하세요. 문제를 해결한 후 직접 다시 시도하세요. 앱은 자동으로 다시 시도하지 않습니다.",
   "startup.global.error.startup_status_timeout":
-    "시작 상태를 받지 못했습니다. ZCode를 종료하고 다시 여세요. 다시 실패하면 진단 정보를 지원팀에 제공하세요.",
+    "시작 상태를 받지 못했습니다. ZCodium를 종료하고 다시 여세요. 다시 실패하면 진단 정보를 지원팀에 제공하세요.",
   "startup.global.error.transport_closed":
-    "준비 프로세스가 종료되었거나 연결이 끊어졌습니다. ZCode를 종료하고 다시 열어 마이그레이션 기록을 다시 확인하세요.",
+    "준비 프로세스가 종료되었거나 연결이 끊어졌습니다. ZCodium를 종료하고 다시 열어 마이그레이션 기록을 다시 확인하세요.",
   "startup.global.error.unsupported_runtime":
-    "구성된 에이전트가 스토리지 준비를 지원하지 않습니다. 번들 에이전트를 복원한 후 ZCode를 다시 여세요.",
+    "구성된 에이전트가 스토리지 준비를 지원하지 않습니다. 번들 에이전트를 복원한 후 ZCodium를 다시 여세요.",
   "startup.database.checking": "기록 확인 중",
   "startup.database.waiting_for_lock": "다른 창에서 데이터를 준비하기를 기다리는 중",
   "startup.database.migrating": "기록 업그레이드 중",
@@ -661,7 +661,7 @@ const koKR: Record<string, string> = {
   "offPeak.chatCreated.queuedAt": "대기열 #{position}번",
   "offPeak.chatCreated.open": "유휴 시간 작업으로 이동",
   "settings.computerUse.disabledToast":
-    "Computer Use가 비활성화되었습니다. 기존 대화에 적용하려면 ZCode를 다시 시작해야 합니다.",
+    "Computer Use가 비활성화되었습니다. 기존 대화에 적용하려면 ZCodium를 다시 시작해야 합니다.",
   "settings.modelProvider.connectionUnavailableNotice": "현재 플랜을 사용할 수 없습니다.",
   "settings.modelProvider.switchConnection": "“{connection}”(으)로 전환",
   "settings.modelProvider.connectionSuggestionStale":
@@ -1196,7 +1196,7 @@ const koKR: Record<string, string> = {
     "작업 또는 목록 새로고침에 실패했습니다. 새로고침하여 남은 작업을 확인하세요.",
   "taskList.noArchivedTasks": "보관된 작업이 없습니다",
   "bots.title": "봇",
-  "bots.description": "외부 채팅과 Webhook을 ZCode 봇에 연결합니다.",
+  "bots.description": "외부 채팅과 Webhook을 ZCodium 봇에 연결합니다.",
   "bots.listTitle": "봇",
   "bots.addBot": "새 봇",
   "bots.addBinding": "바인딩 추가",
@@ -1248,9 +1248,9 @@ const koKR: Record<string, string> = {
   "bots.setup.guide.weixin.create.1":
     "Weixin QR 로그인을 시작하고 Weixin으로 QR 코드를 스캔한 다음 휴대폰에서 확인하세요.",
   "bots.setup.guide.weixin.create.2":
-    "ZCode는 iLink가 반환한 bot_token을 자동으로 저장합니다. 스캔 후 Weixin에서 봇에게 아무 메시지나 보내 채팅을 활성화하세요.",
+    "ZCodium는 iLink가 반환한 bot_token을 자동으로 저장합니다. 스캔 후 Weixin에서 봇에게 아무 메시지나 보내 채팅을 활성화하세요.",
   "bots.setup.guide.weixin.create.3":
-    "ZCode는 내장 iLink 클라이언트를 사용합니다. 롱 폴링에는 `/ilink/bot/getupdates`, 응답에는 `/ilink/bot/sendmessage`를 사용합니다.",
+    "ZCodium는 내장 iLink 클라이언트를 사용합니다. 롱 폴링에는 `/ilink/bot/getupdates`, 응답에는 `/ilink/bot/sendmessage`를 사용합니다.",
   "bots.setup.guide.weixin.bind.1": "바인딩할 Weixin 개인 채팅을 여세요.",
   "bots.setup.guide.weixin.bind.2": "{command}을(를) 보내세요.",
   "bots.setup.guide.weixin.bind.3":
@@ -1266,13 +1266,13 @@ const koKR: Record<string, string> = {
   "bots.setup.guide.feishu.bind.3":
     "바인딩에 성공하면 이곳으로 돌아와 워크스페이스와 CLI 기본값 설정을 마치세요.",
   "bots.setup.guide.webhook.create.1":
-    "Webhook 모드는 서드파티 제품의 네이티브 봇이 필요하지 않습니다. 연동 시스템이 ZCode로 메시지를 POST하기만 하면 됩니다.",
+    "Webhook 모드는 서드파티 제품의 네이티브 봇이 필요하지 않습니다. 연동 시스템이 ZCodium로 메시지를 POST하기만 하면 됩니다.",
   "bots.setup.guide.webhook.create.2":
     "먼저 공유 시크릿을 설정하세요. 비동기 응답을 다시 푸시받으려면 발신 Webhook URL도 추가하세요.",
   "bots.setup.guide.webhook.create.3":
     "바인딩과 이후 컨텍스트가 같은 사람으로 확인되도록 외부 사용자마다 고정된 userId를 하나씩 유지하세요.",
   "bots.setup.guide.webhook.bind.1":
-    "ZCode의 `/api/bots/webhook` 엔드포인트로 개인 메시지 콜백을 POST하세요.",
+    "ZCodium의 `/api/bots/webhook` 엔드포인트로 개인 메시지 콜백을 POST하세요.",
   "bots.setup.guide.webhook.bind.2":
     '페이로드에는 최소한 이 botId, 고정된 userId, `chatType: "private"`가 포함되어야 하며, text는 {command}(으)로 설정해야 합니다.',
   "bots.setup.guide.webhook.bind.3":
@@ -1334,6 +1334,7 @@ const koKR: Record<string, string> = {
   "bots.channel.dingding": "DingTalk",
   "bots.channel.discord": "Discord",
   "bots.channel.wecom": "WeCom",
+  "bots.channel.astrbot": "AstrBot",
   "bots.channel.webhook": "Webhook",
   "bots.newBot.title": "새 봇",
   "bots.newBot.chooseChannel": "채널 선택",
@@ -1347,6 +1348,7 @@ const koKR: Record<string, string> = {
   "bots.newBot.providerDescription.feishu": "스캔하여 앱을 만든 다음 메시지로 바인딩합니다.",
   "bots.newBot.providerDescription.lark": "스캔하여 앱을 만든 다음 메시지로 바인딩합니다.",
   "bots.newBot.providerDescription.dingding": "DingTalk 봇 연동이 예정되어 있습니다.",
+  "bots.newBot.providerDescription.astrbot": "로컬 플러그인을 통해 AstrBot에 연결합니다.",
   "bots.newBot.providerDescription.webhook":
     "자체 시스템에서 콜백을 받고, 선택적으로 응답을 다시 푸시합니다.",
   "bots.newBot.providerDescription.discord": "Discord 봇 연동이 예정되어 있습니다.",
@@ -1402,6 +1404,9 @@ const koKR: Record<string, string> = {
   "bots.botTokenDescription.feishu": "스캔하여 앱 자격 증명을 가져옵니다.",
   "bots.botTokenDescription.lark": "스캔하여 앱 자격 증명을 가져옵니다.",
   "bots.botTokenDescription.weixin": "스캔 후 자격 증명이 저장됩니다.",
+  "bots.botTokenDescription.astrbot": "로컬 AstrBot 플러그인을 설정한 뒤 연결 코드로 연결하세요.",
+  "bots.botTokenDescription.discord": "Discord 봇 채널은 아직 사용할 수 없습니다.",
+  "bots.botTokenDescription.wecom": "WeCom 봇 채널은 아직 사용할 수 없습니다.",
   "bots.botTokenDescription.webhook": "이 Webhook 봇을 연결하는 데 사용됩니다.",
   "bots.telegramBotFatherQrAlt": "Telegram BotFather QR 코드",
   "bots.telegramBotFatherScanHint":
@@ -1413,7 +1418,7 @@ const koKR: Record<string, string> = {
   "bots.runtime.telegramLongPollingStarting": "Telegram 롱 폴링을 시작하는 중입니다.",
   "bots.runtime.telegramLongPollingStopped": "Telegram 롱 폴링이 중지되었습니다.",
   "bots.runtime.telegramLongPollingHandledElsewhere":
-    "Telegram 롱 폴링을 다른 ZCode 창에서 처리하고 있습니다.",
+    "Telegram 롱 폴링을 다른 ZCodium 창에서 처리하고 있습니다.",
   "bots.runtime.telegramTokenMissing": "Telegram 봇 자격 증명이 없습니다.",
   "bots.runtime.telegramPollingFailedRetrying":
     "Telegram 폴링에 실패했습니다. 다시 시도하는 중입니다.",
@@ -1501,14 +1506,14 @@ const koKR: Record<string, string> = {
   "bots.unbindFailed": "봇 바인딩을 해제하지 못했습니다: {error}",
   "bots.deleteFailed": "봇을 삭제하지 못했습니다: {error}",
   // Welcome / Login
-  "welcome.title": "ZCode에 오신 것을 환영합니다",
+  "welcome.title": "ZCodium에 오신 것을 환영합니다",
   "welcome.username": "사용자 이름",
   "welcome.password": "비밀번호",
   "welcome.login": "로그인",
   "welcome.loggingIn": "로그인 중...",
   "welcome.loginFailed": "로그인 실패",
-  "login.title": "ZCode에 오신 것을 환영합니다",
-  "login.description": "계정을 연결하여 ZCode 사용을 시작하세요",
+  "login.title": "ZCodium에 오신 것을 환영합니다",
+  "login.description": "계정을 연결하여 ZCodium 사용을 시작하세요",
   "login.oauth.activeProviderHint":
     "현재 활성 공급자: {provider}. 다시 로그인하면 현재 ID가 대체됩니다.",
   "login.oauth.loadingProviders": "계정 공급자 로드 중...",
@@ -2392,7 +2397,7 @@ const koKR: Record<string, string> = {
   "titleBar.menu.view.actualSize": "실제 크기",
   "titleBar.menu.view.zoomIn": "확대",
   "titleBar.menu.view.zoomOut": "축소",
-  "titleBar.menu.help.about": "ZCode 정보",
+  "titleBar.menu.help.about": "ZCodium 정보",
   "titleBar.menu.help.checkForUpdates": "업데이트 확인",
   "titleBar.menu.help.feedback": "피드백",
   "sidebar.menu.community": "커뮤니티",
@@ -2763,6 +2768,9 @@ const koKR: Record<string, string> = {
   "webRemoteControl.triggerStatus.connecting": "휴대폰 연결 중",
   "webRemoteControl.triggerStatus.connected": "휴대폰 연결됨",
   "webRemoteControl.triggerStatus.error": "원격 제어 실패",
+  "webRemoteControl.relayAuthFailed.title": "자체 호스팅 릴레이 인증 실패",
+  "webRemoteControl.relayAuthFailed.description":
+    "데스크톱과 릴레이가 동일한 사이트와 기기 키를 사용하는지 확인한 후 원격 제어를 다시 여세요.",
   "webRemoteControl.authRequired.title": "로그인 필요",
   "webRemoteControl.authRequired.description":
     "휴대폰에서 이 컴퓨터를 제어하려면 로그인하세요. 두 기기에서 같은 계정을 사용하세요.",
@@ -3682,19 +3690,20 @@ const koKR: Record<string, string> = {
   "settings.taskAutoArchiveDays.option.30": "30일 후 보관",
   "settings.dataBaseDir": "데이터 저장 경로",
   "settings.dataBaseDirDescription":
-    "앱 데이터의 루트 디렉터리입니다(기본값: 사용자 홈 디렉터리). 기존 데이터가 새 위치로 복사됩니다. .zcode/v2 접미사는 변경할 수 없습니다.",
+    "앱 데이터를 저장할 상위 폴더를 선택하세요(기본값: 사용자 홈 폴더). 데이터는 이름을 변경할 수 없는 .zcodium/v2 하위 폴더에 저장됩니다. 저장하면 앱 데이터가 복사되지만 CLI 세션 데이터베이스는 복사되지 않습니다. 변경 사항은 앱을 다시 시작하면 적용됩니다.",
   "settings.dataBaseDirPlaceholder": "기본값: 사용자 홈 디렉터리",
   "settings.dataBaseDirBrowse": "폴더 선택",
   "settings.dataBaseDirSave": "저장",
   "settings.dataBaseDirCopying": "데이터를 복사하는 중입니다. 앱을 닫지 마세요...",
   "settings.dataBaseDirCopyFailed": "데이터 복사에 실패했습니다. 경로가 변경되지 않았습니다.",
   "settings.dataBaseDirForbiddenInstallDir":
-    "Windows에서는 데이터 디렉터리를 ZCode 설치 폴더로 지정할 수 없습니다. 앱 설치 위치 밖의 폴더를 선택하세요.",
+    "Windows에서는 데이터 디렉터리를 ZCodium 설치 폴더로 지정할 수 없습니다. 앱 설치 위치 밖의 폴더를 선택하세요.",
   "settings.dataBaseDirRestartRequired":
     "데이터가 저장되었습니다. 적용하려면 앱을 다시 시작하세요.",
   "settings.locale.system": "시스템 기본값",
   "settings.locale.zh-CN": "中文简体",
   "settings.locale.en-US": "English",
+  "sidebar.settings.preferences": "환경설정",
   "sidebar.settings.systemDefault": "시스템 기본값",
   "sidebar.settings.locale.en-US": "English",
   "sidebar.settings.locale.zh-CN": "中文简体",
@@ -4134,6 +4143,10 @@ const koKR: Record<string, string> = {
   "settings.plugins.toggle.failed": "{plugin}을(를) 업데이트할 수 없습니다. 다시 시도하세요.",
   "settings.modelProviderDescription":
     "사용자 지정 모델 공급자를 관리합니다. 구성하면 채팅 중에 선택할 수 있습니다.",
+  "settings.modelProvider.connectionsTitle": "모델 연결",
+  "settings.modelProvider.loadFailed": "모델 연결을 불러오지 못했습니다.",
+  "settings.modelProvider.refreshFailed": "모델 연결을 새로 고치지 못했습니다.",
+  "settings.modelProvider.deleteFailed": "이 모델 연결을 삭제하지 못했습니다.",
   "settings.modelProvider.add": "공급자 추가",
   "settings.modelProvider.createCustomProvider": "사용자 지정 공급자 만들기",
   "settings.modelProvider.templateCreateFailed":
@@ -4823,6 +4836,7 @@ const koKR: Record<string, string> = {
     "컨텍스트 창은 양의 정수여야 합니다",
   "settings.modelProvider.modelMetadata.invalid.maxOutputTokens":
     "최대 출력 토큰은 양의 정수여야 합니다",
+  "settings.modelProvider.modelMetadata.invalid.inputFormat": "텍스트 입력 유형은 필수입니다",
   "settings.modelProvider.modelMetadata.invalid.inputModalities": "텍스트 입력 유형은 필수입니다",
   "settings.modelProvider.newProviderName": "새 공급자",
   "settings.modelProvider.modelsPlaceholder": "한 줄에 모델 이름 하나씩",
@@ -5051,6 +5065,7 @@ const koKR: Record<string, string> = {
   "settings.usage.currentStreak": "현재 연속 일수",
   "settings.usage.longestStreak": "최장 연속 일수",
   "settings.usage.cacheHitRate": "캐시 적중률",
+  "requestRecords.cacheRate": "캐시 적중률",
   "settings.usage.creditsTotal": "총 크레딧",
   "settings.usage.averageDailyCredits": "일평균 크레딧",
   "settings.usage.peakHour": "피크 시간대",
@@ -6223,6 +6238,7 @@ const koKR: Record<string, string> = {
   "chat.goalVerification.cancelled": "목표 검증이 중단되었습니다",
   "chat.goalVerification.openSummary": "요약 펼치기",
   "chat.goalBanner.label": "목표",
+  "chat.configReadRetryStatus": "요청 설정을 다시 가져오는 중… {attempt}/{maxRetries}",
   "chat.apiRetryStatus": "다시 연결 중... {attempt}/{maxRetries}",
   "chat.target.title": "목표",
   "chat.target.status.active": "진행 중",
@@ -8507,7 +8523,7 @@ const koKR: Record<string, string> = {
   "remoteSync.device.status.online": "연결됨",
   "remoteSync.empty.title": "연결된 기기가 없습니다",
   "remoteSync.empty.description":
-    "SSH, WSL 또는 Docker 기기를 연결하여 이 기기의 구성을 해당 기기의 ~/.zcode 디렉터리로 푸시하세요.",
+    "SSH, WSL 또는 Docker 기기를 연결하여 이 기기의 구성을 해당 기기의 사용자 구성 디렉터리로 푸시하세요.",
   "remoteSync.empty.connect": "원격 기기 연결",
   "remoteSync.device.neverSynced": "아직 동기화되지 않음",
   "remoteSync.device.lastSynced.today": "오늘 {time}에 동기화됨",
@@ -8572,7 +8588,7 @@ const koKR: Record<string, string> = {
   "remoteSync.blocked.compatDirectory":
     "원격 항목이 ~/.agents 호환 디렉터리에 있어 덮어쓸 수 없습니다",
   "remoteSync.blocked.externalDirectory":
-    "같은 이름의 원격 플러그인이 ~/.zcode/plugins 외부(예: 개발용 체크아웃)에 있어 업데이트할 수 없습니다",
+    "같은 이름의 원격 플러그인이 원격 사용자 플러그인 디렉터리 외부(예: 개발용 체크아웃)에 있어 업데이트할 수 없습니다",
   "remoteSync.blocked.targetCompatConfig":
     "원격 기기가 ~/.agents 호환 구성을 사용합니다. 푸시하면 해당 구성이 비활성화됩니다",
   "remoteSync.blocked.sourceRemoved": "원본이 제거되어 동기화할 수 없습니다",

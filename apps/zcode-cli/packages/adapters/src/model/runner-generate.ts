@@ -1,3 +1,4 @@
+import { openAIResponseIdFromMetadata } from "./model-execution.js";
 import type { Logger, ModelStatusSink, ModelTextResult } from "@zcode/contracts";
 import {
   ModelErrorCode,
@@ -15,6 +16,7 @@ import { createGenerateTextOptions } from "./runner-options.js";
 import { detectProviderBusinessFinishError } from "./provider-finish-business-error.js";
 import {
   normalizeReasoning,
+  normalizeRequestRecordUsage,
   orderGeneratedContent,
   normalizeSources,
   normalizeToolCalls,
@@ -127,6 +129,8 @@ export async function runGenerateText(input: {
     );
     let options: ReturnType<typeof createGenerateTextOptions> | undefined;
     let requestInvocationCompleted = false;
+    let requestRecordSucceeded = false;
+    let requestRecordUsage: ReturnType<typeof normalizeRequestRecordUsage>;
     let requestHeaders: Record<string, string> = {};
     let requestHeaderCount = 0;
 
@@ -246,6 +250,10 @@ export async function runGenerateText(input: {
         usage,
       });
       if (contextError) throw contextError;
+      if (text.length > 0 || toolCalls?.length || reasoning?.some((block) => block.text.length > 0)) {
+        // 非流式以 SDK 首次取得真实结果为准，不用网络响应头推测。
+        resolved.requestRecording?.markOutput();
+      }
       const reasoningLength = (reasoning ?? []).reduce(
         (total, block) => total + block.text.length,
         0,
@@ -282,6 +290,8 @@ export async function runGenerateText(input: {
           toolCallCount: toolCalls?.length ?? 0,
           usage,
         });
+        // 空响应已经被判定失败，避免退避期间的取消把这次出站改记为已取消。
+        void resolved.requestRecording?.finish({ ok: false });
         emptyCompletionRetryCount += 1;
         await scheduleEmptyCompletionRetry({
           abortSignal: input.request.abortSignal,
@@ -350,6 +360,9 @@ export async function runGenerateText(input: {
       const textBlocks = input.request.responseJsonSchema
         ? undefined
         : orderGeneratedContent(result, { text, reasoning, toolCalls });
+      resolved.responsesContinuation?.onResponseId(openAIResponseIdFromMetadata(result.providerMetadata));
+      requestRecordSucceeded = true;
+      if (resolved.requestRecording) requestRecordUsage = normalizeRequestRecordUsage(result.usage);
       return {
         text,
         ...(textBlocks ? { textBlocks } : {}),
@@ -603,6 +616,11 @@ export async function runGenerateText(input: {
         attempt -= 1;
       }
     } finally {
+      void resolved.requestRecording?.finish({
+        ok: requestRecordSucceeded,
+        cancelled: input.request.abortSignal?.aborted,
+        usage: requestRecordUsage,
+      });
       admission.release();
     }
   }

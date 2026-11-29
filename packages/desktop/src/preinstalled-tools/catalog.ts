@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { isZCodiumOfficialServiceHostname } from "@zcode/shared";
 import {
   resolvePreinstalledToolsCatalog,
   type PreinstalledToolConfiguration,
@@ -16,7 +17,17 @@ function resolvePreinstalledToolsCdnBaseUrls(): string[] {
     ?.split(",")
     .map((value) => value.trim())
     .filter(Boolean);
-  if (override?.length) return override;
+  if (override?.length) {
+    for (const value of override) {
+      const url = new URL(value);
+      if (
+        isZCodiumOfficialServiceHostname(url.hostname) &&
+        url.href.replace(/\/$/, "") !== PREINSTALLED_TOOLS_CDN_BASE_URL
+      )
+        throw new Error("Unsupported official preinstalled tools CDN base URL");
+    }
+    return override;
+  }
   return [PREINSTALLED_TOOLS_CDN_BASE_URL];
 }
 
@@ -43,11 +54,10 @@ export async function loadPreinstalledToolsCatalog(logger: {
     if (downloadBaseUrlsError)
       logger.error(
         `[preinstalled-tools] invalid ${PREINSTALLED_TOOLS_CDN_BASE_URL_ENV}; all tools have no target`,
-        downloadBaseUrlsError,
       );
     return tools;
-  } catch (error) {
-    logger.error("[preinstalled-tools] invalid static target configuration", error);
+  } catch {
+    logger.error("[preinstalled-tools] invalid static target configuration");
     return null;
   }
 }

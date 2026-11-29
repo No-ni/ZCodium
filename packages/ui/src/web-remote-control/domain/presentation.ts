@@ -138,6 +138,7 @@ export function isSameWebRemoteControlStatus(
 ): boolean {
   return (
     left.status === right.status &&
+    left.connectionMode === right.connectionMode &&
     left.sessionId === right.sessionId &&
     left.windowControlSessionId === right.windowControlSessionId &&
     left.deviceToken === right.deviceToken &&
@@ -153,6 +154,7 @@ export function isSameWebRemoteControlStatus(
     left.workspaceIdentity === right.workspaceIdentity &&
     left.remoteSessionId === right.remoteSessionId &&
     left.error === right.error &&
+    left.relayConfigurationIssue === right.relayConfigurationIssue &&
     left.failure?.reason === right.failure?.reason &&
     left.failure?.message === right.failure?.message
   );

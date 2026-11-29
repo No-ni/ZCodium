@@ -329,6 +329,7 @@ interface BotsServiceDeps {
   // 修复原因：desktop-attached 远端启动阶段不应抢跑 bot 轮询、runtime lock 和模型候选缓存；
   // 这些后台任务属于本地桌面 host，不属于 SSH/Docker 远端首屏连接路径。
   runStartupBackgroundTasks?: boolean;
+  astrBotProvider?: BotProviderAdapter;
 }
 
 type BotRemoteWorkspaceReconnectResult = Awaited<
@@ -847,6 +848,7 @@ export function createBotsService(
     }),
     discord: null,
     wecom: null,
+    astrbot: deps.astrBotProvider ?? null,
   };
   let service: IBotsService & {
     disposeAll(): void;
@@ -4659,6 +4661,7 @@ export function createBotsService(
     }
     if (action === "accept") {
       startTyping(auth.bot, actor, pending.taskId);
+      providers[auth.bot.provider]?.notifyTaskLifecycle?.(auth.bot, actor, "started");
       // Bugfix: AskUserQuestion 只是在回复问题，不属于命令配置成功；这里保留原问答提交文案，避免误回 /status。
       return [createCompletedElicitationOutbound(actor, pending, auth.locale, action)];
     }
@@ -5934,6 +5937,15 @@ export function createBotsService(
     ): Promise<void> => {
       try {
         await handleStreamEventImpl(event, shouldBroadcast);
+        if (event.type === "permission_request" || event.type === "elicitation_request") {
+          providers[bot.provider]?.notifyTaskLifecycle?.(bot, actor, "awaiting_input");
+        } else if (event.type === "task_complete" || event.type === "task_error") {
+          providers[bot.provider]?.notifyTaskLifecycle?.(
+            bot,
+            actor,
+            event.type === "task_error" ? "failed" : "completed",
+          );
+        }
       } finally {
         if (
           persistentPrivate &&
@@ -6031,6 +6043,7 @@ export function createBotsService(
       },
     });
     if (!context.group && !persistentPrivate) startTyping(bot, actor, context.activeTaskId);
+    providers[bot.provider]?.notifyTaskLifecycle?.(bot, actor, "started");
   }
 
   async function createSelectionReply(
@@ -9705,6 +9718,7 @@ export function createBotsService(
               },
             );
             startTyping(auth.bot, message.actor, auth.context.activeTaskId);
+            providers[auth.bot.provider]?.notifyTaskLifecycle?.(auth.bot, message.actor, "started");
             return [
               createOutbound(
                 message.actor,

@@ -13,7 +13,7 @@ export function useCodingPlanEntryGate() {
       : intl.formatMessage({
           id: status === "loading" ? "purchase.entry.loading" : "purchase.entry.retry",
         });
-  return { status, label, retry: dialog?.inventory?.retry };
+  return { status, label, retry: dialog?.inventory?.retry, hidden: dialog?.hidden };
 }
 
 /** 各入口共享同一查询状态；失败时按钮只重试，不继续执行购买动作。 */
@@ -25,6 +25,7 @@ export function CodingPlanEntryButton({
   ...props
 }: ComponentProps<typeof Button> & { bypassGate?: boolean }) {
   const gate = useCodingPlanEntryGate();
+  if (gate.hidden) return null;
   const status = bypassGate ? "ready" : gate.status;
   return (
     <Button

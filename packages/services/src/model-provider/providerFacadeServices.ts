@@ -1,6 +1,7 @@
 import type { Event } from "@zcode/rpc";
 import { ServiceChannels } from "@zcode/shared";
 import {
+  isApiKeyAccess,
   type ModelConfigObject,
   type ModelId,
   type ModelSelection,
@@ -18,6 +19,10 @@ import {
 } from "@zcode/provider";
 import { createServiceDescriptor } from "../descriptors.js";
 import type { ModelConnectivityResult } from "@zcode/shared";
+import type {
+  ProviderModelCatalogLister,
+  ProviderModelCatalogResult,
+} from "./providerModelCatalog.js";
 import { createServiceLogger } from "../logger/serviceLogger.js";
 
 export type {
@@ -64,6 +69,9 @@ export interface IProviderSettingsService {
     modelId: ModelId,
     enabled: boolean,
   ): Promise<ProviderSettingsView>;
+  listProviderModels(input: {
+    readonly providerId: ProviderId;
+  }): Promise<ProviderModelCatalogResult>;
   /** 测试已经保存并进入目标 Environment Registry 的正式 Model。 */
   testModelConnectivity(
     input: ProviderSettingsConnectivityRequest,
@@ -110,6 +118,7 @@ export function createProviderSettingsService(
   facade: ProviderSettingsFacade,
   ensureReady: () => Promise<void> = async () => {},
   testConnectivity?: ProviderSettingsConnectivityTester,
+  listCatalog?: ProviderModelCatalogLister,
 ): IProviderSettingsService {
   return {
     onDidChange: toEvent((listener) => facade.onDidChange(listener)),
@@ -164,6 +173,47 @@ export function createProviderSettingsService(
     setPersonalModelEnabled: async (providerId, modelId, enabled) => {
       await ensureReady();
       return facade.setPersonalModelEnabled(providerId, modelId, enabled);
+    },
+    listProviderModels: async ({ providerId }) => {
+      try {
+        await ensureReady();
+        await facade.waitForProviderOperations(providerId);
+        const provider = facade.getView().providers.find((item) => item.providerId === providerId);
+        if (!listCatalog || !provider) {
+          return {
+            success: false,
+            error: { code: "provider-unavailable", message: "Provider unavailable" },
+          };
+        }
+        const { access, api } = provider.effectiveConfig;
+        if (!access || !isApiKeyAccess(access)) {
+          return {
+            success: false,
+            error: { code: "unsupported-access", message: "API Key required" },
+          };
+        }
+        const baseUrl = api?.baseUrl?.trim();
+        if (!baseUrl || !api?.type) {
+          return {
+            success: false,
+            error: { code: "base-url-missing", message: "Provider endpoint required" },
+          };
+        }
+        const apiKey = access.apiKey?.trim() ?? "";
+        if (!apiKey && !(api.headers && Object.keys(api.headers).length)) {
+          return {
+            success: false,
+            error: { code: "api-key-missing", message: "API Key required" },
+          };
+        }
+        return await listCatalog({ apiType: api.type, baseUrl, apiKey, headers: api.headers });
+      } catch {
+        // 网络错误可能携带地址和凭据，RPC 只返回固定失败信息。
+        return {
+          success: false,
+          error: { code: "request-failed", message: "Catalog request failed" },
+        };
+      }
     },
     testModelConnectivity: async (input) => {
       await ensureReady();

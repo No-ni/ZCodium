@@ -1,3 +1,8 @@
+import { ListIcon } from "lucide-react";
+import { TID_WORKSPACE_REQUEST_RECORDS } from "@zcode/shared/test-ids";
+import { Button } from "@/components/ui/button.js";
+import { ControlHintTooltip } from "@/ControlHintTooltip.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { WorkspaceEditorButtonGroup } from "@/WorkspaceEditorButtonGroup.js";
 import { WorkspaceSidePaneToggleButton } from "@/WorkspaceSidePaneToggleButton.js";
 import { WorkspaceTerminalToggleButton } from "@/WorkspaceTerminalToggleButton.js";
@@ -23,6 +28,7 @@ export function WorkspaceHeaderActionSection({
   isSidePaneOpen,
   onToggleTerminal,
   onToggleSidePane,
+  onOpenRequestRecords,
   toggleSidePaneShortcutLabel,
   onSelectedEditorChange,
   simplifyForNarrowRemote = false,
@@ -30,6 +36,8 @@ export function WorkspaceHeaderActionSection({
   showWindowControls = false,
   useWindowsCaptionSpacing = false,
 }: WorkspaceHeaderActionSectionProps) {
+  const { intl } = useZCodeIntl();
+  const requestRecordsLabel = intl.formatMessage({ id: "requestRecords.title" });
   return (
     <div
       className={cn(
@@ -58,6 +66,21 @@ export function WorkspaceHeaderActionSection({
           taskId={activeTaskId}
           useWindowsCaptionSpacing={useWindowsCaptionSpacing}
         />
+      ) : null}
+      {variant === "task" && activeTaskId && onOpenRequestRecords ? (
+        <ControlHintTooltip title={requestRecordsLabel} side="bottom">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-md"
+            className="text-foreground hover:bg-hover hover:text-foreground [app-region:no-drag]"
+            aria-label={requestRecordsLabel}
+            data-testid={TID_WORKSPACE_REQUEST_RECORDS}
+            onClick={onOpenRequestRecords}
+          >
+            <ListIcon className="size-4" aria-hidden="true" />
+          </Button>
+        </ControlHintTooltip>
       ) : null}
       {!simplifyForNarrowRemote ? (
         <>

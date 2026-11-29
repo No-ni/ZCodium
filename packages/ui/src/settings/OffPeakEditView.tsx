@@ -228,6 +228,7 @@ export function OffPeakEditView({
   }, [createProjectKey, editing, localWorkspaceOptions, preferredLocalWorkspace]);
   // 闲时任务模型和 reasoning 档位只读取 Host 投影的 Built-in Config，
   // 避免 Renderer 按模型名重建第二份模型事实。
+  // 档位由渠道配置，不一定有翻译；交给共用控件翻译已知档位，其余保留原名。
   const thoughtLevelOption = useMemo<ZCodeConfigOption | null>(
     () =>
       resolveModelThoughtOption({
@@ -235,9 +236,8 @@ export function OffPeakEditView({
         providerId: offPeakProviderId,
         modelId: model,
         currentValue: thoughtLevel,
-        formatLevelName: (level) => intl.formatMessage({ id: `offPeak.thought.${level}` }),
       }),
-    [intl, model, modelSelectionView, offPeakProviderId, thoughtLevel],
+    [model, modelSelectionView, offPeakProviderId, thoughtLevel],
   );
   const effectiveThoughtLevel =
     typeof thoughtLevelOption?.currentValue === "string" &&

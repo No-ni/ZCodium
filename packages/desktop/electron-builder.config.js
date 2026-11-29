@@ -17,7 +17,7 @@ import {
 } from "./scripts/node-pty-package-assets.mjs";
 import { cleanupPackagedSourcemaps } from "./scripts/packaged-sourcemap-cleanup.mjs";
 import { pruneIncompatiblePlatformPackages } from "./scripts/packaged-platform-dependency-prune.mjs";
-import { getTargetPlatform } from "./scripts/target-platform.mjs";
+import { getDesktopBuildTargetPlatform } from "./scripts/target-platform.mjs";
 import {
   resolveDesktopArtifactSuffix,
   resolveDesktopProductIdentity,
@@ -52,7 +52,7 @@ import {
 } from "./scripts/patch-nsis-install-section.mjs";
 
 const buildMetadata = getBuildMetadata();
-const targetPlatform = getTargetPlatform();
+const targetPlatform = getDesktopBuildTargetPlatform();
 // 修复原因：Windows Chrome 导入入口已暂时隐藏，默认安装包不应继续携带、签名或校验原生 helper。
 // 代码和完整供应链保留在显式 opt-in 后，便于未来恢复而不影响当前发布流程。
 const shouldPackageWindowsBrowserImportHelper =
@@ -66,6 +66,7 @@ const nativeSearchReleasePlan = resolveNativeSearchReleasePlan({
   platform: targetPlatform.os,
   arch: targetPlatform.arch,
 });
+const requireReleaseSigning = process.env.ZCODIUM_REQUIRE_RELEASE_SIGNING === "1";
 const rawMacSigningIdentity = process.env.APPLE_SIGNING_IDENTITY || process.env.CSC_NAME;
 const macSigningIdentity =
   rawMacSigningIdentity?.replace(/^Developer ID Application:\s*/, "") ?? null;
@@ -164,20 +165,6 @@ const REQUIRED_ASAR_RUNTIME_MODULES = [
   // 自动更新链路直接崩。ms 是叶子包，显式注入即可让 debug 在 app.asar 内稳定解析。
   "ms",
 ];
-// pacman 依赖必须使用 Arch 官方仓库中的包名。electron-builder 的历史默认集合包含
-// 已移除的 libappindicator-gtk3/http-parser，且缺少 Electron 实际需要的运行库；显式
-// 维护最小运行时闭包，避免 pacman -U 无法解析依赖或启动时才暴露缺库。
-const PACMAN_RUNTIME_DEPENDENCIES = [
-  "gtk3",
-  "nss",
-  "libxss",
-  "libxtst",
-  "libnotify",
-  "alsa-lib",
-  "mesa",
-  "xdg-utils",
-];
-
 const WINDOWS_INSTALL_MANIFEST_NAME = ".zcode-install-manifest";
 
 async function writeWindowsInstallManifest(context) {
@@ -254,12 +241,12 @@ const desktopArtifactEnvSuffix = resolveDesktopArtifactSuffix(process.env);
 // Preview 是内部签名测试包。CI 明确打开 macOS 签名时若没有身份，必须在生成未签名包前失败，
 // 避免“产物存在”被误认为已经走完和生产版相同的签名链路。
 if (
-  desktopProductIdentity.flavor === "preview" &&
-  process.env.ZCODE_ENABLE_MAC_SIGN === "1" &&
-  !macSigningIdentity
+  !macSigningIdentity &&
+  (requireReleaseSigning && targetPlatform.os === "darwin" ||
+    desktopProductIdentity.flavor === "preview" && process.env.ZCODE_ENABLE_MAC_SIGN === "1")
 ) {
   throw new Error(
-    "ZCode Preview macOS packaging requires APPLE_SIGNING_IDENTITY or CSC_NAME when ZCODE_ENABLE_MAC_SIGN=1",
+    "macOS signed packaging requires APPLE_SIGNING_IDENTITY or CSC_NAME",
   );
 }
 
@@ -559,7 +546,7 @@ function assertPackagedCuaKoffi(context) {
 }
 
 function assertSignedWindowsHelper(context, relativeHelperPath) {
-  if (context.electronPlatformName !== "win32" || !shouldEnableWindowsVsign) return;
+  if (context.electronPlatformName !== "win32" || (!shouldEnableWindowsVsign && !requireReleaseSigning)) return;
   const helperPath = resolve(context.appOutDir, "resources", relativeHelperPath);
   const appExecutablePath = resolve(
     context.appOutDir,
@@ -587,9 +574,16 @@ function assertSignedWindowsHelper(context, relativeHelperPath) {
   );
 }
 
-function signWindowsHelper(context, relativeHelperPath) {
-  if (context.electronPlatformName !== "win32" || !shouldEnableWindowsVsign) return;
+async function signWindowsHelper(context, relativeHelperPath) {
+  if (context.electronPlatformName !== "win32" || (!shouldEnableWindowsVsign && !requireReleaseSigning)) return;
   const helperPath = resolve(context.appOutDir, "resources", relativeHelperPath);
+  if (!shouldEnableWindowsVsign) {
+    // 公共 runner 用本项目证书签名，不调用私有 vsigntool；extraResources 不一定进入默认签名遍历。
+    if (!(await context.packager.signIf(helperPath))) {
+      throw new Error("Could not sign a required Windows release helper");
+    }
+    return;
+  }
   runCommand("powershell.exe", [
     "-NoLogo",
     "-NoProfile",
@@ -641,21 +635,17 @@ async function writeInstallerProcessHelperDefine(context, archName) {
 /** @type {import("electron-builder").Configuration} */
 export default {
   appId: desktopProductIdentity.appId,
-  // Linux deb 打包（fpm）会校验 package metadata 中的 homepage、author.email、maintainer。
-  // CI 环境下若这些字段缺失会在产物阶段直接失败。这里统一在构建配置补齐，避免依赖外部注入。
+  ...(requireReleaseSigning ? { forceCodeSigning: true } : {}),
   extraMetadata: {
     version: buildMetadata.appVersion,
     zcodeProductFlavor: desktopProductIdentity.flavor,
-    homepage: "https://zcode.z.ai",
-    author: {
-      name: "ZCode",
-      email: "dev@zcode.z.ai",
-    },
+    homepage: "https://github.com/No-ni/ZCodium",
+    author: { name: "ZCodium" },
   },
   // macOS 签名阶段会对 Electron Framework 下每个语言包逐个 codesign。
   // 默认全量语言会产生大量 locale.pak 签名调用，显著拉长打包时长。
   // 这里仅保留当前产品必需语言，减少签名文件数并缩短 CI 总耗时。
-  // builder 按语言包文件名精确匹配：Windows/Linux 是 locales/en-US.pak，macOS 见 mac.electronLanguages。
+  // builder 按语言包文件名精确匹配：Windows 是 locales/en-US.pak，macOS 见 mac.electronLanguages。
   electronLanguages: ["en-US", "zh-CN"],
   // builder 的依赖树推导不稳定；显式读取 package.json，避免开发与安装包版本分叉。
   electronVersion: desktopElectronVersion,
@@ -793,11 +783,11 @@ export default {
         context,
         actualWindowsTarget?.arch ?? targetPlatform.arch,
       );
-      signWindowsHelper(context, "tools/runtime-host/zcode-runtime-host.exe");
-      signWindowsHelper(context, "tools/runtime-host/zcode-installer-process-helper.exe");
+      await signWindowsHelper(context, "tools/runtime-host/zcode-runtime-host.exe");
+      await signWindowsHelper(context, "tools/runtime-host/zcode-installer-process-helper.exe");
     }
     if (shouldPackageWindowsBrowserImportHelper) {
-      runTimedSync("afterPack:signWindowsBrowserImportHelper", () =>
+      await runTimedAsync("afterPack:signWindowsBrowserImportHelper", () =>
         signWindowsHelper(context, BROWSER_IMPORT_HELPER),
       );
     }
@@ -807,7 +797,7 @@ export default {
       if (!existsSync(shimPath)) {
         throw new Error(`Preinstalled entry shim is missing in the packaged app: ${shimPath}`);
       }
-      runTimedSync("afterPack:signPreinstalledEntryShim", () =>
+      await runTimedAsync("afterPack:signPreinstalledEntryShim", () =>
         signWindowsHelper(context, PREINSTALLED_ENTRY_SHIM),
       );
     }
@@ -884,15 +874,6 @@ export default {
       from: "build/icon.png",
       to: "icon.png",
     },
-    ...(targetPlatform.os === "linux"
-      ? [
-          {
-            // AppImage 用户级 hicolor 图标安装使用真实 512x512 资源，避免目录标称尺寸和 PNG IHDR 不一致。
-            from: "build/icons/512x512.png",
-            to: "icon_512x512.png",
-          },
-        ]
-      : []),
     {
       // Windows 独立图标：开发态和打包态都统一走同一套任务栏/窗口图标资源。
       from: "build/icon_windows.png",
@@ -973,7 +954,7 @@ export default {
   ],
   mac: {
     minimumSystemVersion: "13.0.0",
-    target: ["dmg", "zip"],
+    target: ["dmg"],
     category: "public.app-category.developer-tools",
     artifactName: buildDesktopArtifactName("mac"),
     // macOS 语言包是 en.lproj / zh_CN.lproj，沿用顶层 "en-US" 会一个都匹配不上被全部删掉，
@@ -1010,8 +991,11 @@ export default {
     // electron-builder 若再次签名嵌套 Helper 会改变 CDHash，使最终用户包中的 staple 失效。
     signIgnore: [
       "[/\\\\]Contents[/\\\\]Resources[/\\\\]cua-helper([/\\\\]|$)",
-      "[/\\\\]Contents[/\\\\]Resources[/\\\\]glm([/\\\\]|$)",
-      "[/\\\\]Contents[/\\\\]Resources[/\\\\]tools([/\\\\]|$)",
+      // 公开构建不依赖上游的预签名流程；由同一次发布签名覆盖运行时 Mach-O。
+      ...(requireReleaseSigning ? [] : [
+        "[/\\\\]Contents[/\\\\]Resources[/\\\\]glm([/\\\\]|$)",
+        "[/\\\\]Contents[/\\\\]Resources[/\\\\]tools([/\\\\]|$)",
+      ]),
     ],
   },
   win: {
@@ -1031,42 +1015,8 @@ export default {
         }
       : {}),
   },
-  linux: {
-    target: ["AppImage", "deb", "rpm", "pacman"],
-    artifactName: buildDesktopArtifactName("linux"),
-    // desktop 包名是 scoped package（@zcode/desktop），electron-builder 默认会把
-    // Linux executable/Icon 推成 @zcodedesktop。部分桌面环境无法按这个 icon name 命中
-    // hicolor 图标，最终回退成系统齿轮。这里固定成稳定的小写名称，让 Icon=zcode
-    // 与 /usr/share/icons/hicolor/*/apps/zcode.png 保持一致。
-    executableName: desktopProductIdentity.linuxExecutableName,
-    category: "Development",
-    maintainer: "ZCode <dev@zcode.z.ai>",
-  },
-  deb: {
-    // 生产版与 Preview 必须是两个 dpkg package；只改可执行名仍会让安装器把另一版本当成升级替换。
-    packageName: desktopProductIdentity.linuxPackageName,
-  },
-  pacman: {
-    // 与 deb/rpm 保持相同的 flavor 隔离，避免 Preview/Production 被 pacman 当作同一包覆盖。
-    packageName: desktopProductIdentity.linuxPackageName,
-    // 显式列出 Arch 官方仓库可解析的 Electron 运行时依赖，替换 electron-builder
-    // 陈旧默认集合，避免安装阶段因已移除包名直接失败。
-    depends: PACMAN_RUNTIME_DEPENDENCIES,
-    // Electron Builder 默认把 pacman target 命名为 .pacman；Arch 原生包的标准扩展名是 .pkg.tar.zst。
-    artifactName: buildDesktopArtifactName("linux", "pkg.tar.zst"),
-  },
-  rpm: {
-    // 与 deb 同一约束：生产版与 Preview 必须是两个独立 rpm 包，否则 dnf 会把另一 flavor 当成升级替换。
-    // rpm 面向 RHEL 8+（glibc 2.28）分发；整包 glibc 下限由 node-pty prebuild 与 bfs/ugrep 抬到 2.28，
-    // Electron 41 主二进制只引用到 2.25，不会更高。fpm 产 rpm 需要构建机提供 rpmbuild 与 xz。
-    packageName: desktopProductIdentity.linuxPackageName,
-    // electron-builder 的 rpm 默认 Requires（gtk3/nss/libXtst 等）不包含 Electron ELF 实际
-    // DT_NEEDED 的 mesa-libgbm 与 alsa-lib；rockylinux:8 最小化容器实测装完后启动报
-    // libgbm.so.1 缺失。这里用 fpm 追加 -d（在默认 Requires 之后累积），不能用 depends——
-    // depends 会整组替换默认 Requires 集。
-    fpm: ["-d", "mesa-libgbm", "-d", "alsa-lib"],
-  },
   dmg: {
+    ...(requireReleaseSigning ? { sign: true } : {}),
     // 当前安装包携带的运行时资源（尤其 agent node_modules）体积已超过默认 DMG 估算值。
     // 之前依赖自动容量时，生成的 DMG 挂载卷只有约 1.9Gi，复制 .app 过程中会因为空间耗尽
     // 丢失 Electron Framework 主二进制，安装后启动直接报 DYLD Library missing。

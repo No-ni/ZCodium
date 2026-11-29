@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import {
   TID_TASK_SETTINGS_BUTTON,
   TID_SETTINGS_SECTION_NAV,
@@ -58,7 +59,7 @@ async function startWorkspaceDraft() {
 async function seedDisabledPlugin() {
   const { homeDir, workspace } = getE2EAppDataPaths();
   const paths = [
-    join(homeDir, ".zcode", "cli", "config.json"),
+    join(resolveE2EStorageRoot(homeDir), "cli", "config.json"),
     join(workspace, ".zcode", "config.json"),
     join(homeDir, "other-workspace", ".zcode", "config.json"),
   ];

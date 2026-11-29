@@ -52,7 +52,7 @@ import {
   logMediaCapabilityProjection,
   truncateCompactSummaryRequestEntriesAfterPromptTooLong,
   projectCompactMediaForRetry,
-  projectMessagesForModelMediaPolicy,
+  projectMessagesForAuxiliaryModelMediaPolicy,
   logCompactMediaRetryProjection,
   readApprovedPlanFileReferenceEntry,
   replaceReadFileStateAfterCompact,
@@ -352,9 +352,11 @@ async function compactActiveConversationImpl(
         const requestMessages = prepared.request.messages;
         // Compact 曾只执行 capability projection，漏掉普通 turn 共用的聚合
         // 媒体预算；统一走模型媒体策略，避免 summary 请求绕过全局请求上限。
-        const mediaPolicyProjection = projectMessagesForModelMediaPolicy(
+        const mediaPolicyProjection = await projectMessagesForAuxiliaryModelMediaPolicy(
           requestMessages,
           compactModel.properties.inputFormat,
+          this,
+          options.abortSignal,
         );
         logMediaCapabilityProjection(
           this.logger,

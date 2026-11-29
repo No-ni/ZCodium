@@ -258,6 +258,8 @@ export const TID_SSH_CANCEL_BUTTON = "ssh-cancel-button";
 // Sidebar
 /** 侧边栏容器 */
 export const TID_SIDEBAR = "sidebar";
+export const TID_SIDEBAR_PREFERENCES_TRIGGER = "sidebar-preferences-trigger";
+export const TID_SIDEBAR_USAGE_BUTTON = "sidebar-usage-button";
 /** 项目视图里的对话二级分区 */
 export const TID_CONVERSATION_SECTION = "conversation-section";
 /** 项目视图里的项目二级分区 */
@@ -557,6 +559,7 @@ export const TID_MODEL_PROVIDER_MODEL_INPUT = "model-provider-model-input";
 /** 模型供应商模型删除按钮（动态后缀为模型行号） */
 export const TID_MODEL_PROVIDER_MODEL_DELETE_BUTTON = "model-provider-model-delete-button";
 /** 模型供应商添加模型按钮 */
+export const TID_MODEL_PROVIDER_FETCH_MODELS_BUTTON = "model-provider-fetch-models-button";
 export const TID_MODEL_PROVIDER_ADD_MODEL_BUTTON = "model-provider-add-model-button";
 
 // Chat Toolbar
@@ -595,6 +598,7 @@ export const TID_WORKSPACE_PATH = "workspace-path";
 /** 工作区 Header 更多菜单按钮 */
 export const TID_WORKSPACE_MORE_BUTTON = "workspace-more-button";
 /** 右上角问号帮助菜单触发按钮 */
+export const TID_WORKSPACE_REQUEST_RECORDS = "workspace-request-records";
 export const TID_WORKSPACE_HELP_MENU_TRIGGER = "workspace-help-menu-trigger";
 /** 问号帮助菜单里的「资源管理器」项（仅桌面端） */
 export const TID_WORKSPACE_HELP_MENU_RESOURCE_MANAGER = "workspace-help-menu-resource-manager";

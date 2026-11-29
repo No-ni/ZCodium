@@ -1,5 +1,5 @@
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { readdir, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -126,7 +126,7 @@ describe("定时任务立即运行：会话归属不符提示 E2E", () => {
 });
 
 function tasksDatabasePath(): string {
-  return join(homedir(), ".zcode", "v2", "tasks-index.sqlite");
+  return join(resolveE2EStorageRoot(), "v2", "tasks-index.sqlite");
 }
 
 function bindAutomationToForeignHostTask(title: string, taskId: string): void {

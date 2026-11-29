@@ -29,7 +29,7 @@ export function readAssignedCredentialsFile(
 }
 
 interface ServerCredentialFileOptions {
-  /** 与本机 Desktop 共用的 `<dataBaseDir>/.zcode/v2/credentials.json`。 */
+  /** 与本机 Desktop 共用的 `<dataBaseDir>/.zcodium/v2/credentials.json`。 */
   sharedFilePath: string;
   /** Server 自有凭据文件；其所在目录存在即表示已改用自有库，且其中的密钥已就绪。 */
   serverFilePath: string;
@@ -98,7 +98,7 @@ async function publishServerCredentialDir(serverDir: string): Promise<void> {
  * Desktop 发起的准备命令：判定 Server 使用的凭据文件并准备其密钥，返回该文件。
  *
  * Bug 原因（ZCT-2120452663971209216）：Source Server 与同机 Desktop 共用
- * `~/.zcode/v2/credentials.json`。Desktop 先把它固定为 OS 来源后，Server 进程拿不到 Desktop 的
+ * `~/.zcodium/v2/credentials.json`。Desktop 先把它固定为 OS 来源后，Server 进程拿不到 Desktop 的
  * 系统密钥：旧 Supervisor 下的候选 Core 按兼容规则拒绝已有 v2，在线更新必然失败并回滚；新
  * Supervisor 下的 Core 只能从 SSH/后台进程访问 Desktop 创建的系统库条目，同样不可用。
  * 修复：共享库已固定为 OS 来源时，Server 改用自有目录中的凭据文件与 credential-secret，

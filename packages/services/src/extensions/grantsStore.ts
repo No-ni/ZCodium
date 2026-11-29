@@ -21,7 +21,7 @@ import { z } from "zod";
 import type { ServiceLogger } from "#src/logger/serviceLogger.js";
 
 // 授权记录（docs/plugins/extension-host.md §17.7）：唯一 owner 是本服务，文件
-// `~/.zcode/v2/extensions/grants.json`。没有记录就拒绝。卸载删除记录，禁用不删。
+// `<dataBaseDir>/.zcodium/v2/extensions/grants.json`。没有记录就拒绝。卸载删除记录，禁用不删。
 //
 //   grants.json（记录）⊕ 静态表（清单声明的档位与版本）──► 生效档位 + 整份授权状态（带 rev）
 //

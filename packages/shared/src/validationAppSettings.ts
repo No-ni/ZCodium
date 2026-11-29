@@ -1,3 +1,5 @@
+import { modelImagePolicySchema } from "./zcode-media-policy.js";
+import { summaryModelPreferencesShape } from "./model-selection.js";
 /* oxlint-disable eslint(max-lines) -- AppSettings schema 聚合历史迁移、默认值和 patch 校验，拆分会削弱设置迁移的单一入口。 */
 import { z } from "zod";
 import {
@@ -79,6 +81,7 @@ const enabledBuiltinAgentCliProvidersSchema = z
 const providerFamilyDomainSchema = z.enum(["zai", "bigmodel"]);
 
 export const postUpdateReleaseNotesPayloadSchema = z.object({
+  source: z.literal("github").optional(),
   version: nonEmptyStringSchema,
   title: nonEmptyStringSchema,
   markdown: nonEmptyStringSchema,
@@ -589,6 +592,8 @@ const appSettingsObjectSchema = z.object({
   onboardingOccupation: appSettingsOccupationSchema.nullish(),
   proactiveSuggestionsEnabled: z.boolean().optional(),
   memoryEnabled: z.boolean().default(false),
+  ...summaryModelPreferencesShape,
+  modelImagePolicy: modelImagePolicySchema.optional(),
   // 手改出的非法值（空串、超长）按未设置处理，不能让这一项把整份设置读坏。
   replyLanguage: replyLanguageSchema.optional().catch(undefined),
   lastWorkspaceSession: z.array(appWorkspaceSessionEntrySchema).default([]),
@@ -709,6 +714,8 @@ export const appSettingsPatchSchema = z.object({
     .nullish(),
   proactiveSuggestionsEnabled: z.boolean().optional(),
   memoryEnabled: z.boolean().optional(),
+  ...summaryModelPreferencesShape,
+  modelImagePolicy: modelImagePolicySchema.optional(),
   replyLanguage: replyLanguageSchema.optional(),
   lastWorkspaceSession: z.array(appWorkspaceSessionEntrySchema).optional(),
   lastActiveWorkspace: appWorkspaceSessionEntrySchema.nullable().optional(),

@@ -149,10 +149,10 @@ P0 对未知字段不报错，但写入 diagnostics，避免未来字段被静�
 P0 默认 roots：
 
 1. configured extra roots：`skills.roots[]`，按配置顺序优先。
-2. project native：从 cwd 开始逐级向上到 worktree root 的 `<dir>/.zcode/skills/*/SKILL.md`。
+2. project native：从 cwd 开始逐级向上到 worktree root 的 `<dir>/.zcodium/skills/*/SKILL.md`。
 3. project agent-compatible：从 cwd 开始逐级向上到 worktree root 的 `<dir>/.agents/skills/*/SKILL.md`。
 4. project Claude-compatible：从 cwd 开始逐级向上到 worktree root 的 `<dir>/.claude/skills/*/SKILL.md`。
-5. user native：`~/.zcode/skills/*/SKILL.md`
+5. user native：`~/.zcodium/skills/*/SKILL.md`
 6. user agent-compatible：`~/.agents/skills/*/SKILL.md`
 7. user Claude-compatible：`~/.claude/skills/*/SKILL.md`
 
@@ -166,7 +166,7 @@ Project discovery 使用 nearest-first 语义：先检查当前 working director
   插件：不进市场目录、没有启停开关、不能卸载、不出现在 Settings 与 `$` 引用面板
   （`skills/referenceCatalog` 过滤 `bundled`）。开发态/桌面态/ZCode Server 发行包沿官方插件同款
   候选目录在入口旁原地读取（Server 发行包 stage 在 `runtime/packages/bundled-skills`）；SEA
-  按内容 hash 一次性解压到 `~/.zcode/cli/bundled-skills/<hash>/`。包内每个
+  按内容 hash 一次性解压到 `~/.zcodium/cli/bundled-skills/<hash>/`。包内每个
   文件都是必需资产，缺一拒绝整包并告警。首个成员是 `dynamic-workflows`
   （`docs/dynamic-workflow/authoring.md`）。
 - plugin-provided skill roots。

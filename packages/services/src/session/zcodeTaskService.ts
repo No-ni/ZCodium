@@ -5,6 +5,7 @@ import type {
 } from "@zcode/shared/zcode-protocol-v4";
 /* eslint-disable max-lines -- ZCode task wrapper service 接口集中承载 app/runtime API，拆散会让替换阶段更难追踪。 */
 import type { Event } from "@zcode/rpc";
+import type { ModelRequestRecordCursor, ModelRequestRecordPage } from "@zcode/shared/model-request-records";
 import { ServiceChannels } from "@zcode/shared";
 import type { CommandAck, CommandPayloadMap } from "@zcode/shared/zcode-protocol-v4";
 import { createServiceDescriptor } from "#src/descriptors.js";
@@ -655,6 +656,12 @@ export interface IZCodeTaskService {
     /** 最多返回的调用条数（按时间倒序保留最近 N 条），默认 200。 */
     limit?: number;
   }): Promise<ZCodeModelTrajectory>;
+
+  /** 只读当前 Host 所属 CLI 数据根下的单会话出站元数据。 */
+  getModelRequestRecords(params: {
+    taskId: string;
+    before?: ModelRequestRecordCursor;
+  }): Promise<ModelRequestRecordPage>;
 
   /** 从 agent usage 数据库读取某个 task/session 的累计模型 token 用量。 */
   getTaskTokenUsage(params: {

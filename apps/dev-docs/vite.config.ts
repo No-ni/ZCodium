@@ -8,7 +8,14 @@ import { parse as parseYaml } from "yaml";
 import { normalizeFeatureBoundaryGraph } from "./src/data/featureBoundaryGraphSource.js";
 
 const STDIO_TRAFFIC_API_PATH = "/api/dev/stdio-traffic";
-const STDIO_TRAFFIC_LOG_DIR = join(homedir(), ".zcode", "v2", "dev", "stdio-traffic");
+// 与独立运行的 stdio tap 同样从显式数据根或自有 home 根读取。
+const STDIO_TRAFFIC_LOG_DIR = join(
+  process.env.ZCODE_DATA_BASE_DIR?.trim() || homedir(),
+  ".zcodium",
+  "v2",
+  "dev",
+  "stdio-traffic",
+);
 const MAX_TAIL_BYTES = 2 * 1024 * 1024;
 const DEFAULT_RECORD_LIMIT = 300;
 const FEATURE_BOUNDARY_GRAPH_MODULE_ID = "virtual:zcode-feature-boundary-graph";

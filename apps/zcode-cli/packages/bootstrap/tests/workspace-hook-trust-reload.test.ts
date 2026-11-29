@@ -92,7 +92,7 @@ describe("createWorkspaceHookRuntimeSecurity reloadTrust", () => {
     const { homeDir, storePath } = await tempHome();
     // userConfigPath 指向临时 home 下的空配置：readUserConfig 找不到文件时按空配置处理，
     // store 路径 = <homeDir>/.zcode/security/workspace-hook-trust-v1.json。
-    const userConfigPath = join(homeDir, ".zcode", "cli", "config.json");
+    const userConfigPath = join(homeDir, ".zcodium", "cli", "config.json");
 
     const emitted: Array<{ pendingCount: number }> = [];
     const security = createWorkspaceHookRuntimeSecurity({
@@ -170,7 +170,7 @@ describe("createWorkspaceHookRuntimeSecurity reloadTrust", () => {
       runtimeRoot: { enabled: true },
       sessionId: "sess_test",
       snapshot: snapshot(),
-      userConfigPath: join(homeDir, ".zcode", "cli", "config.json"),
+      userConfigPath: join(homeDir, ".zcodium", "cli", "config.json"),
       workspaceHookTrustEnabled: true,
       workspaceKey,
       workingDirectory: "/workspace",
@@ -199,7 +199,7 @@ describe("createWorkspaceHookRuntimeSecurity reloadTrust", () => {
       sessionId: "sess_test",
       // create-app 由同一 resolver 从执行目录得到 snapshot identity。
       snapshot: snapshot(workspaceKey),
-      userConfigPath: join(homeDir, ".zcode", "cli", "config.json"),
+      userConfigPath: join(homeDir, ".zcodium", "cli", "config.json"),
       workspaceHookTrustEnabled: true,
       workspaceKey,
       workingDirectory: "/workspace/repo",
@@ -249,7 +249,7 @@ describe("createWorkspaceHookRuntimeSecurity reloadTrust", () => {
       runtimeRoot: { enabled: true },
       sessionId: "sess_test",
       snapshot: snapshot(),
-      userConfigPath: join(homeDir, ".zcode", "cli", "config.json"),
+      userConfigPath: join(homeDir, ".zcodium", "cli", "config.json"),
       workspaceHookTrustEnabled: false,
       workingDirectory: "/workspace",
     });

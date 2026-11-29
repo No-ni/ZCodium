@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { resolveE2EStorageRoot } from "./e2e-runtime-paths.js";
 
 export const PROJECT_UPGRADE_ORDER_SPEC = "conversation-session-project-upgrade-order.test.ts";
 export const SAVED_PROJECT_NAMES = ["z-saved", "b-saved", "empty-saved"];
@@ -83,7 +84,7 @@ export async function seedProjectUpgradeOrderFixture(home: string, settingsFile:
     }),
   );
   // node:sqlite 仅有同步连接；此时 app/Host 尚未启动，数据库没有并发写者。
-  const db = new DatabaseSync(join(home, ".zcode", "v2", "tasks-index.sqlite"));
+  const db = new DatabaseSync(join(resolveE2EStorageRoot(home), "v2", "tasks-index.sqlite"));
   try {
     db.exec(`CREATE TABLE tasks (
       workspace_key TEXT NOT NULL, workspace_path TEXT NOT NULL, workspace_identity TEXT,

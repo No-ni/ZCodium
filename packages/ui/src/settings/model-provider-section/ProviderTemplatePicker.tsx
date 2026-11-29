@@ -27,7 +27,7 @@ export function ProviderTemplatePicker({
   creating,
 }: {
   templates: ProviderSettingsView["providerTemplates"];
-  onBack: () => void;
+  onBack?: () => void;
   onCreateFromTemplate: ProviderTemplateCreate;
   onCreateCustom: CustomProviderCreate;
   creating: boolean;
@@ -36,12 +36,6 @@ export function ProviderTemplatePicker({
   const { dismissFeedback, showFeedback } = useProviderDetailFeedback();
   const customLabel = intl.formatMessage({ id: "settings.modelProvider.newProviderName" });
   const groups = [
-    {
-      id: "zhipu",
-      templates: OFFICIAL_PROVIDER_TEMPLATE_IDS.flatMap((id) =>
-        templates.filter((template) => template.templateId === id),
-      ),
-    },
     {
       id: "other",
       templates: templates.filter(
@@ -73,16 +67,18 @@ export function ProviderTemplatePicker({
   return (
     <section className="space-y-5" data-testid={TID_MODEL_PROVIDER_TEMPLATE_PICKER}>
       <div className="flex items-center gap-3">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          data-testid={TID_MODEL_PROVIDER_TEMPLATE_BACK_BUTTON}
-          aria-label={intl.formatMessage({ id: "settings.modelProvider.templatePickerBack" })}
-          onClick={onBack}
-        >
-          <ArrowLeftIcon className="size-4" aria-hidden="true" />
-        </Button>
+        {onBack ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-testid={TID_MODEL_PROVIDER_TEMPLATE_BACK_BUTTON}
+            aria-label={intl.formatMessage({ id: "settings.modelProvider.templatePickerBack" })}
+            onClick={onBack}
+          >
+            <ArrowLeftIcon className="size-4" aria-hidden="true" />
+          </Button>
+        ) : null}
         <h2 className="text-ui-lg font-semibold text-foreground">
           {intl.formatMessage({ id: "settings.modelProvider.templatePickerTitle" })}
         </h2>
@@ -95,7 +91,7 @@ export function ProviderTemplatePicker({
               {intl.formatMessage({ id: `settings.modelProvider.templateGroup.${group.id}` })}
             </h3>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {group.id === "other" ? (
+              {
                 <ProviderTemplateCard
                   label={intl.formatMessage({ id: "settings.modelProvider.createCustomProvider" })}
                   disabled={creating}
@@ -107,7 +103,7 @@ export function ProviderTemplatePicker({
                   }
                   onClick={() => void createWithFeedback(() => onCreateCustom(customLabel))}
                 />
-              ) : null}
+              }
               {group.templates.map((template) => {
                 const label = resolveProviderTemplateName(
                   template.templateId,

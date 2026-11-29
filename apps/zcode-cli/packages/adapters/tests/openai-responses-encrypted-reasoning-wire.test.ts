@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createModelId,
   createModelProviderId,
+  runWithModelInvocationContext,
+  type Model,
   type ModelEvent,
   type ModelInputMessage,
 } from "@zcode/contracts";
@@ -14,6 +16,7 @@ import {
   parseZCodeBuiltinModelConfigRules,
 } from "@zcode/provider";
 import { AiSdkModelAdapter } from "../src/model/runner.js";
+import { runWithResponsesContinuation } from "../../core/src/runtime/responses-continuation/index.js";
 
 // gpt-6.1-terra 不在 AI SDK 的推理模型名单里，SDK 不会自动补 include；用它证明 include 由 zcode 显式发送。
 const MODEL_ID = "gpt-6.1-terra";
@@ -301,7 +304,14 @@ describe("OpenAI Responses 加密推理回传", () => {
   });
 });
 
-async function createModel(options: { reasoningMap?: string } = {}) {
+async function createModel(options: {
+  reasoningMap?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  responsesStateful?: boolean;
+  maxAttempts?: number;
+} = {}) {
+  const baseUrl = options.baseUrl ?? BASE_URL;
   const release = JSON.parse(
     await readFile(
       new URL("../../../../../config/provider/zcode-builtin.json", import.meta.url),
@@ -313,7 +323,7 @@ async function createModel(options: { reasoningMap?: string } = {}) {
     templateId: "openai",
     modelId: MODEL_ID,
     apiType: "openai-responses",
-    baseUrl: BASE_URL,
+    baseUrl,
   });
   // 用个人覆盖的方式改映射，和用户给非推理模型改配置的路径一致。
   const config =
@@ -326,12 +336,15 @@ async function createModel(options: { reasoningMap?: string } = {}) {
   const providerConfig = createRegistryProviderConfig(
     parseProviderConfig({
       group: "standard-personal",
-      access: { type: "api-key", apiKey: "fixture" },
-      api: { type: "openai-responses", baseUrl: BASE_URL },
+      access: { type: "api-key", apiKey: options.apiKey ?? "fixture" },
+      api: { type: "openai-responses", baseUrl, responsesStateful: options.responsesStateful },
     }),
   );
   if (!modelConfig.ok || !providerConfig.ok) throw new Error("incomplete fixture");
-  return new AiSdkModelAdapter({ env: {}, retry: { maxAttempts: 1 } }).createModel({
+  return new AiSdkModelAdapter({
+    env: {},
+    retry: { maxAttempts: options.maxAttempts ?? 1 },
+  }).createModel({
     providerId: createModelProviderId(PROVIDER_ID),
     modelId: createModelId(MODEL_ID),
     providerConfig: providerConfig.config,
@@ -483,3 +496,256 @@ function sseResponse(frames: Array<Record<string, unknown>>): Response {
   const body = frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join("");
   return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
+
+const officialBase = "https://api.openai.com/v1";
+const fixtureSession = "sess_fixture_responses";
+const seed: ModelInputMessage = { role: "user", content: [{
+  type: "image", dataUrl: "data:image/png;base64,YWJjZA==", mediaType: "image/png",
+}, { type: "text", text: "first" }] };
+const answer: ModelInputMessage = { role: "assistant", content: "done" };
+const nextQuestion: ModelInputMessage = { role: "user", content: "follow-up" };
+
+function invoke(
+  owner: Parameters<typeof runWithResponsesContinuation>[0],
+  model: Model,
+  messages: ModelInputMessage[],
+  stream = false,
+  session = fixtureSession,
+  abortSignal?: AbortSignal,
+) {
+  return runWithResponsesContinuation(owner, {
+    model, messages, abortSignal, latestRealUserMessageIndex: messages.length - 1,
+  } as Parameters<typeof runWithResponsesContinuation>[1], (request, responsesContinuation) =>
+    runWithModelInvocationContext({ responsesContinuation, metadata: { sessionId: session } }, async () => {
+      const modelRequest = { messages: request.messages, tools: [READ_TOOL], abortSignal };
+      if (!stream) return model.generateText(modelRequest);
+      let text = "";
+      let finishReason = "unknown";
+      const toolCalls = [];
+      for await (const event of model.streamText(modelRequest)) {
+        if (event.type === "text_delta") text += event.text;
+        if (event.type === "tool_call") toolCalls.push(event.toolCall);
+        if (event.type === "finish") finishReason = event.finishReason;
+        if (event.type === "error") throw new Error("synthetic stream error");
+      }
+      return { text, finishReason, toolCalls, usage: {} };
+    }),
+  );
+}
+
+function fakeOwner() { return {} as Parameters<typeof runWithResponsesContinuation>[0]; }
+
+function jsonWithId(id: string) {
+  return async () => Response.json({ ...await jsonResponse().json(), id });
+}
+
+function mockResponses(responses: Array<() => Response | Promise<Response>>) {
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    const reply = responses.shift();
+    if (!reply) throw new Error("Unexpected fixture request");
+    return reply();
+  }));
+  return bodies;
+}
+
+describe("official Responses continuation wire policy", () => {
+  it("uses the returned streaming response ID and sends only the new turn, without re-uploading its old image", async () => {
+    const bodies = mockResponses([() => sseResponse(textFrames()), jsonWithId("resp_later")]);
+    const model = await createModel({ baseUrl: officialBase });
+    const owner = fakeOwner();
+    await invoke(owner, model, [seed], true);
+    await invoke(owner, model, [seed, answer, nextQuestion]);
+    expect(bodies[0]).toMatchObject({ store: true, prompt_cache_key: expect.any(String) });
+    expect(bodies[0]).not.toHaveProperty("previous_response_id");
+    expect(JSON.stringify(bodies[0]?.input)).toContain("input_image");
+    expect(bodies[1]).toMatchObject({ store: true, previous_response_id: "resp_3", prompt_cache_key: bodies[0]?.prompt_cache_key });
+    expect(bodies[1]?.input).toEqual([{ role: "user", content: [{ type: "input_text", text: "follow-up" }] }]);
+  });
+
+  it("continues across a tool step, sending only the current tool image and call ID", async () => {
+    const bodies = mockResponses([() => sseResponse(reasoningAndToolCallFrames()), jsonWithId("resp_from_tool")]);
+    const owner = fakeOwner();
+    const model = await createModel({ baseUrl: officialBase });
+    const first = await invoke(owner, model, [seed], true);
+    expect(first.toolCalls).toHaveLength(1);
+    const toolCall = first.toolCalls![0]!;
+    const toolMedia = "data:image/png;base64,QUJD";
+    await invoke(owner, model, [seed,
+      { role: "assistant", content: [], toolCalls: first.toolCalls },
+      { role: "tool", content: [{ type: "image", mediaType: "image/png", dataUrl: toolMedia }], toolCallId: toolCall.id, toolName: toolCall.name },
+    ]);
+    expect(bodies[1]).toMatchObject({ previous_response_id: "resp_1" });
+    expect(bodies[1]?.input).toEqual([{
+      type: "function_call_output", call_id: toolCall.id,
+      output: [expect.objectContaining({ type: "input_image", image_url: toolMedia })],
+    }]);
+  });
+
+  it("rebuilds when the canonical prefix changes even if a valid ID was received", async () => {
+    const bodies = mockResponses([jsonWithId("resp_original"), jsonWithId("resp_new_chain")]);
+    const owner = fakeOwner();
+    const model = await createModel({ baseUrl: officialBase });
+    await invoke(owner, model, [seed]);
+    await invoke(owner, model, [{ role: "user", content: "edited" }, answer, nextQuestion]);
+    expect(bodies[1]).not.toHaveProperty("previous_response_id");
+    expect(JSON.stringify(bodies[1]?.input)).toContain("edited");
+  });
+
+  it("recovers only when the server explicitly rejects the previous ID and only retries once", async () => {
+    const bodies = mockResponses([
+      jsonWithId("resp_initial"),
+      () => Response.json({ error: { code: "previous_response_not_found", message: "fixture" } }, { status: 404 }),
+      jsonWithId("resp_rebuilt"),
+      () => Response.json({ error: { code: "invalid_model", message: "fixture" } }, { status: 400 }),
+    ]);
+    const owner = fakeOwner();
+    const model = await createModel({ baseUrl: officialBase });
+    await invoke(owner, model, [seed]);
+    await invoke(owner, model, [seed, answer, nextQuestion]);
+    expect(bodies[1]).toMatchObject({ previous_response_id: "resp_initial" });
+    expect(bodies[2]).not.toHaveProperty("previous_response_id");
+    expect(JSON.stringify(bodies[2]?.input)).toContain("input_image");
+    expect(bodies[1]?.prompt_cache_key).toBe(bodies[2]?.prompt_cache_key);
+    const history = [seed, answer, nextQuestion, answer, { role: "user", content: "again" }] satisfies ModelInputMessage[];
+    await expect(invoke(owner, model, history)).rejects.toBeDefined();
+    expect(bodies).toHaveLength(4);
+    expect(bodies[3]).toMatchObject({ previous_response_id: "resp_rebuilt" });
+  });
+
+  const previousResponseError = {
+    type: "invalid_request_error",
+    code: "previous_response_not_found",
+    param: "previous_response_id",
+    message: "fixture",
+  };
+
+  it.each([
+    ["HTTP 404", () => Response.json({ error: previousResponseError }, { status: 404 })],
+    ["SSE error", () => sseResponse([
+      { type: "error", sequence_number: 0, error: previousResponseError },
+    ])],
+    ["flat SSE error", () => sseResponse([
+      { ...previousResponseError, type: "error" },
+    ])],
+    ["SSE response.failed", () => sseResponse([
+      textFrames()[0]!,
+      { type: "response.failed", response: { error: previousResponseError } },
+    ])],
+  ] as const)("rebuilds a streaming request after a pre-output %s rejects the previous ID", async (_type, rejection) => {
+    const bodies = mockResponses([
+      jsonWithId("resp_initial"),
+      rejection,
+      () => sseResponse(textFrames()),
+    ]);
+    const owner = fakeOwner();
+    const model = await createModel({ baseUrl: officialBase, maxAttempts: 3 });
+    await invoke(owner, model, [seed]);
+    const result = await invoke(owner, model, [seed, answer, nextQuestion], true);
+    expect(result.text).toBe("done");
+    expect(bodies).toHaveLength(3);
+    expect(bodies[1]).toMatchObject({ previous_response_id: "resp_initial" });
+    expect(bodies[2]).not.toHaveProperty("previous_response_id");
+    expect(JSON.stringify(bodies[2]?.input)).toContain("input_image");
+    expect(bodies[2]?.prompt_cache_key).toBe(bodies[1]?.prompt_cache_key);
+  });
+
+  it.each([
+    ["text", textFrames().slice(0, 3)],
+    ["tool output", reasoningAndToolCallFrames([]).slice(0, -1)],
+  ] as const)("never rebuilds after streamed %s even when the previous ID is then rejected", async (_kind, frames) => {
+    const bodies = mockResponses([
+      jsonWithId("resp_initial"),
+      () => sseResponse([
+        ...frames,
+        { type: "response.failed", response: { error: previousResponseError } },
+      ]),
+      jsonWithId("resp_next"),
+    ]);
+    const owner = fakeOwner();
+    const model = await createModel({ baseUrl: officialBase, maxAttempts: 3 });
+    await invoke(owner, model, [seed]);
+    await expect(invoke(owner, model, [seed, answer, nextQuestion], true)).rejects.toBeDefined();
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toMatchObject({ previous_response_id: "resp_initial" });
+    await invoke(owner, model, [seed, answer, nextQuestion]);
+    expect(bodies[2]).not.toHaveProperty("previous_response_id");
+  });
+
+  it("does not rebuild a cancelled request when the provider rejects the previous ID", async () => {
+    const controller = new AbortController();
+    const bodies = mockResponses([
+      jsonWithId("resp_initial"),
+      () => {
+        controller.abort();
+        return sseResponse([{ type: "response.failed", response: { error: previousResponseError } }]);
+      },
+    ]);
+    const owner = fakeOwner();
+    const model = await createModel({ baseUrl: officialBase });
+    await invoke(owner, model, [seed]);
+    await expect(
+      invoke(owner, model, [seed, answer, nextQuestion], true, fixtureSession, controller.signal),
+    ).rejects.toBeDefined();
+    expect(bodies).toHaveLength(2);
+  });
+
+  it("does not send another request if its full-history fallback is rejected", async () => {
+    const bodies = mockResponses([
+      jsonWithId("resp_initial"),
+      () => sseResponse([{ type: "response.failed", response: { error: previousResponseError } }]),
+      () => Response.json({ error: { code: "invalid_model", message: "fixture" } }, { status: 400 }),
+    ]);
+    const owner = fakeOwner();
+    const model = await createModel({ baseUrl: officialBase, maxAttempts: 3 });
+    await invoke(owner, model, [seed]);
+    await expect(invoke(owner, model, [seed, answer, nextQuestion], true)).rejects.toBeDefined();
+    expect(bodies).toHaveLength(3);
+    expect(bodies[1]).toMatchObject({ previous_response_id: "resp_initial" });
+    expect(bodies[2]).not.toHaveProperty("previous_response_id");
+  });
+
+  it.each(["session", "credential", "opt-out", "compatible endpoint"] as const)(
+    "does not reuse a valid response ID after switching %s",
+    async (boundary) => {
+      const bodies = mockResponses([jsonWithId("resp_old"), jsonWithId("resp_new")]);
+      const owner = fakeOwner();
+      const official = await createModel({ baseUrl: officialBase });
+      await invoke(owner, official, [seed]);
+
+      const other = boundary === "session" ? official : await createModel({
+        baseUrl: boundary === "compatible endpoint" ? BASE_URL : officialBase,
+        apiKey: boundary === "credential" ? "fixture-replaced" : undefined,
+        responsesStateful: boundary === "opt-out" ? false : undefined,
+      });
+      await invoke(boundary === "session" ? fakeOwner() : owner, other, [seed, answer, nextQuestion],
+        false, boundary === "session" ? "sess_other_fixture" : fixtureSession);
+      expect(bodies[0]?.store).toBe(true);
+      expect(bodies[1]?.store).toBe(boundary === "session" || boundary === "credential");
+      expect(bodies[1]).not.toHaveProperty("previous_response_id");
+      expect(JSON.stringify(bodies[1]?.input)).toContain("input_image");
+      if (boundary === "session") expect(bodies[1]?.prompt_cache_key).not.toBe(bodies[0]?.prompt_cache_key);
+    },
+  );
+
+  it("does not chain from a malformed response ID and scopes the cache key by session", async () => {
+    const bodies = mockResponses(Array.from({ length: 7 }, () => jsonWithId("invalid-id")));
+    const official = await createModel({ baseUrl: officialBase });
+    const optOut = await createModel({ baseUrl: officialBase, responsesStateful: false });
+    const custom = await createModel();
+    const owner = fakeOwner();
+    await invoke(owner, official, [seed]);
+    await invoke(owner, official, [seed, answer, nextQuestion]);
+    await invoke(fakeOwner(), official, [seed, answer, nextQuestion], false, "sess_other_fixture");
+    await invoke(owner, optOut, [seed]);
+    await invoke(owner, custom, [seed]);
+    await invoke(owner, custom, [seed, answer, nextQuestion]);
+    await invoke(owner, official, [{ role: "user", content: "edited" }]);
+    for (const body of bodies) expect(body).not.toHaveProperty("previous_response_id");
+    expect(bodies.map((body) => body.store)).toEqual([true, true, true, false, false, false, true]);
+    expect(bodies[0]?.prompt_cache_key).toBe(bodies[1]?.prompt_cache_key);
+    expect(bodies[1]?.prompt_cache_key).not.toBe(bodies[2]?.prompt_cache_key);
+    expect(bodies[4]?.prompt_cache_key).toBe(bodies[5]?.prompt_cache_key);
+  });
+});

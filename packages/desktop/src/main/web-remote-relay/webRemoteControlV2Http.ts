@@ -7,6 +7,7 @@ import {
   type WebRemoteControlRelayV2HttpRequest,
   type WebRemoteControlRelayV2HttpResponse,
 } from "@zcode/shared/web-remote-relay";
+import type { WebRemoteControlRelayFetch } from "./contract.js";
 
 /**
  * Main 直接 Node fetch；不使用会触发全局登出的 services HTTP 客户端。
@@ -15,7 +16,7 @@ import {
  */
 export function createWebRemoteControlV2Http(
   endpointOrigin: string,
-  fetcher = fetch,
+  fetcher: WebRemoteControlRelayFetch = fetch,
   getClientLanguage?: () => string | undefined,
 ) {
   async function request<K extends WebRemoteControlRelayV2HttpOperation>(
@@ -58,6 +59,25 @@ export function createWebRemoteControlV2Http(
     }
   }
   return {
+    async pairingGrant(deviceSid: string, key: string, signal: AbortSignal): Promise<string> {
+      try {
+        const response = await fetcher(new URL("/api/v1/remote/zcodium/grant", endpointOrigin), {
+          method: "POST",
+          headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+          body: JSON.stringify({ device_sid: deviceSid }),
+          redirect: "error",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        });
+        if (response.ok) {
+          const result = (await response.json()) as { data?: { grant?: unknown } };
+          const grant = result.data?.grant;
+          if (typeof grant === "string" && /^[A-Za-z0-9_-]{43}$/.test(grant)) return grant;
+        }
+      } catch {
+        // 不传播远端正文或 URL。
+      }
+      throw new WebRemoteControlV2ConnectionError("relay-unavailable");
+    },
     async reportNotification(
       deviceSid: string,
       event: MobilePushEvent,

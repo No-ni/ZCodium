@@ -1,3 +1,4 @@
+import type { SummaryModelPurpose } from "@zcode/shared/model-selection";
 import {
   createRootTraceContext,
   createTraceId,
@@ -94,6 +95,8 @@ export interface ZCodeProtocolSessionRecord {
   appControlEnabled?: boolean;
   subagentRuntimeConfigEnabled?: boolean;
   memoryEnabled: boolean;
+  resolveModelImagePolicy?: () => Promise<import("@zcode/shared").ModelImagePolicy | undefined>;
+  resolveSummaryModelSelection?: (purpose: SummaryModelPurpose) => Promise<ModelSelection | undefined>;
   nativeSearchEnhancementsEnabled: boolean;
   toolSearchMode: AppToolSearchMode;
   /** 创建或冷恢复时从 Host 读一次；fork 与旁路会话沿用父记录。 */

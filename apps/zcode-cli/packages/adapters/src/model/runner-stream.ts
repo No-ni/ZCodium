@@ -1,3 +1,4 @@
+import { openAIResponseIdFromMetadata } from "./model-execution.js";
 import type { TextStreamPart, ToolSet } from "ai";
 import type { Logger, ModelStatusSink, ModelStreamEvent } from "@zcode/contracts";
 import {
@@ -54,7 +55,7 @@ import {
   retryBudgetAllows,
   retryBudgetMaxAttempts,
 } from "./retry-budget.js";
-import { toModelStreamEvent } from "./runner-normalization.js";
+import { normalizeRequestRecordUsage, toModelStreamEvent } from "./runner-normalization.js";
 import type { EnvRecord } from "./model-execution.js";
 import { detectProviderBusinessFinishError } from "./provider-finish-business-error.js";
 import { createRequestVerificationEmptyStreamError } from "./request-security-edition/recovery.js";
@@ -173,6 +174,7 @@ export async function* runStreamText(input: {
     let offPeakQueueHoldFromStreamChunk = false;
     const pendingRetrySafeEvents: ModelStreamEvent[] = [];
     const diagnostics = createStreamDiagnostics();
+    let requestRecordUsage: ReturnType<typeof normalizeRequestRecordUsage>;
     const attemptAbortController = createLinkedAbortController(input.request.abortSignal);
     const attemptRequest = {
       ...input.request,
@@ -200,6 +202,7 @@ export async function* runStreamText(input: {
     let resolved = input.resolved;
     let timeToFirstProviderEventMs: number | undefined;
     let timeToFirstContentMs: number | undefined;
+    let responsesId: unknown;
     let timeToFirstTextMs: number | undefined;
     let localFirstContent = false;
     let localFirstText = false;
@@ -394,6 +397,28 @@ export async function* runStreamText(input: {
         if (next.done) {
           streamReachedNaturalEnd = true;
           break;
+        }
+        const chunk = next.value;
+        if (chunk.type === "finish-step") {
+          if (resolved.responsesContinuation) {
+            responsesId = openAIResponseIdFromMetadata(chunk.providerMetadata);
+          }
+          if (resolved.requestRecording) {
+            // finish 的 totalUsage 不保留 raw；只有本次 step 能区分实测零和 SDK 补零。
+            requestRecordUsage = normalizeRequestRecordUsage(chunk.usage);
+          }
+        }
+        if (resolved.requestRecording) {
+          // 兼容 SDK 的 text/delta 字段；缺失或空片段不造数，也不能中断正常模型流。
+          if (chunk.type === "text-delta" || chunk.type === "reasoning-delta" || chunk.type === "tool-input-delta") {
+            const delta = "delta" in chunk ? chunk.delta : undefined;
+            const text = typeof delta === "string" ? delta : "text" in chunk ? chunk.text : undefined;
+            if (typeof text === "string" && text.length > 0) resolved.requestRecording.markOutput();
+          } else if (chunk.type === "tool-call") {
+            resolved.requestRecording.markOutput();
+          } else if (chunk.type === "finish") {
+            resolved.requestRecording.markOutputEnd();
+          }
         }
         if (timeToFirstProviderEventMs === undefined) {
           timeToFirstProviderEventMs = Date.now() - startedAt;
@@ -644,6 +669,8 @@ export async function* runStreamText(input: {
               outboundHeaders: resolved.headers,
               statusContext,
             });
+            // 自然 EOF 不代表被接受；先收口掉被丢弃的 HTTP 200，退避或取消不能改写它的状态。
+            void resolved.requestRecording?.finish({ ok: false });
             emptyCompletionRetryCount += 1;
             await scheduleEmptyCompletionRetry({
               abortSignal: input.request.abortSignal,
@@ -706,6 +733,7 @@ export async function* runStreamText(input: {
           statusPublishOptions(input, admission),
         );
         terminalStatusPublished = true;
+        if (streamReachedNaturalEnd) resolved.responsesContinuation?.onResponseId(responsesId);
       }
       if (recordModelIO && options) {
         await recordStreamTextDebug({
@@ -991,6 +1019,11 @@ export async function* runStreamText(input: {
         attempt -= 1;
       }
     } finally {
+      void resolved.requestRecording?.finish({
+        ok: streamReachedNaturalEnd && !attemptFailed && !emittedError,
+        cancelled: input.request.abortSignal?.aborted || (!streamReachedNaturalEnd && !attemptFailed && !emittedError),
+        usage: { ...requestRecordUsage, outputTokens: diagnostics.usage?.outputTokens },
+      });
       if (
         !streamReachedNaturalEnd &&
         (attemptFailed || input.request.preserveProviderStreamBoundaries === true)

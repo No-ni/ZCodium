@@ -1,8 +1,16 @@
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { OFFICIAL_DESIGN_REQUIRED_SEED_PATHS } from "../../../apps/zcode-cli/packages/bootstrap/src/app/official-plugin-definitions.js";
 import { REMOTE_AGENT_OFFICIAL_PLUGIN_REQUIRED_RELATIVE_PATHS } from "../src/remote/zcodeAgentOfficialPluginAssets.js";
+
+// 干净工作树的推送门禁不先构建 CLI dist；读取真实契约源码，不伪造商店标识。
+vi.mock("@zcode/contracts", async () => {
+  const { ZCODE_OFFICIAL_PLUGIN_MARKETPLACE } = await import(
+    "../../../apps/zcode-cli/packages/contracts/src/plugins/index.js"
+  );
+  return { ZCODE_OFFICIAL_PLUGIN_MARKETPLACE };
+});
 
 // design 的规则文件与脚本是会话里按需读取/执行的，远端缺一份只会在用到时失败；远端部署前的必需路径
 // 因此要覆盖本地 seed 的全部必需路径。server 运行时不依赖 bootstrap，这里机械对照两份清单。

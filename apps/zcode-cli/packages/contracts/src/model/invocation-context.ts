@@ -60,7 +60,17 @@ export function isModelRequestSessionFeature(value: unknown): value is ModelRequ
  * 它不属于业务 ModelRequest，也不允许普通调用方据此改变 Provider 或模型身份。
  * Runtime 只在统一模型调用边界设置，Adapter 在同一异步调用链内读取。
  */
+export interface ModelResponsesContinuation {
+  readonly scope: string;
+  readonly previousResponseId?: string;
+  readonly isFallback?: boolean;
+  onResponseId(id: unknown): void;
+  onRejected(): void;
+}
+
 export interface ModelInvocationContext {
+  /** 只由正常会话 step 设置，辅路不能使用或推进该会话的 provider 响应链。 */
+  responsesContinuation?: ModelResponsesContinuation;
   metadata?: Record<string, unknown>;
   modelCall?: ModelApiCallObservation;
   modelRequestSessionType?: ModelRequestSessionType;

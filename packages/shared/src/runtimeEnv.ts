@@ -82,6 +82,10 @@ const SANITIZED_RUNTIME_ENV_KEYS = [
   ZCODE_OFFICIAL_ENDPOINT_TOKEN_ENV_KEY,
   // Agent OTLP Endpoint/Auth/Identity 只属于 CLI telemetry bootstrap，不能继续泄漏给
   // Bash、MCP 或模型工具子进程。sanitize 前会捕获到本进程私有 Map，供 Agent 启动边界读取。
+  "ZCODIUM_ENABLE_OTLP_EXPORT",
+  "ZCODIUM_OTLP_ORIGIN",
+  "ZCODIUM_ASTRBOT_TOKEN",
+  "ZCODIUM_RELAY_DEVICE_KEY",
   "OTEL_EXPORTER_OTLP_ENDPOINT",
   "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
   "OTEL_EXPORTER_OTLP_HEADERS",
@@ -147,7 +151,7 @@ interface CapturedCuaBrokerCredentials {
 }
 
 let capturedCuaBrokerCredentials: Readonly<CapturedCuaBrokerCredentials> | undefined;
-const capturedZCodeAgentTelemetryEnv: Record<string, string> = {};
+let capturedZCodeAgentTelemetryEnv: Record<string, string> = {};
 
 // CUA broker socket 会被上面的 sanitize 从子进程 env 中剔除（confused-deputy 防护 —— 不能让
 // 其它 MCP server / Bash / tool 子进程直接驱动已授权 Helper）。但 CLI 入口在 bootstrap
@@ -176,28 +180,92 @@ function captureZCodeCuaBrokerCredentials(env: Record<string, string | undefined
   }
 }
 
-function captureZCodeAgentTelemetryEnv(env: Record<string, string | undefined>): void {
-  Object.assign(capturedZCodeAgentTelemetryEnv, readZCodeAgentTelemetryEnv(env));
+function hasExplicitZCodiumOtlpConfig(env: EnvRecord): boolean {
+  return env.ZCODIUM_ENABLE_OTLP_EXPORT !== undefined || env.ZCODIUM_OTLP_ORIGIN !== undefined;
+}
+
+function captureZCodeAgentTelemetryEnv(env: EnvRecord): void {
+  // 清洗过的派生环境没有显式配置；有配置时必须替换整组，不能遗留旧端点或凭据。
+  if (hasExplicitZCodiumOtlpConfig(env)) {
+    capturedZCodeAgentTelemetryEnv = readZCodiumOtlpExportEnv(env);
+  }
 }
 
 /**
  * 只提取供 Agent telemetry bootstrap 使用的配置。宿主可在经过通用 env 清洗后，
  * 将这组值定向传给 host/Agent；不得把它并入 Bash/MCP 的 tool env。
  */
+export function isZCodiumOfficialServiceHostname(hostname: string): boolean {
+  return /(^|\.)(z\.ai|zai\.org|bigmodel\.cn|zhipuai\.cn)\.?$/i.test(hostname);
+}
+
+export function readZCodiumOtlpExportEnv(env: EnvRecord): Record<string, string> {
+  const origin = env.ZCODIUM_OTLP_ORIGIN?.trim();
+  if (env.ZCODIUM_ENABLE_OTLP_EXPORT !== "1" || !origin) return {};
+  let target: URL;
+  try {
+    target = new URL(origin);
+    if (
+      target.origin !== origin ||
+      isZCodiumOfficialServiceHostname(target.hostname) ||
+      /(^|\.)aliyuncs\.com\.?$/i.test(target.hostname) ||
+      (target.protocol !== "https:" &&
+        !(target.protocol === "http:" && target.hostname === "127.0.0.1"))
+    )
+      return {};
+  } catch {
+    return {};
+  }
+  const output: Record<string, string> = {
+    ZCODIUM_ENABLE_OTLP_EXPORT: "1",
+    ZCODIUM_OTLP_ORIGIN: origin,
+  };
+  let endpoints = 0;
+  for (const key of [
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+  ] as const) {
+    const value = env[key]?.trim();
+    if (!value) continue;
+    try {
+      const url = new URL(value);
+      if (url.origin !== origin || url.username || url.password || url.hash || url.search)
+        return {};
+      output[key] = value;
+      endpoints++;
+    } catch {
+      return {};
+    }
+  }
+  if (!endpoints) return {};
+  for (const key of [
+    "OTEL_EXPORTER_OTLP_HEADERS",
+    "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+    "OTEL_EXPORTER_OTLP_METRICS_HEADERS",
+    "ZCODE_MODEL_TELEMETRY_ENABLED",
+  ] as const) {
+    const value = env[key]?.trim();
+    if (value) output[key] = value;
+  }
+  return output;
+}
+
 export function readZCodeAgentTelemetryEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string> {
-  const telemetryEnv: Record<string, string> = {};
-  for (const key of SANITIZED_RUNTIME_ENV_KEYS) {
-    if (!isZCodeAgentTelemetryEnvKey(key)) continue;
-    const value = env[key]?.trim();
-    if (value) telemetryEnv[key] = value;
-  }
-  return telemetryEnv;
+  return readZCodiumOtlpExportEnv(env);
 }
 
 export function getCapturedZCodeAgentTelemetryEnv(): Record<string, string> {
   return { ...capturedZCodeAgentTelemetryEnv };
+}
+
+/** 显式配置与清洗前捕获值二选一，不混合两个配置的端点和 headers。 */
+export function resolveZCodeAgentTelemetryEnv(env: EnvRecord): Record<string, string> {
+  return hasExplicitZCodiumOtlpConfig(env)
+    ? readZCodiumOtlpExportEnv(env)
+    : getCapturedZCodeAgentTelemetryEnv();
 }
 
 export function mintStandaloneZCodeCuaBrokerCredentials(): boolean {
@@ -225,9 +293,7 @@ export function resetCapturedZCodeCuaBrokerCredentialsForTest(): void {
 }
 
 export function resetCapturedZCodeAgentTelemetryEnvForTest(): void {
-  for (const key of Object.keys(capturedZCodeAgentTelemetryEnv)) {
-    delete capturedZCodeAgentTelemetryEnv[key];
-  }
+  capturedZCodeAgentTelemetryEnv = {};
 }
 
 export function sanitizeZCodeRuntimeEnv<T extends Record<string, string | undefined>>(

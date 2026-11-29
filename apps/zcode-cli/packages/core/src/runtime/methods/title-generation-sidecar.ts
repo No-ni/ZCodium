@@ -15,11 +15,12 @@ import type { AgentTelemetryCausation, ModelRequestDependencies } from "@zcode/c
 import type { AgentRuntimeInternal } from "../internal.js";
 import { createRefreshRuntimeHeadersBeforeModelAttempt } from "./model-runtime-headers.js";
 import { recordModelUsageFact } from "./usage-observability.js";
-import { createRuntimeModel } from "./runtime-model.js";
+import { createRuntimeModel, resolvePreferredSummaryModel } from "./runtime-model.js";
 import { cloneModelSelection } from "../model-selection.js";
 import { auxiliaryModelOptions } from "../../model/auxiliary-model-options.js";
 import { getOffPeakExecution } from "../off-peak/runtime.js";
 import { latestAnnouncedLanguage } from "./context-refresh.js";
+import { collectAuxiliaryModelStream } from "./reasoning-stream.js";
 
 export interface TitleModelContext {
   selection: ModelSelection | undefined;
@@ -128,15 +129,20 @@ async function generateTitleCandidateImpl(
   },
 ): Promise<{ modelSelection: ModelSelection; title: string; traceContext: TraceContext } | null> {
   const context = options.modelContext ?? retainTitleModelContext(this);
-  const requestedModelSelection = context.selection;
+  // 闲时执行的绑定是有权限范围的票据，不能带到另一个总结模型。
+  const preferred = context.requestDependencies ? null : await resolvePreferredSummaryModel(this, "title");
+  const requestedModelSelection = preferred?.selection ?? context.selection;
   if (!requestedModelSelection) return null;
-  const baseModel = createRuntimeModel(this, {
+  this.shutdownSignal.throwIfAborted();
+  const baseModel = preferred?.model ?? createRuntimeModel(this, {
     selection: requestedModelSelection,
     requestDependencies: context.requestDependencies,
   });
-  const model = baseModel.bind(auxiliaryModelOptions(baseModel));
+  const model = baseModel.bind(auxiliaryModelOptions(baseModel, preferred?.selection.options?.reasoningLevel));
   const modelSelection = cloneModelSelection(requestedModelSelection);
   const modelTraceContext = createChildTraceContext(options.traceContext, {
+    // 命令触发的追踪可能没有 sessionId 或来自其他会话；出站记录必须归属发起标题请求的 Runtime。
+    sessionId: this.sessionId,
     attributes: {
       model: `${model.providerId}/${model.modelId}`,
       querySource: options.querySource,
@@ -188,12 +194,11 @@ async function generateTitleCandidateImpl(
     }),
   };
 
-  const resultPromise = runWithModelInvocationContext(invocationContext, () =>
-    model.generateText({
-      abortSignal: titleAbortSignal,
-      messages,
-      tools: [],
-    }),
+  const resultPromise = runWithModelInvocationContext(invocationContext, async () =>
+    collectAuxiliaryModelStream(
+      model.streamText({ abortSignal: titleAbortSignal, messages, tools: [] }),
+      titleAbortSignal,
+    ),
   );
   const result = await resultPromise.catch(async (error: unknown) => {
     await recordModelUsageFact(this, {

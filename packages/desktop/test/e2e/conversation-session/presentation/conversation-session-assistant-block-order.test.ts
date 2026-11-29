@@ -4,6 +4,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { chromium } from "playwright-core";
 import {
   TID_CHAT_ASSISTANT_HISTORY_TRIGGER,
@@ -391,7 +392,7 @@ describe("I76 assistant block order", () => {
 function rewriteAsLegacyMessages(sessionId: string) {
   const home = process.env.ZCODE_E2E_HOME_DIR;
   if (!home) throw new Error("缺少 ZCODE_E2E_HOME_DIR");
-  const database = new DatabaseSync(join(home, ".zcode", "cli", "db", "db.sqlite"));
+  const database = new DatabaseSync(join(resolveE2EStorageRoot(home), "cli", "db", "db.sqlite"));
   try {
     database.exec("begin immediate");
     const messages = database

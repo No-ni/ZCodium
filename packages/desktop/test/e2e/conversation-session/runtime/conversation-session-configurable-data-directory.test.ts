@@ -18,7 +18,11 @@ import {
   clickTestIdByDom,
   DEFAULT_WORKSPACE,
   getE2EAppDataPaths,
+  restoreCliConfig,
+  seedCliConfig,
+  snapshotCliConfig,
 } from "#e2e/helpers/desktop-app";
+import { isIsolatedE2EHomeDir, resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { restartIntoWorkspacePreservingProfile } from "#e2e/helpers/model-provider-restart";
 import {
   prepareV4ConversationE2E,
@@ -39,19 +43,23 @@ const APP_CANARY_CONTENT = "CDD01_APP_DATA_CANARY\n";
 const PROJECT_CANARY_CONTENT = "CDD01_PROJECT_DATA_CANARY\n";
 const paths = getE2EAppDataPaths();
 const customDataBaseDir = join(paths.homeDir, "cdd01-custom-data-root");
-const customAppDataDir = join(customDataBaseDir, ".zcode", "v2");
+const customStorageRoot = resolveE2EStorageRoot(customDataBaseDir);
+const customAppDataDir = join(customStorageRoot, "v2");
 const oldTasksIndex = join(paths.appDataDir, "tasks-index.sqlite");
 const customTasksIndex = join(customAppDataDir, "tasks-index.sqlite");
 const bootstrapSettingsFile = join(paths.appDataDir, "setting.json");
-const cliDatabase = join(paths.homeDir, ".zcode", "cli", "db", "db.sqlite");
-const customCliRoot = join(customDataBaseDir, ".zcode", "cli");
+const cliDatabase = join(paths.storageRoot, "cli", "db", "db.sqlite");
+const customCliDatabase = join(customStorageRoot, "cli", "db", "db.sqlite");
 const projectCanary = join(paths.workspace, ".zcode", "e2e-cdd01-project-canary.txt");
 
 describe("CDD01：修改数据存储路径后原任务仍可继续", () => {
   let showOpenDialogMock: ElectronMock | null = null;
+  let cliConfigSnapshot: Awaited<ReturnType<typeof snapshotCliConfig>> | undefined;
 
   after(async () => {
+    if (!isIsolatedE2EHomeDir(paths.homeDir)) return;
     await browser.electron.restoreAllMocks();
+    if (cliConfigSnapshot) await restoreCliConfig(cliConfigSnapshot);
     await clearAppData();
     await rm(customDataBaseDir, { force: true, recursive: true });
     await rm(projectCanary, { force: true });
@@ -60,6 +68,10 @@ describe("CDD01：修改数据存储路径后原任务仍可继续", () => {
   it("idle + 空目标保存后立即冷重启，App 使用新根且 CLI/项目路径不变", async function () {
     this.timeout(CASE_TIMEOUT_MS);
 
+    if (!isIsolatedE2EHomeDir(paths.homeDir)) throw new Error("CDD01 requires an isolated E2E HOME");
+    // 当前 CLI 的默认库随数据根变，且 App 只复制 v2。显式固定夹具库，才可单独验证 App 接续。
+    cliConfigSnapshot = await snapshotCliConfig();
+    await seedCliConfig({ storage: { dir: paths.storageRoot, sessionDbPath: cliDatabase } });
     await prepareV4ConversationE2E({ resetDraftBeforeProvider: true });
     await sendV4Prompt(BEFORE_MARKER);
     await waitForV4TimelineContaining(BEFORE_REPLY, 60_000);
@@ -101,7 +113,8 @@ describe("CDD01：修改数据存储路径后原任务仍可继续", () => {
     );
     expect(await pathExists(customTasksIndex)).toBe(true);
     expect(await pathExists(join(customAppDataDir, "setting.json"))).toBe(false);
-    expect(await pathExists(customCliRoot)).toBe(false);
+    expect(await pathExists(customCliDatabase)).toBe(false);
+    expect(await pathExists(join(customDataBaseDir, ".zcode"))).toBe(false);
     expect(await readFile(projectCanary, "utf8")).toBe(PROJECT_CANARY_CONTENT);
 
     // CDD01 的临时产品边界是保存后不再发起任何写操作并立即完整重启；
@@ -141,7 +154,7 @@ describe("CDD01：修改数据存储路径后原任务仍可继续", () => {
 
     expect(readTaskUpdatedAt(oldTasksIndex, sessionId)).toBe(oldUpdatedAtBeforeFollowup);
     expect(await pathExists(cliDatabase)).toBe(true);
-    expect(await pathExists(customCliRoot)).toBe(false);
+    expect(await pathExists(customCliDatabase)).toBe(false);
     expect(await readFile(projectCanary, "utf8")).toBe(PROJECT_CANARY_CONTENT);
   });
 });

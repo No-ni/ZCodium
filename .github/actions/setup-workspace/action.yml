@@ -1,0 +1,28 @@
+name: Setup release workspace
+description: Install only the pinned toolchain and frozen workspace dependency graph
+inputs:
+  node-version:
+    description: Verified Node.js version from mise.toml
+    required: true
+  pnpm-version:
+    description: Verified pnpm version from mise.toml and package.json
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: ${{ inputs.node-version }}
+        package-manager-cache: false
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      with:
+        run_install: false
+    - name: Check exact tool versions and install locked dependencies
+      shell: bash
+      env:
+        PINNED_NODE: ${{ inputs.node-version }}
+        PINNED_PNPM: ${{ inputs.pnpm-version }}
+      run: |
+        test "$(node -p 'process.versions.node')" = "$PINNED_NODE"
+        test "$(pnpm --version)" = "$PINNED_PNPM"
+        pnpm install --frozen-lockfile

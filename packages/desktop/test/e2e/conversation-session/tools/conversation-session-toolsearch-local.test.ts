@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import {
   ensureToolSearchTuiBuild,
   startToolSearchTerminal,
@@ -19,9 +20,9 @@ describe("Local ToolSearch CLI 请求与恢复", () => {
     const fixture = await createToolSearchCliFixture("conversation-session-toolsearch-local");
     let terminal: ReturnType<typeof startToolSearchTerminal> | undefined;
     try {
-      await mkdir(join(fixture.root, ".zcode", "v2"), { recursive: true });
+      await mkdir(join(resolveE2EStorageRoot(fixture.root), "v2"), { recursive: true });
       await writeFile(
-        join(fixture.root, ".zcode", "v2", "credentials.json"),
+        join(resolveE2EStorageRoot(fixture.root), "v2", "credentials.json"),
         JSON.stringify({
           "account-provider:account:zai-individual-coding-plan:identity": "toolsearch-e2e",
           "account-provider:coding-plan:account:zai-individual-coding-plan:account:toolsearch-e2e:api-key":

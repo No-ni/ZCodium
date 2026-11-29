@@ -11,4 +11,5 @@ export interface TargetPlatform {
 }
 
 export function getTargetPlatform(): TargetPlatform;
+export function getDesktopBuildTargetPlatform(): TargetPlatform;
 export function resolvePlatformKeyForPackagedApp(): string;

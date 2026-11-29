@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve } from "node:path";
 import { classifyLocalSessionDirectory } from "@zcode/adapters/config";
+import { resolveSummaryModelPreference, type SummaryModelPurpose } from "@zcode/shared/model-selection";
 import { resolveModelSelectionAtAdmission } from "../zcode-protocol-v4/commands/input-admission.js";
 import { subscribeSessionContextComposition } from "./context-composition/index.js";
 
@@ -203,6 +204,8 @@ interface SessionStartupPreferences {
   toolSearchMode: AppToolSearchMode;
   totalTokensReminderEnabled: boolean;
   agentAlwaysBackgroundEnabled: boolean;
+  resolveModelImagePolicy?: () => Promise<import("@zcode/shared").ModelImagePolicy | undefined>;
+  resolveSummaryModelSelection?: (purpose: SummaryModelPurpose) => Promise<ModelSelection | undefined>;
   resolveInitialBashShellSelection: () => Promise<ExecutionShellSelection | undefined>;
 }
 
@@ -3737,6 +3740,8 @@ async function resolveSessionStartupPreferences(
       totalTokensReminderEnabled: source.parent.totalTokensReminderEnabled,
       agentAlwaysBackgroundEnabled: source.parent.agentAlwaysBackgroundEnabled,
       resolveInitialBashShellSelection: async () => inheritedShellSelection,
+      resolveModelImagePolicy: source.parent.resolveModelImagePolicy,
+      resolveSummaryModelSelection: source.parent.resolveSummaryModelSelection,
     };
   }
 
@@ -3762,6 +3767,22 @@ async function resolveSessionStartupPreferences(
     toolSearchMode: runtimePreferences.toolSearchMode,
     totalTokensReminderEnabled: runtimePreferences.totalTokensReminderEnabled,
     agentAlwaysBackgroundEnabled: runtimePreferences.agentAlwaysBackgroundEnabled,
+    // 每次辅助任务读取正在服务此会话的 Host；fork 继承读取通道而不是一份旧快照。
+    resolveModelImagePolicy: runtimePreferences.modelImagePolicy
+      ? async () => {
+          // 读取新配额不需要重读工作目录；旧 Host 未声明时不新增往返。
+          const preferences = await requestSessionRuntimePreferences(
+            context, sessionId, "user-execution", undefined, undefined, workspace,
+          );
+          return preferences.modelImagePolicy ?? runtimePreferences.modelImagePolicy;
+        }
+      : undefined,
+    resolveSummaryModelSelection: async (purpose) => {
+      const preferences = await requestSessionRuntimePreferences(
+        context, sessionId, "runtime-materialization", trace, directorySessionId, workspace,
+      );
+      return resolveSummaryModelPreference(preferences, purpose) ?? undefined;
+    },
     resolveInitialBashShellSelection: async () => {
       const executionPreferences = await requestSessionRuntimePreferences(
         context,
@@ -3955,6 +3976,8 @@ async function createRecord(
       ? { offPeakPort: createProtocolOffPeakPort(context, () => ownSessionRecord) }
       : {}),
     resolveInitialBashShellSelection: startupPreferences.resolveInitialBashShellSelection,
+    resolveModelImagePolicy: startupPreferences.resolveModelImagePolicy,
+    resolveSummaryModelSelection: startupPreferences.resolveSummaryModelSelection,
     // 修复：这里曾按 workspace 身份排除远程，远端 Host 有快照也接不上，推送的子智能体要新建 task 才能用。
     // 是否接入只看持有本 stdio 的 Host 声明的能力。
     ...(startupPreferences.subagentRuntimeConfigEnabled
@@ -4004,6 +4027,8 @@ async function createRecord(
     createdAt: now,
     eventStore,
     memoryEnabled: startupPreferences.memoryEnabled,
+    resolveModelImagePolicy: startupPreferences.resolveModelImagePolicy,
+    resolveSummaryModelSelection: startupPreferences.resolveSummaryModelSelection,
     subagentRuntimeConfigEnabled: startupPreferences.subagentRuntimeConfigEnabled,
     modelContextBudgetStrategy: startupPreferences.modelContextBudgetStrategy,
     nativeSearchEnhancementsEnabled: startupPreferences.nativeSearchEnhancementsEnabled,

@@ -733,12 +733,19 @@
 
     StrCpy $R2 ""
 
-    IfFileExists "$R9\.zcode\*.*" 0 +2
+    ; 旧卸载器可能清掉整个安装目录；既保护当前数据根，也保留对旧品牌数据的阻断。
+    IfFileExists "$R9\.zcodium\*.*" zcodeFindNestedDataDirCurrent
+    IfFileExists "$R9\.zcodium" zcodeFindNestedDataDirCurrent
+    IfFileExists "$R9\.zcode\*.*" zcodeFindNestedDataDirLegacy
+    IfFileExists "$R9\.zcode" zcodeFindNestedDataDirLegacy zcodeFindNestedDataDirListChildren
+
+    zcodeFindNestedDataDirCurrent:
+      StrCpy $R2 "$R9\.zcodium"
+      Goto zcodeFindNestedDataDirDone
+
+    zcodeFindNestedDataDirLegacy:
       StrCpy $R2 "$R9\.zcode"
-    StrCmp $R2 "" 0 zcodeFindNestedDataDirDone
-    IfFileExists "$R9\.zcode" 0 zcodeFindNestedDataDirListChildren
-      StrCpy $R2 "$R9\.zcode"
-    StrCmp $R2 "" 0 zcodeFindNestedDataDirDone
+      Goto zcodeFindNestedDataDirDone
 
     zcodeFindNestedDataDirListChildren:
       FindFirst $0 $1 "$R9\*"
@@ -771,7 +778,7 @@
     Call ZCodeDetectPreviousUninstallerCapabilities
     StrCmp $ZCodePreviousUninstallerSupportsManifest "1" zcodeInstallDirDataBlockSkip
 
-    ; Bugfix: 用户可能把数据存储目录放进安装目录，Windows 更新覆盖安装目录时会清掉 .zcode。
+    ; Bugfix: 用户可能把数据存储目录放进安装目录，Windows 更新覆盖安装目录时会清掉应用数据。
     ; assisted installer 会把不含应用名的选择目录补成 "$INSTDIR\${APP_FILENAME}"，所以这里按相同规则计算最终安装目录。
     ${StrContains} $R1 "${APP_FILENAME}" "$INSTDIR"
     StrCmp $R1 "" 0 zcodeInstallDirDataBlockUseSelectedDir
@@ -782,8 +789,8 @@
       StrCpy $R0 "$INSTDIR"
 
     zcodeInstallDirDataBlockCheckDir:
-      ; 修复原因：旧阻断只检查最终安装目录直属的 .zcode，漏掉 data\.zcode 等子目录数据。
-      ; 安装器覆盖安装时会管理整个安装目录树，递归命中任意 .zcode 都必须阻断。
+      ; 修复原因：旧阻断只检查最终安装目录直属的数据根，漏掉 data 子目录中的数据。
+      ; 安装器覆盖安装时会管理整个安装目录树，进入旧卸载器保护时，递归命中任一数据根都必须阻断。
       Push "$R0"
       Call ZCodeFindNestedDataDir
       StrCmp $R2 "" zcodeInstallDirDataBlockSkip zcodeInstallDirDataBlockFound
@@ -791,12 +798,12 @@
     zcodeInstallDirDataBlockFound:
       IfSilent zcodeInstallDirDataBlockSilent
 
-      !insertmacro MUI_HEADER_TEXT "需要修改安装目录" "当前安装目录或其子目录包含 ZCode 数据目录"
+      !insertmacro MUI_HEADER_TEXT "需要修改安装目录" "当前安装目录或其子目录包含应用数据目录"
       nsDialogs::Create 1018
       Pop $0
       StrCmp $0 error zcodeInstallDirDataBlockDialogFailed 0
 
-      ${NSD_CreateLabel} 0u 0u 300u 44u "检测到该安装目录或其子目录中存在 .zcode 数据目录：$\r$\n$R2"
+      ${NSD_CreateLabel} 0u 0u 300u 44u "检测到该安装目录或其子目录中存在应用数据目录：$\r$\n$R2"
       Pop $1
       ${NSD_CreateLabel} 0u 54u 300u 70u "为避免历史会话和配置被安装器清理，请返回上一步选择其他安装目录。$\r$\n$\r$\n当前目录不能继续安装。"
       Pop $1
@@ -812,7 +819,7 @@
       Return
 
     zcodeInstallDirDataBlockDialogFailed:
-      MessageBox MB_OK|MB_ICONSTOP "检测到安装目录或其子目录中存在 .zcode 数据目录，安装已停止。请重新运行安装器并选择其他安装目录。"
+      MessageBox MB_OK|MB_ICONSTOP "检测到安装目录或其子目录中存在应用数据目录，安装已停止。请重新运行安装器并选择其他安装目录。"
       SetErrorLevel 1
       Quit
 

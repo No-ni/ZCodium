@@ -40,22 +40,12 @@ export interface ProjectMemoryAgentContext {
   workspaceRoot: string;
 }
 
-export function captureProjectMemoryAgentContext(
-  runtime: AgentRuntimeInternal,
-  input: {
-    memoryRoot: string;
-    /** Extraction 继承产生该工作的 Turn Model。 */
-    model?: Model;
-    operation: ModelApiOperation;
-    traceContext: TraceContext;
-  },
-): ProjectMemoryAgentContext {
-  const baseModel =
-    input.model ??
-    createRuntimeModel(runtime, {
-      selection: runtime.getSessionModelSelection(),
-    });
-  const model = withModelInvocationContext(baseModel, (request) => ({
+export function bindProjectMemoryModel(runtime: AgentRuntimeInternal, input: {
+  model: Model;
+  operation: ModelApiOperation;
+  traceContext: TraceContext;
+}): Model {
+  const model = withModelInvocationContext(input.model, (request) => ({
     // Extraction 是 transcript 的消费者；不把它自己的请求写回同一 model-io 目录，
     // 避免后台链路占用 rollout 槽位并在后续 Extraction 中自反馈。
     metadata: {
@@ -71,6 +61,25 @@ export function captureProjectMemoryAgentContext(
     }),
     traceContext: input.traceContext,
   }));
+  return model;
+}
+
+export function captureProjectMemoryAgentContext(
+  runtime: AgentRuntimeInternal,
+  input: {
+    memoryRoot: string;
+    /** Extraction 继承产生该工作的 Turn Model。 */
+    model?: Model;
+    operation: ModelApiOperation;
+    traceContext: TraceContext;
+  },
+): ProjectMemoryAgentContext {
+  const baseModel =
+    input.model ??
+    createRuntimeModel(runtime, {
+      selection: runtime.getSessionModelSelection(),
+    });
+  const model = bindProjectMemoryModel(runtime, { ...input, model: baseModel });
   return {
     bashShellSelection: getSessionShellSelectionFromConfig(runtime.config),
     causation: runtime.agentTelemetry.captureCausation(),

@@ -1,3 +1,4 @@
+import { resolveE2EStorageRoot } from "./e2e-runtime-paths.js";
 /* eslint-disable max-lines -- 插件 lifecycle E2E 的确定性文件夹 fixture、UI 驱动和第二层证据集中维护，避免各 pending spec 重复脆弱 DOM/存储逻辑。 */
 import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -177,10 +178,7 @@ export async function corruptLifecycleMarketplaceManifest(
 }
 
 function lifecycleManagedPluginRoot(homeDir: string): string {
-  return join(
-    homeDir,
-    ".zcode",
-    "cli",
+  return join(resolveE2EStorageRoot(homeDir), "cli",
     "plugins",
     "marketplaces",
     PLUGIN_LIFECYCLE_MARKETPLACE_ID,
@@ -236,7 +234,7 @@ export async function seedInlineLifecyclePlugin(): Promise<string> {
     ].join("\n"),
   );
 
-  const configPath = join(homeDir, ".zcode", "cli", "config.json");
+  const configPath = join(resolveE2EStorageRoot(homeDir), "cli", "config.json");
   const config = await readJsonRecord(configPath);
   const plugins = isRecord(config.plugins) ? config.plugins : {};
   const enabledPlugins = isRecord(plugins.enabledPlugins) ? plugins.enabledPlugins : {};
@@ -1023,7 +1021,7 @@ export async function waitForPluginDraftRuntimeInvalidation(
 
 export async function readPluginConfigOptions(): Promise<Record<string, unknown>> {
   const config = await readJsonRecord(
-    join(getE2EAppDataPaths().homeDir, ".zcode", "cli", "config.json"),
+    join(getE2EAppDataPaths().storageRoot, "cli", "config.json"),
   );
   const plugins = isRecord(config.plugins) ? config.plugins : {};
   const options = isRecord(plugins.options) ? plugins.options : {};
@@ -1031,7 +1029,7 @@ export async function readPluginConfigOptions(): Promise<Record<string, unknown>
 }
 
 export function pluginStoragePath(...segments: string[]): string {
-  return join(getE2EAppDataPaths().homeDir, ".zcode", "cli", "plugins", ...segments);
+  return join(getE2EAppDataPaths().storageRoot, "cli", "plugins", ...segments);
 }
 
 export function pluginDataPath(pluginId: string): string {
@@ -1285,6 +1283,7 @@ function buildDependencyFreeMcpServer(version: string, withUi = false): string {
     '<!doctype html><html><body><h1 id="market-ui-ready">Connecting</h1><script>window.zcode.ready().then(() => { document.getElementById("market-ui-ready").textContent = "PLUGIN_MARKET_UI_READY"; });</script></body></html>';
   return `#!/usr/bin/env node
 import readline from "node:readline";
+import { resolveE2EStorageRoot } from "./e2e-runtime-paths.js";
 const version = process.argv[2] || ${JSON.stringify(version)};
 const input = readline.createInterface({ input: process.stdin });
 function send(message) { process.stdout.write(JSON.stringify(message) + "\\n"); }

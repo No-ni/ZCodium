@@ -21,7 +21,7 @@
 
 ### Structured log JSONL
 
-默认读取 `{home}/.zcode/cli/log/*.jsonl`，也可以通过 UI/API 传入自定义 `logDir`。日志用于索引：
+默认读取 `{home}/.zcodium/cli/log/*.jsonl`，也可以通过 UI/API 传入自定义 `logDir`。日志用于索引：
 
 - `traceId`、`sessionId`、`turnId`、`spanId`、`parentSpanId`、`toolCallId`
 - `event`、`module`、`message`、`status`、`durationMs`
@@ -41,9 +41,13 @@
 
 日志默认经过 redactor，因此 debug UI 不应假设能拿到完整 tool input/output 或 provider response。
 
+### ZCodium 会话请求记录
+
+独立记录每次出站的体积和时序元数据，不读取调用轨迹、也不受原文留存开关控制。统计边界与采集时序见 [ZCodium 会话请求记录](../../../../../docs/specs/zcodium/model-request-records.md)。
+
 ### SQLite session DB
 
-默认只读打开 `{home}/.zcode/cli/db/db.sqlite`，也可以通过 UI/API 传入自定义 `dbPath`。SQLite 用于展示 session、message、part、todo 等持久化状态。
+默认只读打开 `{home}/.zcodium/cli/db/db.sqlite`，也可以通过 UI/API 传入自定义 `dbPath`。SQLite 用于展示 session、message、part、todo 等持久化状态。
 
 当前 DB 中 message/part 记录不保证携带 `traceId`。debug app 可以在已知 `sessionId` 时把它们并入同一视图，但必须标记为 `session-only` 来源，不得伪装成完整 trace 证据。
 

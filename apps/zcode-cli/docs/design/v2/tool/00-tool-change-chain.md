@@ -48,6 +48,17 @@ Agent 卡片的“执行失败”hover 仍只显示原文；只影响新产生�
   `PostToolUseFailure:<ToolName> hook additional context:`。tool_result 字节、`is_error`、`ToolCallResult` 事件和 UI 不变
   （hooks.md「失败的定义」）。
 
+## ZCodium 的全局工作流路径标注
+
+`ListSavedWorkflows` 的模型可见说明从现有的 `SAVED_WORKFLOW_GLOBAL_DIR` 取全局定义路径，项目路径仍取 `SAVED_WORKFLOW_PROJECT_DIR`。此处只修正说明，不改变 schema、权限、目录扫描、工具输出或 UI 投影；验收见 `saved-workflow-tools.test.ts`。文案边界见 [内置提示词定制](../../../../../../docs/specs/zcodium/prompt-text.md)。
+
+## ZCodium 的 WebFetch 提取文案
+
+仅调整 `webfetch-processing.ts` 组装给辅助模型的普通 URL 提取文案，仍据网页内容简要回答。
+调用方问题、预批 URL 分支、截断、schema、权限、出网校验、Hook、事件、持久化和 UI 投影均不变。
+回归入口为 core 的 `webfetch-tool.test.ts`；行为边界见
+[ZCodium 内置提示词定制](../../../../../../docs/specs/zcodium/prompt-text.md)。
+
 ## Skill 结果的工作流工具未激活提示（2026-11-21）
 
 只改 `Skill` 工具结果的模型可见文本，且只在一种情况下：会话的动态工作流 mode 为 onDemand、工具面尚未激活、

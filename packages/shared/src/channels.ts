@@ -10,7 +10,7 @@ import type {
 } from "./index.js";
 import type { OAuthStateRegistration } from "./oauth.js";
 import type {
-  WebRemoteControlContext,
+  WebRemoteControlStartRequest,
   WebRemoteControlReconnectWorkspaceRequest,
   WebRemoteControlReconnectWorkspaceResult,
   WebRemoteControlStartOperationResult,
@@ -464,7 +464,7 @@ export const PlatformChannels = {
   ShowExtensionNotification: "zcode:show-extension-notification",
   /** Main → Preload：用户点了扩展通知，携带插件 id 与要打开的视图 */
   ExtensionNotificationClick: "zcode:extension-notification-click",
-  /** Renderer → Main：导出日志（打包 ~/.zcode/v2 及外部 agent 日志为 zip 并在 Finder 中显示） */
+  /** Renderer → Main：导出日志（打包 ~/.zcodium/v2 及外部 agent 日志为 zip 并在 Finder 中显示） */
   ExportLogs: "zcode:export-logs",
   /** Renderer → Main：截取当前窗口作为反馈附件 */
   CaptureWindowScreenshot: "zcode:capture-window-screenshot",
@@ -968,7 +968,7 @@ export interface PlatformChannelMap {
     response: import("./platform.js").BindRemoteWorkspaceSessionContextIpcResult;
   };
   [PlatformChannels.StartWebRemoteControl]: {
-    request: WebRemoteControlContext;
+    request: WebRemoteControlStartRequest;
     response: WebRemoteControlStartOperationResult;
   };
   [PlatformChannels.StopWebRemoteControl]: {

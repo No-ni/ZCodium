@@ -15,7 +15,10 @@ import {
   type RuntimeMessageEntry,
 } from "../agent/message-history.js";
 import { toolBatchModelEntries } from "../runtime/helpers/tool-result.js";
-import { projectMessagesForModelMediaPolicy } from "../runtime/helpers/media-budget.js";
+import {
+  projectMessagesForAuxiliaryModelMediaPolicy,
+  type ImagePolicyRuntime,
+} from "../runtime/helpers/media-budget.js";
 import {
   analyzeBashCommand,
   isBashCommandPermissionSafe,
@@ -29,6 +32,7 @@ import type { ToolRegistry } from "../tool/registry.js";
 import type { ExecutableToolCall, ToolExecutionResult } from "../tool/types.js";
 import { resolveContainedMemoryFilePath, resolveSafeMemoryFilePath } from "./memory-file-path.js";
 import { auxiliaryModelOptions } from "../model/auxiliary-model-options.js";
+import { collectAuxiliaryModelStream } from "../runtime/methods/reasoning-stream.js";
 
 export type MemoryAgentModelRequest = ModelRequest;
 
@@ -83,7 +87,9 @@ export async function runMemoryAgentLoop(input: {
   /** 结算读取工具声明的批次提示。 */
   registry: Pick<ToolRegistry, "get">;
   maxTurns: number;
+  imagePolicyRuntime?: ImagePolicyRuntime;
   model: Model;
+  preferredReasoningLevel?: string;
   rootDir: string;
   workingDirectory: string;
   workspaceRoot: string;
@@ -96,19 +102,24 @@ export async function runMemoryAgentLoop(input: {
     const rendered = input.renderRequest(entries);
     // 只在 Memory 初始快照投影会漏掉 Read 等工具后续产生的媒体；每一次
     // provider 请求都必须执行同一套 capability + budget 策略。
-    const mediaProjection = projectMessagesForModelMediaPolicy(
+    const mediaProjection = await projectMessagesForAuxiliaryModelMediaPolicy(
       rendered.messages,
       input.model.properties.inputFormat,
+      input.imagePolicyRuntime,
+      input.abortSignal,
     );
     const request: ModelRequest = {
       abortSignal: input.abortSignal,
       messages: mediaProjection.messages,
-      options: auxiliaryModelOptions(input.model),
+      options: auxiliaryModelOptions(input.model, input.preferredReasoningLevel),
       // Memory agent 的 provider request 必须保留 Main 的真实工具目录；执行权限只在 tool-use 边界收窄。
       tools: rendered.tools,
       toolSearchEnabled: rendered.toolSearchEnabled,
     };
-    const response = await input.model.generateText(request);
+    const response = await collectAuxiliaryModelStream(
+      input.model.streamText(request),
+      input.abortSignal,
+    );
     input.abortSignal?.throwIfAborted();
 
     const toolCalls = response.toolCalls ?? [];

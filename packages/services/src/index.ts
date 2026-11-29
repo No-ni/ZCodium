@@ -425,3 +425,5 @@ export type {
   GroupNode,
   MoveGroupNode,
 } from "#src/task-groups/contract.js";
+
+export type { ProviderModelCatalogResult, ProviderModelCatalogMetadata } from "./model-provider/providerModelCatalog.js";

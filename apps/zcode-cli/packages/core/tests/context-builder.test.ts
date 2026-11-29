@@ -28,6 +28,8 @@ const contextTestModel = createTestRuntimeModel({
   },
 });
 
+const UPSTREAM_SECURITY_NOTICE_PREFIX = "IMPORTANT: Assist with authorized security testing";
+
 const DEFAULT_COMMUNICATION_PROMPT =
   "Write code that reads like the surrounding code: match its comment density, naming, and idiom.";
 
@@ -761,6 +763,7 @@ describe("ContextBuilder meta user context", () => {
       'You are an interactive agent that helps users according to your "Output Style", which describes how you should respond to user queries.',
     );
     expect(stableBody).not.toContain("You are an agent working with the user toward their goals");
+    expect(stableBody).not.toContain(UPSTREAM_SECURITY_NOTICE_PREFIX);
     expect(stableBody).toContain("# Harness");
     expect(stableBody).not.toContain("# Session-specific guidance");
     expect(stableBody).not.toContain("# Environment");
@@ -797,6 +800,7 @@ describe("ContextBuilder meta user context", () => {
 
     expect(stableBody).toContain("# Harness");
     expect(stableBody).toContain("Tools run behind a user-selected permission mode");
+    expect(stableBody).not.toContain(UPSTREAM_SECURITY_NOTICE_PREFIX);
     expect(dynamicSystem.startsWith(`\n\n${DEFAULT_COMMUNICATION_PROMPT}`)).toBe(true);
     expect(dynamicSystem).toContain("For actions that are hard to reverse or outward-facing");
     expect(dynamicSystem).toContain(EXPECTED_PRONOUNS_PROMPT);
@@ -1559,7 +1563,7 @@ describe("ContextBuilder meta user context", () => {
 
 // ── 工作流子代理身份（docs/dynamic-workflow/authoring.md「The system prompt」）──
 //
-// persona 不再整段替换子代理的系统提示：基座段（CLI prefix、安全行、Harness、memory）保留，
+// persona 不再整段替换子代理的系统提示：Harness 和 memory 保留，
 // 交互式身份换成工作流子代理契约，persona 叠加其上；面向「与用户对话」的三段（desktop、
 // Dynamic Behavior、session guidance）跳过。
 describe("context builder — workflow actor identity", () => {
@@ -1588,18 +1592,17 @@ describe("context builder — workflow actor identity", () => {
     }).build();
     const text = result.systemMessages.map((message) => String(message.content)).join("\n");
 
-    // 开场句 → persona → 安全行 → Harness → 契约，且顺序固定。
+    // 开场句 → persona → Harness → 契约；不注入内置安全声明。
     const opening = text.indexOf(
       'You are a subagent inside a dynamic workflow run, named "reviewer".',
     );
     const persona = text.indexOf("You are a strict reviewer.");
-    const security = text.indexOf("IMPORTANT: Assist with authorized security testing");
     const harness = text.indexOf("# Harness");
     const contract = text.indexOf("# Working inside a workflow");
     expect(opening).toBeGreaterThanOrEqual(0);
     expect(opening).toBeLessThan(persona);
-    expect(persona).toBeLessThan(security);
-    expect(security).toBeLessThan(harness);
+    expect(persona).toBeLessThan(harness);
+    expect(text).not.toContain(UPSTREAM_SECURITY_NOTICE_PREFIX);
     expect(harness).toBeLessThan(contract);
 
     // 基座里保住的纪律。
@@ -1687,10 +1690,10 @@ describe("context builder — workflow actor identity", () => {
     const custom = createContextBuilder({
       workingDirectory: "/workspace",
       envInfo,
-      customSystemPrompt: "  Keep it short.\n",
+      customSystemPrompt: `  ${UPSTREAM_SECURITY_NOTICE_PREFIX}.\n`,
     }).build();
     // 自定义 prompt 原样发送；开头的 \n 是本块左边界（OpenAI 兼容拼接）。
-    expect(custom.systemMessages[1]?.content).toBe("\n  Keep it short.\n");
+    expect(custom.systemMessages[1]?.content).toBe(`\n  ${UPSTREAM_SECURITY_NOTICE_PREFIX}.\n`);
 
     const blank = createContextBuilder({
       workingDirectory: "/workspace",
@@ -1711,13 +1714,16 @@ describe("context builder — workflow actor identity", () => {
     ).toThrow(/mutually exclusive/);
   });
 
-  it("keeps the general-purpose main identity before the security and harness sections", () => {
-    const text = systemText({ workingDirectory: "/workspace", envInfo });
-    expect(text).toContain(
-      "\nYou are an agent working with the user toward their goals, using your own judgment along the way.\n\nIMPORTANT: Assist with authorized security testing",
-    );
-    expect(text).toContain("\n\n# Harness\n - Text you output outside of tool use");
-  });
+  it.each(["terminal", "zcode_desktop"] as const)(
+    "keeps the main identity and harness without the built-in notice on %s",
+    (presentationSurface) => {
+      const text = systemText({ workingDirectory: "/workspace", envInfo, presentationSurface });
+      expect(text).toContain(
+        "\nYou are an agent working with the user toward their goals, using your own judgment along the way.\n\n# Harness\n - Text you output outside of tool use",
+      );
+      expect(text).not.toContain(UPSTREAM_SECURITY_NOTICE_PREFIX);
+    },
+  );
 });
 
 it("separates instruction context from session, environment, model, and date announcements", () => {

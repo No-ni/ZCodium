@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -145,7 +145,7 @@ interface AutomationRecord {
 }
 
 function automationDatabasePath(): string {
-  return join(homedir(), ".zcode", "v2", "tasks-index.sqlite");
+  return join(resolveE2EStorageRoot(), "v2", "tasks-index.sqlite");
 }
 
 function readAutomationRecordByTitle(title: string): AutomationRecord | null {

@@ -63,11 +63,21 @@ export const completeProviderAccessDataSchema = z.discriminatedUnion("type", [
   completeZhipuAccountAccessDataSchema,
 ]);
 
+export const providerRequestCompressionDataSchema = z.enum([
+  "auto",
+  "off",
+  "brotli",
+  "gzip",
+  "zstd",
+]);
+
 export const completeProviderApiDataSchema = z
   .object({
     type: providerApiTypeDataSchema,
     baseUrl: nonBlankRequiredString.pipe(z.string().url()),
     headers: z.record(z.string(), z.string()).readonly().nullable().optional(),
+    requestCompression: providerRequestCompressionDataSchema.optional(),
+    responsesStateful: z.boolean().optional(),
   })
   .strict();
 export const providerApiDataSchema = z

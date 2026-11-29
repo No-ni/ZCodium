@@ -79,9 +79,7 @@ describe("WebFetch tool", () => {
     expect(processingPrompt).toContain("Web page content:");
     expect(processingPrompt).toContain("---\n# Install");
     expect(processingPrompt).toContain("\nWhat should I run?\n");
-    expect(processingPrompt).toContain(
-      "Provide a concise response based only on the content above.",
-    );
+    expect(processingPrompt).toMatch(/\nProvide a concise response based only on the content above\.\n$/u);
     expect(processingPrompt).not.toContain(
       "IMPORTANT: WebFetch WILL FAIL for authenticated or private URLs.",
     );

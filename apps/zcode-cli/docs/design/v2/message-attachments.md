@@ -291,6 +291,8 @@ interface MessageProjector {
 
 ### 413 请求体防线
 
+ZCodium 在下述上游共享预算之前应用单张图片限制和独立的图片总量/张数预算；作用域、批量淘汰和设置见[图片处理契约](../../../../../docs/specs/zcodium/image-request-policy.md)。
+
 图片导致的 413 属于 HTTP request body 问题，不应只依赖 token compact。即使图片 token 估算很低，base64 JSON body 仍可能超过 provider、代理或网关限制。因此 provider request 投影层必须承担硬字节预算：
 
 - 每次调用 provider 前，图片、PDF、其他二进制文件和视频共用一个 `40MiB`

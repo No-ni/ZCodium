@@ -22,6 +22,8 @@ Dream
 - Model 的身份、Provider、Properties、访问绑定保持冻结；单次 Memory 请求仍可通过
   `ModelRequest.options` 覆盖 `maxOutputTokens`、reasoning 等调用选项。
 
+ZCodium 对 Extraction 支持独立的 [记忆总结模型](../../specs/zcodium/summary-model.md)：偏好在一次提取开始时按设备读取，不重读主会话 Selection；未配置或不可用时才使用上面的原路径。
+
 ## Semantic Recall
 
 Semantic Recall 当前保持关闭。本轮只收正模型归属这一项低成本实现，为后续开放清除
@@ -77,7 +79,7 @@ Extraction Snapshot
 ```
 
 Extraction 继续为自己的模型请求附加独立 telemetry、`skipTranscript` 和 Memory 工具权限，
-但这些属于 Invocation Context，不得借此重新创建或重新选择模型。
+但这些属于 Invocation Context，不得借此重新创建或重新选择模型。ZCodium 的 Memory Agent 请求以[总结模型契约](../../specs/zcodium/summary-model.md#流式请求与最终更新)规定的流式方式接收结果。
 
 ## 单轮跳过 Extraction
 

@@ -1,4 +1,6 @@
 import { CalendarDays } from "lucide-react";
+import type { GitHubUpdatePresentation } from "@zcode/shared";
+import { GitHubReleaseNotesMarkdown } from "@/UpdateReleaseNotesTooltip.js";
 import { cn } from "@/components/lib/utils.js";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -23,13 +25,17 @@ type LocalizedUpdateReleaseNotes = {
 export function UpdateStatusDialog({
   displayVersion,
   edgeToEdge = false,
+  githubRelease,
+  githubActionFailed,
   intl,
   isUpdateActionPending,
   autoDownloadAndInstallUpdates,
+  localizedUpdateReleaseNotes,
   onAutoDownloadAndInstallUpdatesChange,
   onCancelDownload,
   onDownloadUpdate,
   onOpenChange,
+  onOpenReleaseNotesExternalUrl,
   onRestartUpdate,
   onSkipUpdate,
   open,
@@ -42,6 +48,8 @@ export function UpdateStatusDialog({
 }: {
   displayVersion: string;
   edgeToEdge?: boolean;
+  githubRelease?: GitHubUpdatePresentation;
+  githubActionFailed?: boolean;
   intl: IntlInstance;
   isUpdateActionPending: boolean;
   autoDownloadAndInstallUpdates: boolean;
@@ -64,6 +72,11 @@ export function UpdateStatusDialog({
   const isBeforeDownload = phase === "before-download";
   const isDownloading = phase === "downloading";
   const isDownloaded = phase === "downloaded";
+  const releasePageOnly = githubRelease?.delivery === "release-page";
+  const hasReleaseNotes = Boolean(localizedUpdateReleaseNotes?.markdown);
+  const showReleaseDetails = Boolean(
+    githubRelease && !isDownloading && (hasReleaseNotes || releasePageOnly || githubActionFailed),
+  );
   const dialogTitleId = isDownloaded
     ? "updateDialog.readyTitle"
     : isDownloading
@@ -88,7 +101,7 @@ export function UpdateStatusDialog({
   );
   const contentClassName = cn(
     "max-h-[calc(100vh-2rem)] max-w-[calc(100vw-2rem)] overflow-hidden p-5 sm:max-w-lg",
-    edgeToEdge && !isDownloading
+    edgeToEdge && !isDownloading && !showReleaseDetails
       ? // 普通/下载完成状态没有中间内容，不能继续使用 minmax(0,1fr)。
         // 否则 footer 会占满剩余窗口高度，按钮被垂直居中后看起来像中间有大块空白。
         "grid-rows-[auto_auto]"
@@ -126,6 +139,35 @@ export function UpdateStatusDialog({
         </div>
       </DialogHeader>
 
+      {showReleaseDetails ? (
+        <section
+          className="min-h-0 min-w-0 space-y-2 overflow-auto [app-region:no-drag]"
+          data-testid="github-update-release-details"
+        >
+          {hasReleaseNotes && localizedUpdateReleaseNotes ? (
+            <>
+              <h3 className="text-ui-base font-medium">{localizedUpdateReleaseNotes.title}</h3>
+              {localizedUpdateReleaseNotes.markdown ? (
+                <GitHubReleaseNotesMarkdown
+                  markdown={localizedUpdateReleaseNotes.markdown}
+                  onOpenExternalUrl={onOpenReleaseNotesExternalUrl}
+                />
+              ) : null}
+            </>
+          ) : null}
+          {releasePageOnly ? (
+            <p className="text-ui-sm text-foreground-subtle">
+              {intl.formatMessage({ id: "updateDialog.githubAssetUnavailable" })}
+            </p>
+          ) : null}
+          {githubActionFailed ? (
+            <p role="alert" className="text-ui-sm text-destructive">
+              {intl.formatMessage({ id: "updateDialog.githubActionFailed" })}
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
       {isDownloading ? (
         <div className="min-h-0 overflow-y-auto [app-region:no-drag]">
           <section className="space-y-2" aria-live="polite">
@@ -149,7 +191,7 @@ export function UpdateStatusDialog({
       ) : null}
 
       <div className={cn("[app-region:no-drag]", isDownloading ? "-mt-2" : null)}>
-        {isBeforeDownload ? (
+        {isBeforeDownload && !releasePageOnly ? (
           <label className="mb-4 flex min-w-0 items-center gap-2 text-ui-base leading-5 text-foreground">
             <Checkbox
               checked={autoDownloadAndInstallUpdates}
@@ -160,7 +202,9 @@ export function UpdateStatusDialog({
             />
             <span className="min-w-0">
               {intl.formatMessage({
-                id: "updateDialog.autoDownloadAndInstall",
+                id: githubRelease
+                  ? "settings.githubAutoDownloadUpdates"
+                  : "updateDialog.autoDownloadAndInstall",
               })}
             </span>
           </label>
@@ -225,7 +269,12 @@ export function UpdateStatusDialog({
                 disabled={isUpdateActionPending}
                 onClick={() => void onRestartUpdate()}
               >
-                {intl.formatMessage({ id: "updateDialog.restartToUpdate" })}
+                {intl.formatMessage({
+                  id:
+                    githubRelease?.delivery === "disk-image"
+                      ? "updateDialog.openDiskImage"
+                      : "updateDialog.restartToUpdate",
+                })}
               </Button>
             ) : isDownloading ? (
               <Button
@@ -244,9 +293,16 @@ export function UpdateStatusDialog({
                 size="lg"
                 className="h-9 px-4"
                 disabled={isUpdateActionPending}
-                onClick={() => void onDownloadUpdate()}
+                onClick={() => {
+                  if (releasePageOnly) onOpenReleaseNotesExternalUrl(githubRelease.releaseUrl);
+                  else void onDownloadUpdate();
+                }}
               >
-                {intl.formatMessage({ id: "updateDialog.downloadAndUpdate" })}
+                {intl.formatMessage({
+                  id: releasePageOnly
+                    ? "updateDialog.openReleasePage"
+                    : "updateDialog.downloadAndUpdate",
+                })}
               </Button>
             )}
           </div>

@@ -1,6 +1,3 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import {
   TID_SETTINGS_LOCALE_SELECT_ITEM,
   TID_SETTINGS_LOCALE_SELECT_TRIGGER,
@@ -15,13 +12,13 @@ import {
   clickTestIdByDom,
   clickTestIdByWebDriver,
   quitElectronAppGracefully,
+  readSettings,
+  seedSettings,
   waitForDefaultWorkspaceReady,
   waitForWorkspaceApp,
 } from "#e2e/helpers/desktop-app";
 import { skipOccupationOnboardingIfPresent } from "#e2e/helpers/occupation-onboarding";
 import { sel } from "#e2e/helpers/selectors";
-
-const SETTINGS_FILE = join(homedir(), ".zcode", "v2", "setting.json");
 
 describe("设置语言 System default E2E", () => {
   after(async () => {
@@ -65,7 +62,7 @@ describe("设置语言 System default E2E", () => {
 
 async function prepareEnglishPreference() {
   await quitElectronAppGracefully();
-  await writeSettings({
+  await seedSettings({
     locale: "en-US",
     localePreference: "en-US",
     lastWorkspaceSession: [
@@ -110,18 +107,4 @@ async function assertBodyTextIncludes(expectedTexts: string[]) {
       timeoutMsg: `页面没有显示预期文本: ${expectedTexts.join(" / ")}`,
     },
   );
-}
-
-async function writeSettings(patch: Record<string, unknown>) {
-  await mkdir(join(homedir(), ".zcode", "v2"), { recursive: true });
-  const current = await readSettings();
-  await writeFile(SETTINGS_FILE, JSON.stringify({ ...current, ...patch }, null, 2), "utf-8");
-}
-
-async function readSettings(): Promise<Record<string, unknown>> {
-  try {
-    return JSON.parse(await readFile(SETTINGS_FILE, "utf-8")) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
 }

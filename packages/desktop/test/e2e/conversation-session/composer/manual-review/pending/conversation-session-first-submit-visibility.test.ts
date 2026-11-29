@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { TID_V4_SESSION_PANE, testId } from "@zcode/shared/test-ids";
 import {
   prepareV4ConversationE2E,
@@ -115,7 +116,7 @@ describe("草稿首发列表与详情同步", () => {
           .every((frame) => frame.newRows === 0),
       ).toBe(true);
       const db = new DatabaseSync(
-        join(process.env.ZCODE_E2E_HOME_DIR!, ".zcode/v2/tasks-index.sqlite"),
+        join(resolveE2EStorageRoot(), "v2/tasks-index.sqlite"),
         { readOnly: true },
       );
       try {

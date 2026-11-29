@@ -40,6 +40,7 @@ import {
   closeCodeViewerSidePane,
   openWhiteboardSidePane,
   openModelTrajectorySidePane,
+  openRequestRecordsSidePane,
   openTerminalSidePane,
   openSubagentSessionSidePane,
   openSubagentDirectorySidePane,
@@ -1314,6 +1315,12 @@ export function useAppPanels(options: {
     workspaceRemoteSessionId,
   ]);
 
+  const handleOpenRequestRecords = useCallback(() => {
+    if (!activeTaskId || sidePaneOwnerIdRef.current !== activeTaskId) return;
+    revealSidePaneForCurrentOwner();
+    commitOpenedSidePaneState((current) => openRequestRecordsSidePane(current, activeTaskId));
+  }, [activeTaskId, commitOpenedSidePaneState, revealSidePaneForCurrentOwner]);
+
   const handleOpenModelTrajectory = useCallback(
     (params: { taskId: string; title?: string | null }) => {
       if (!params.taskId) {
@@ -2145,6 +2152,7 @@ export function useAppPanels(options: {
     handleOpenGit,
     handleOpenTreemapping,
     handleOpenWhiteboard,
+    handleOpenRequestRecords,
     handleOpenDeveloperTools,
     handleOpenExtensionView,
     handleOpenExtensionLogs,

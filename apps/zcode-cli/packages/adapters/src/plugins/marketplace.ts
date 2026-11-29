@@ -11,7 +11,12 @@ import type {
   PluginStoreRegion,
 } from "@zcode/contracts";
 import { isOfficialMarketplaceId, ZCODE_OFFICIAL_PLUGIN_MARKETPLACE } from "@zcode/contracts";
-import { DEFAULT_PLUGIN_MARKETPLACES, sanitizeZCodeRuntimeEnv } from "@zcode/shared";
+import {
+  DEFAULT_PLUGIN_MARKETPLACES,
+  ZCODE_OFFICIAL_PLUGIN_CATALOG_URL,
+  isZCodiumOfficialServiceHostname,
+  sanitizeZCodeRuntimeEnv,
+} from "@zcode/shared";
 import { loadPluginMcpServerDefinitions, resolvePluginMcpServers } from "./mcp.js";
 import {
   appendPluginSourceCleanupError,
@@ -25,11 +30,16 @@ import {
 import { enumeratePluginComponents, type PluginComponentGroup } from "./plugin-components.js";
 import { applyNetworkEgressEnv } from "../network/subprocess-env.js";
 import { createNodeWebFetchHttpClientAdapter } from "../http/index.js";
-import { writeCdnOfficialMarketplacePartition } from "./official-marketplace.js";
 import {
+  EXCLUDED_OFFICIAL_PLUGIN_NAME,
+  writeCdnOfficialMarketplacePartition,
+} from "./official-marketplace.js";
+import {
+  isOfficialPluginZipUrl,
   isZipPluginUrlSource,
   readZipPluginSourceSha256,
   resolveZipPluginSource,
+  type ResolveZipPluginSourceInput,
 } from "./zip-source.js";
 import {
   activateDirectoryAtomically,
@@ -56,9 +66,7 @@ const KNOWN_MARKETPLACES_FILE = "known_marketplaces.json";
 const INSTALLED_PLUGINS_FILE = "installed_plugins.json";
 const MARKETPLACE_FILE = "marketplace.json";
 const CLAUDE_OFFICIAL_MARKETPLACE = "claude-plugins-official";
-const PLUGIN_ICON_SOURCES_FILE = "icon-sources.json";
 const PLUGIN_ICON_ASSETS_BASE_URL = "https://cdn-zcode.z.ai/zcode/official-plugin/assets/";
-const PLUGIN_ICON_SOURCES_URL = `${PLUGIN_ICON_ASSETS_BASE_URL}${PLUGIN_ICON_SOURCES_FILE}`;
 const MARKETPLACE_JSON_MAX_BYTES = 10 * 1024 * 1024;
 const MARKETPLACE_JSON_MAX_REDIRECTS = 5;
 const MARKETPLACE_JSON_TIMEOUT_MS = 180_000;
@@ -430,13 +438,19 @@ export async function addMarketplace(input: {
   let loaded: LoadMarketplaceResult | undefined;
   let knownMarketplaceActivation: KnownMarketplaceActivation | undefined;
   let marketplaceActivation: AtomicDirectoryActivation | undefined;
+  const official = input.trustedId === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE;
+  // 历史记录或项目配置不能重定向官方身份；只对内部官方刷新使用固定匿名目录。
+  const source: MarketplaceSource = official
+    ? { source: "url", url: ZCODE_OFFICIAL_PLUGIN_CATALOG_URL }
+    : input.source;
   try {
     // Claude 官方目录与图标映射并行获取；图标只是展示增强，失败时会回退本地缓存或空映射。
     const iconSourcesPromise =
       input.trustedId === CLAUDE_OFFICIAL_MARKETPLACE
         ? loadClaudePluginIconSources(input.storageRoot, operationSignal)
         : null;
-    loaded = await loadMarketplaceFromSource(input.source, input.storageRoot, {
+    loaded = await loadMarketplaceFromSource(source, input.storageRoot, {
+      official,
       persist: false,
       signal: operationSignal,
     });
@@ -455,9 +469,7 @@ export async function addMarketplace(input: {
       input.trustedId === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE &&
       loaded.manifest.name !== ZCODE_OFFICIAL_PLUGIN_MARKETPLACE
     ) {
-      throw new Error(
-        `Official marketplace source must provide ${ZCODE_OFFICIAL_PLUGIN_MARKETPLACE}, received ${loaded.manifest.name}`,
-      );
+      throw new Error("Official marketplace returned an invalid identity");
     }
     const iconSources = iconSourcesPromise ? await iconSourcesPromise : new Map<string, string>();
     const enrichedRaw =
@@ -469,7 +481,7 @@ export async function addMarketplace(input: {
       loaded.manifest.name === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE
         ? parseRequiredMarketplaceManifest(
             await writeCdnOfficialMarketplacePartition({
-              manifest: loaded.manifest.raw,
+              manifest: sanitizeOfficialCdnMarketplace(loaded.manifest),
               storageRoot: input.storageRoot,
             }),
           )
@@ -496,7 +508,7 @@ export async function addMarketplace(input: {
     const now = new Date().toISOString();
     const record: KnownMarketplaceRecord = {
       id: loaded.manifest.name,
-      source: input.source,
+      source,
       name: loaded.manifest.name,
       ...(loaded.manifest.description ? { description: loaded.manifest.description } : {}),
       addedAt: now,
@@ -620,59 +632,59 @@ function isSafePluginIconPath(icon: string): boolean {
 }
 
 async function loadClaudePluginIconSources(
-  storageRoot: string,
-  operationSignal?: AbortSignal,
+  _storageRoot: string,
+  _operationSignal?: AbortSignal,
 ): Promise<Map<string, string>> {
-  const cachePath = join(storageRoot, PLUGIN_ICON_SOURCES_FILE);
-  const cached = (): Map<string, string> => parsePluginIconSources(readJsonFileSync(cachePath));
-  const controller = new AbortController();
-  const abort = (): void => controller.abort();
-  operationSignal?.addEventListener("abort", abort, { once: true });
-  const timeout = setTimeout(abort, 10_000);
-  try {
-    const response = await requestMarketplaceJson(
-      PLUGIN_ICON_SOURCES_URL,
-      undefined,
-      controller.signal,
-      10_000,
-    );
-    const value = response;
-    const parsed = parsePluginIconSources(value);
-    if (parsed.size === 0) return cached();
-    // 缓存只保留产品需要的字段，不落盘素材源机器路径等 provenance 信息。
-    const sanitized: PluginIconSourceRecord[] = [...parsed.entries()].map(([name, iconUrl]) => ({
-      name,
-      icon: new URL(iconUrl).pathname.slice(new URL(PLUGIN_ICON_ASSETS_BASE_URL).pathname.length),
-      mimeType: "image/png",
-    }));
-    try {
-      await writeJsonFile(cachePath, sanitized);
-    } catch {
-      // 图标缓存写入失败不影响本次 marketplace 主数据刷新。
-    }
-    return parsed;
-  } catch {
-    return cached();
-  } finally {
-    clearTimeout(timeout);
-    operationSignal?.removeEventListener("abort", abort);
-  }
+  // 旧图标索引指向官方 CDN；不复用缓存 URL，也不自动拉取映射。
+  return new Map();
 }
 
 async function requestMarketplaceJson(
   url: string,
   headers?: Record<string, string>,
   signal?: AbortSignal,
-  timeoutMs = MARKETPLACE_JSON_TIMEOUT_MS,
+  official = false,
 ): Promise<unknown> {
   const client = createNodeWebFetchHttpClientAdapter({
     env: process.env,
     maxResponseBytes: MARKETPLACE_JSON_MAX_BYTES,
-    timeoutMs,
+    timeoutMs: MARKETPLACE_JSON_TIMEOUT_MS,
   });
+  if (official) {
+    // 不带自定义 header，不读取 Location；错误只保留分类／状态码。
+    if (url !== ZCODE_OFFICIAL_PLUGIN_CATALOG_URL) {
+      throw new Error("Official marketplace URL is not allowed");
+    }
+    const response = await client
+      .request({ method: "GET", redirect: "manual", url }, { signal })
+      .catch(() => {
+        throwIfPluginOperationAborted(signal);
+        throw new Error("Official marketplace request failed");
+      });
+    if (response.status !== 200) {
+      throw new Error(`Official marketplace returned HTTP ${response.status}`);
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(new TextDecoder().decode(response.body));
+    } catch {
+      throw new Error("Official marketplace response is not valid JSON");
+    }
+    if (
+      !isRecord(value) ||
+      value.name !== ZCODE_OFFICIAL_PLUGIN_MARKETPLACE ||
+      !Array.isArray(value.plugins)
+    ) {
+      throw new Error("Official marketplace response has an invalid identity or plugin list");
+    }
+    return value;
+  }
   let currentHeaders = headers;
   let currentUrl = url;
   for (let redirectCount = 0; redirectCount <= MARKETPLACE_JSON_MAX_REDIRECTS; redirectCount += 1) {
+    if (isZCodiumOfficialServiceHostname(new URL(currentUrl).hostname)) {
+      throw new Error("Official marketplace requests require the registered source");
+    }
     const response = await client.request(
       {
         ...(currentHeaders ? { headers: currentHeaders } : {}),
@@ -829,8 +841,10 @@ export async function installMarketplacePlugin(input: {
   const rootManifest = loadMarketplaceManifestSync(input.storageRoot, input.marketplace);
   const closure = resolveDependencyClosure({
     allowCrossMarketplaces:
-      input.allowCrossMarketplaces ??
-      new Set(rootManifest?.allowCrossMarketplaceDependenciesOn ?? []),
+      input.marketplace === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE
+        ? new Set<string>()
+        : (input.allowCrossMarketplaces ??
+          new Set(rootManifest?.allowCrossMarketplaceDependenciesOn ?? [])),
     marketplace: input.marketplace,
     name: input.name,
     storageRoot: input.storageRoot,
@@ -940,6 +954,15 @@ export async function validateMarketplacePlugin(input: {
     storageRoot: input.storageRoot,
   });
 
+  if (isOfficialRemoteEntry(input.marketplace, plugin)) {
+    // 预检不物化远端包；完整校验留给明确安装的事务。
+    try {
+      readOfficialCdnZipSource(plugin);
+    } catch (error) {
+      diagnostics.push(toValidationDiagnostic(error, `${input.name}@${input.marketplace}`));
+    }
+    return diagnostics;
+  }
   let resolved: ResolvedPluginSourceRoot | null = null;
   try {
     resolved = await resolvePluginSourceRoot({
@@ -966,7 +989,7 @@ export async function validateMarketplacePlugin(input: {
 /**
  * 按需枚举单个插件的组件「名称 + 描述」，供 marketplace 详情 UI 使用。
  * - 已安装插件：直接读本地缓存/安装目录，无需联网。
- * - 未安装候选：解析并按需临时 clone 插件源（finally 清理临时目录），参照 validateMarketplacePlugin。
+ * - 官方未安装候选仅展示目录元数据；其他市场保留按需解析组件，参照 validateMarketplacePlugin。
  * 组件名称与描述来自组件目录的 frontmatter（command/agent 的 .md、skill 的 SKILL.md）、
  * 以及 manifest（hooks 事件名、mcpServers 名称、object 形式声明的 commands/agents）。
  * 任何一类组件读取失败都降级为「能拿到多少返回多少」+ 诊断，不抛断整个详情。
@@ -1041,6 +1064,16 @@ export async function describeMarketplacePlugin(input: {
     return { components: [], diagnostics };
   }
 
+  if (isOfficialRemoteEntry(input.marketplace, entry)) {
+    // 浏览或预加载详情不能偷偷下载可执行插件；组件列表在已安装后从本地读取。
+    try {
+      readOfficialCdnZipSource(entry);
+      return { components: [], diagnostics, metadata: { version: entry.version } };
+    } catch (error) {
+      diagnostics.push(toValidationDiagnostic(error, pluginId));
+      return { components: [], diagnostics };
+    }
+  }
   let resolved: ResolvedPluginSourceRoot | null = null;
   try {
     resolved = await resolvePluginSourceRoot({
@@ -1355,6 +1388,7 @@ async function cacheMarketplacePlugin(input: {
 }): Promise<CachedMarketplacePluginResult> {
   throwIfPluginOperationAborted(input.signal);
   const sourceRoot = await resolvePluginSourceRoot({
+    allowOfficialCdnDownload: true,
     entry: input.entry,
     marketplace: input.marketplace,
     signal: input.signal,
@@ -1428,7 +1462,90 @@ async function cacheMarketplacePlugin(input: {
   return { ...(activation ? { activation } : {}), record };
 }
 
+function isOfficialRemoteEntry(marketplace: string, entry: PluginMarketplaceEntry): boolean {
+  return (
+    marketplace === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE &&
+    entry.source !== "filesystem" &&
+    entry.source !== "sea"
+  );
+}
+
+function readOfficialCdnZipSource(entry: PluginMarketplaceEntry): ResolveZipPluginSourceInput {
+  const source = entry.source;
+  if (
+    entry.name === EXCLUDED_OFFICIAL_PLUGIN_NAME ||
+    !isZipPluginUrlSource(source) ||
+    !isRecord(source)
+  ) {
+    throw new Error("Official plugin archive source is not supported");
+  }
+  const { url } = source;
+  const sha256 = readZipPluginSourceSha256(source);
+  if (
+    typeof url !== "string" ||
+    !isOfficialPluginZipUrl(url) ||
+    !entry.version ||
+    !url.endsWith(`/${entry.name}/${entry.version}/plugin.zip`) ||
+    !sha256 ||
+    !SOURCE_SHA256_PATTERN.test(sha256) ||
+    ("headers" in source && source.headers !== undefined) ||
+    entry.dependencies?.some(
+      (id) =>
+        parsePluginId(qualifyDependency(id, ZCODE_OFFICIAL_PLUGIN_MARKETPLACE)).marketplace !==
+        ZCODE_OFFICIAL_PLUGIN_MARKETPLACE,
+    )
+  ) {
+    throw new Error(
+      "Official plugin archive does not match its permitted identity, digest or dependencies",
+    );
+  }
+  return {
+    officialCdn: true,
+    path: readOptionalZipPluginSourcePath(source),
+    sha256,
+    stripRoot: readOptionalZipPluginSourceStripRoot(source),
+    url,
+  };
+}
+
+function sanitizeOfficialCdnMarketplace(
+  manifest: PluginMarketplaceManifest,
+): Record<string, unknown> {
+  const names = new Set<string>();
+  const plugins = manifest.plugins.flatMap((entry) => {
+    if (names.has(entry.name)) return [];
+    try {
+      const { path, sha256, stripRoot, url } = readOfficialCdnZipSource(entry);
+      // 只保留已知 ZIP 字段；远端目录不能伪造本地缓存，也不能注入其他图片出口。
+      const raw = { ...entry.raw };
+      delete raw.cachePath;
+      delete raw.heroImage;
+      delete raw.strict;
+      if (
+        typeof raw.icon !== "string" ||
+        !/^https:\/\/cdn-zcode\.z\.ai\/zcode\/official-plugin\/assets\/[a-z0-9_-]+\/icon\.png$/u.test(
+          raw.icon,
+        )
+      ) {
+        delete raw.icon;
+      }
+      names.add(entry.name);
+      return [{ ...raw, source: { source: "url", type: "zip", path, sha256, stripRoot, url } }];
+    } catch {
+      return [];
+    }
+  });
+  if (manifest.plugins.length > 0 && plugins.length === 0) {
+    throw new Error("Official marketplace has no permitted plugin entries");
+  }
+  const raw = { ...manifest.raw };
+  delete raw.allowCrossMarketplaceDependenciesOn;
+  delete raw.metadata;
+  return { ...raw, plugins };
+}
+
 async function resolvePluginSourceRoot(input: {
+  allowOfficialCdnDownload?: boolean;
   entry: PluginMarketplaceEntry;
   manifest?: PluginMarketplaceManifest;
   marketplace: string;
@@ -1438,6 +1555,16 @@ async function resolvePluginSourceRoot(input: {
 }): Promise<ResolvedPluginSourceRoot> {
   throwIfPluginOperationAborted(input.signal);
   const source = input.entry.source;
+  if (isOfficialRemoteEntry(input.marketplace, input.entry)) {
+    // 仅安装事务授予包下载权限；第三方清单即使在预检中冒用官方 ID 也不能借用该通道。
+    if (!input.allowOfficialCdnDownload) {
+      throw new Error("Official plugin archive download requires an install transaction");
+    }
+    return resolveZipPluginSource({
+      ...readOfficialCdnZipSource(input.entry),
+      signal: input.signal,
+    });
+  }
   const marketplaceDir =
     input.sourceRoot ?? dirname(getMarketplaceManifestPath(input.storageRoot, input.marketplace));
   const manifest =
@@ -1753,7 +1880,7 @@ function createManifestFromMarketplaceEntry(
 async function loadMarketplaceFromSource(
   source: MarketplaceSource,
   storageRoot: string,
-  options: { persist: boolean; signal?: AbortSignal },
+  options: { official?: boolean; persist: boolean; signal?: AbortSignal },
 ): Promise<LoadMarketplaceResult> {
   throwIfPluginOperationAborted(options.signal);
   switch (source.source) {
@@ -1784,7 +1911,12 @@ async function loadMarketplaceFromSource(
       return { manifest, sourceRoot: source.path };
     }
     case "url": {
-      const parsed = await requestMarketplaceJson(source.url, source.headers, options.signal);
+      const parsed = await requestMarketplaceJson(
+        source.url,
+        source.headers,
+        options.signal,
+        options.official,
+      );
       return { manifest: parseRequiredMarketplaceManifest(parsed) };
     }
     case "github": {

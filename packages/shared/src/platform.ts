@@ -20,7 +20,7 @@ import type {
 import type { OAuthStateRegistration } from "./oauth.js";
 import type {
   WebRemoteControlAuthStateChange,
-  WebRemoteControlContext,
+  WebRemoteControlStartRequest,
   WebRemoteControlReconnectWorkspaceResult,
   WebRemoteControlStartOperationResult,
   WebRemoteControlStatus,
@@ -946,7 +946,7 @@ export interface IPlatformService {
 
   /** 为当前 workspace 开启 Web 远程控制能力 */
   startWebRemoteControl(
-    context: WebRemoteControlContext,
+    context: WebRemoteControlStartRequest,
   ): Promise<WebRemoteControlStartOperationResult>;
 
   /** 关闭当前窗口已开启的 Web 远程控制能力 */
@@ -1262,7 +1262,7 @@ export interface IPlatformService {
   /** 显式 App 导航能力：只在桌面导航 owner 挂载时注册，返回真实导航提交结果。 */
   onAppControlNavigation?(handler: AppNavigationHandler): () => void;
 
-  /** 导出日志：打包 ~/.zcode/v2 及外部 agent 日志为 zip 并在系统文件浏览器中显示 */
+  /** 导出日志：打包 ~/.zcodium/v2 及外部 agent 日志为 zip 并在系统文件浏览器中显示 */
   exportLogs(): Promise<{ success: boolean; path?: string; error?: string }>;
 
   /** 截取当前窗口，用于错误反馈携带现场画面；Web fallback 可返回 null */

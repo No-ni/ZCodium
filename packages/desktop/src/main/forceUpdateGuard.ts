@@ -1,13 +1,10 @@
 import {
-  DEFAULT_ZCODE_ENDPOINT_ORIGIN,
+  ZCODIUM_UPDATE_ORIGIN,
   ZCODE_VERSION,
-  buildZCodeEndpointUrls,
   getForceUpdateMinimalVersionFromConfig,
   resolveForceUpdateRequirement,
-  resolveOptionalZCodeAuthorization,
   type ForceUpdateRequirement,
   type Locale,
-  type ZCodeJwtTokenResolver,
 } from "@zcode/shared";
 import { requestForceAutoUpdate, type ForceAutoUpdateState } from "./autoUpdater.js";
 import { showForceUpdatePrompt } from "./forceUpdatePrompt.js";
@@ -38,21 +35,15 @@ export interface ForceUpdateGuardResult {
 export interface ForceUpdateGuardOptions {
   locale: Locale;
   logger: ForceUpdateGuardLogger;
-  endpointOrigin?: string;
   fetchRemoteConfig?: () => Promise<unknown>;
-  resolveZcodeJwtToken?: ZCodeJwtTokenResolver;
   requestAutoUpdate?: (
     onStateChange?: (state: ForceAutoUpdateState) => void,
   ) => (() => void) | void;
   onBlocked?: (requirement: ForceUpdateRequirement) => void;
 }
 
-export function resolveForceUpdateClientConfigUrl(
-  endpointOrigin = DEFAULT_ZCODE_ENDPOINT_ORIGIN,
-): string {
-  const url = new URL(
-    `${buildZCodeEndpointUrls(endpointOrigin).origin}${ZCODE_CLIENT_CONFIG_API_PATH}`,
-  );
+export function resolveForceUpdateClientConfigUrl(): string {
+  const url = new URL(ZCODE_CLIENT_CONFIG_API_PATH, ZCODIUM_UPDATE_ORIGIN);
   url.searchParams.set("app_version", ZCODE_VERSION);
   url.searchParams.set("platform", `${process.platform}-${process.arch}`);
   return url.toString();
@@ -77,16 +68,13 @@ function getForceUpdateMinimalVersionFromClientConfig(config: unknown): string |
 }
 
 async function fetchRemoteForceUpdateConfig(
-  endpointOrigin?: string,
   fetchRemoteConfig?: () => Promise<unknown>,
-  resolveZcodeJwtToken?: ZCodeJwtTokenResolver,
 ): Promise<unknown> {
   if (fetchRemoteConfig) {
     return fetchRemoteConfig();
   }
 
   const { net } = await import("electron");
-  const authorization = await resolveOptionalZCodeAuthorization(resolveZcodeJwtToken);
   return new Promise<unknown>((resolve, reject) => {
     let request: ReturnType<typeof net.request>;
     let timer: ReturnType<typeof setTimeout>;
@@ -118,11 +106,8 @@ async function fetchRemoteForceUpdateConfig(
     }, FORCE_UPDATE_CONFIG_REQUEST_TIMEOUT_MS);
     timer.unref?.();
 
-    request = net.request(resolveForceUpdateClientConfigUrl(endpointOrigin));
-    // 同一 URL 可返回不同身份的配置，不能由 Chromium 的匿名 HTTP 缓存绕过本次登录头。
+    request = net.request({ url: resolveForceUpdateClientConfigUrl(), redirect: "error" });
     request.setHeader("Cache-Control", "no-cache");
-    if (authorization) request.setHeader("Authorization", authorization);
-    request.on("redirect", () => fail(new Error("force update config redirect rejected")));
     request.on("response", (response) => {
       const statusCode = response.statusCode ?? 0;
       if (statusCode < 200 || statusCode >= 300) {
@@ -160,10 +145,10 @@ async function fetchRemoteForceUpdateConfig(
 
 export async function resolveDesktopForceUpdateRequirement(options: {
   logger: ForceUpdateGuardLogger;
-  endpointOrigin?: string;
   fetchRemoteConfig?: () => Promise<unknown>;
-  resolveZcodeJwtToken?: ZCodeJwtTokenResolver;
 }): Promise<ForceUpdateRequirement | null> {
+  if (!ZCODIUM_UPDATE_ORIGIN && !options.fetchRemoteConfig) return null;
+
   const resolveFromConfig = (config: unknown) =>
     resolveForceUpdateRequirement({
       currentVersion: ZCODE_VERSION,
@@ -176,11 +161,7 @@ export async function resolveDesktopForceUpdateRequirement(options: {
     });
 
   try {
-    const remoteConfig = await fetchRemoteForceUpdateConfig(
-      options.endpointOrigin,
-      options.fetchRemoteConfig,
-      options.resolveZcodeJwtToken,
-    );
+    const remoteConfig = await fetchRemoteForceUpdateConfig(options.fetchRemoteConfig);
     const remoteRequirement = resolveFromConfig(remoteConfig);
     if (remoteRequirement) {
       return remoteRequirement;
@@ -194,12 +175,8 @@ export async function resolveDesktopForceUpdateRequirement(options: {
   return null;
 }
 
-export function resolveForceUpdateDownloadUrl(
-  locale: Locale,
-  endpointOrigin = DEFAULT_ZCODE_ENDPOINT_ORIGIN,
-): string {
-  const origin = buildZCodeEndpointUrls(endpointOrigin).origin;
-  return locale === "zh-CN" ? `${origin}/cn` : `${origin}/en`;
+export function resolveForceUpdateDownloadUrl(): string {
+  return "https://github.com/No-ni/ZCodium/releases";
 }
 
 export function formatForceUpdateDialogText(
@@ -208,7 +185,7 @@ export function formatForceUpdateDialogText(
 ): ForceUpdateDialogText {
   if (locale === "zh-CN") {
     return {
-      title: "需要升级 ZCode",
+      title: "需要升级 ZCodium",
       message: "当前版本无法继续使用",
       detail: `当前版本：v${requirement.currentVersion}\n最低可用版本：v${requirement.minimalVersion}`,
       autoUpdateButton: "自动升级",
@@ -218,7 +195,7 @@ export function formatForceUpdateDialogText(
   }
 
   return {
-    title: "Update ZCode",
+    title: "Update ZCodium",
     message: "The current version can no longer be used",
     detail: `Current version: v${requirement.currentVersion}\nMinimum supported version: v${requirement.minimalVersion}`,
     autoUpdateButton: "Auto update",
@@ -230,10 +207,7 @@ export function formatForceUpdateDialogText(
 export async function maybeBlockStartupForForceUpdate(
   options: ForceUpdateGuardOptions,
 ): Promise<ForceUpdateGuardResult> {
-  const requirement = await resolveDesktopForceUpdateRequirement({
-    ...options,
-    endpointOrigin: options.endpointOrigin,
-  });
+  const requirement = await resolveDesktopForceUpdateRequirement(options);
   if (!requirement) {
     return { blocked: false };
   }
@@ -256,7 +230,7 @@ export async function maybeBlockStartupForForceUpdate(
   }
 
   if (action === "manual") {
-    const url = resolveForceUpdateDownloadUrl(options.locale, options.endpointOrigin);
+    const url = resolveForceUpdateDownloadUrl();
     options.logger.info(`[force-update] 用户选择手动升级：${url}`);
     await shell.openExternal(url);
   }

@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import process from "node:process";
 import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
@@ -18,6 +18,7 @@ export function resolveDesktopProductionCleanPaths(cwd) {
     resolve(cwd, "out/preinstalled-tools"),
     resolve(cwd, "out/preload"),
     resolve(cwd, "out/renderer"),
+    resolve(cwd, "out/mobile-remote-control"),
     resolve(cwd, "out/plugin-sandbox"),
     resolve(cwd, "out/extension-host"),
     resolve(cwd, "out/.main-build-ready"),
@@ -63,6 +64,12 @@ export function createDesktopProductionBuildPlan({ cwd, baseEnv = process.env })
           cwd,
           env,
         },
+        {
+          command: "pnpm",
+          args: ["prepare:mobile-remote-control"],
+          cwd,
+          env,
+        },
       ],
     },
   ];
@@ -90,6 +97,46 @@ function runCommandAsync(step) {
   });
 }
 
+export async function assertDesktopMobileRemoteControlBuild(
+  cwd,
+  {
+    loadIndex = (file) => readFile(file, "utf8"),
+    assetExists = (file) => stat(file).then((entry) => entry.isFile()),
+  } = {},
+) {
+  const root = resolve(cwd, "out/mobile-remote-control");
+  try {
+    const html = await loadIndex(resolve(root, "index.html"));
+    const scripts = [...html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)].map(
+      (match) => match[1],
+    );
+    const preloads = [...html.matchAll(/<link\b[^>]*>/gi)]
+      .filter((match) => /\brel=["'](?:modulepreload|stylesheet)["']/i.test(match[0]))
+      .map((match) => match[0].match(/\bhref=["']([^"']+)["']/i)?.[1]);
+    const entries = [...new Set([...scripts, ...preloads])];
+    if (
+      !scripts.length ||
+      !entries.every(
+        (entry) =>
+          /^\/assets\/[A-Za-z0-9_.@/-]+\.(?:m?js|css)$/.test(entry ?? "") &&
+          entry.split("/").every((part) => part !== ".." && part !== "."),
+      )
+    )
+      throw new Error("missing or non-local entry");
+    if (
+      !(
+        await Promise.all(entries.map((entry) => assetExists(resolve(root, entry.slice(1)))))
+      ).every(Boolean)
+    )
+      throw new Error("entry asset missing");
+  } catch {
+    // 旧 out 复用时 electron-builder 会把缺失文件静默跳过，导致安装版只能显示远控入口却无法扫码。
+    throw new Error(
+      "LAN mobile frontend is incomplete; rebuild the desktop output before packaging.",
+    );
+  }
+}
+
 export async function runDesktopProductionBuild({ cwd = resolveDesktopBuildCwd() } = {}) {
   await cleanDesktopProductionOutput({ cwd });
   for (const step of createDesktopProductionBuildPlan({ cwd })) {
@@ -102,6 +149,7 @@ export async function runDesktopProductionBuild({ cwd = resolveDesktopBuildCwd()
 
     await runCommandAsync(step);
   }
+  await assertDesktopMobileRemoteControlBuild(cwd);
 }
 
 const isEntrypoint = process.argv[1] === fileURLToPath(import.meta.url);

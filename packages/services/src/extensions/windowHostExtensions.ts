@@ -121,7 +121,7 @@ export interface WindowHostExtensionsDeps {
   projects: Pick<IProjectService, "readProjects" | "saveProject">;
   /** 能力 models.list 的来源（§18.1 H9）：输入框模型选择器同一份视图。缺省时报 unavailable。 */
   modelSelection?: Pick<IModelSelectionService, "getView">;
-  /** 本服务的数据目录（`~/.zcode/v2/extensions`）：授权记录 grants.json 与审计目录 audit/（§17.7、§17.8）。 */
+  /** 本服务的数据目录（`<dataBaseDir>/.zcodium/v2/extensions`）：授权记录 grants.json 与审计目录 audit/（§17.7、§17.8）。 */
   dataDir: string;
   postToMain(message: ExtensionWindowToMainMessage): void;
 }

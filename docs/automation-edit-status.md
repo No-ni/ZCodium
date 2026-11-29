@@ -580,7 +580,7 @@ CronUpdate recurrence patch
   展示，不能兼任工具权限。
 - automation 定义的受支持修改路径是 `CronList` / `CronUpdate` / `CronDelete` 和
   `AutomationService`，由领域服务确保 cron、`scheduleRule`、`nextRunAt`、retry 与生命周期原子重算。
-  Bash 直改 `~/.zcode/v2/tasks-index.sqlite` 属于不受支持的行为，但本版本不在 Bash handler 中用命令
+  Bash 直改 `~/.zcodium/v2/tasks-index.sqlite` 属于不受支持的行为，但本版本不在 Bash handler 中用命令
   文本匹配声称能够机械阻止它。
 
 ```text

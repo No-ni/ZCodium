@@ -22,6 +22,7 @@ import { reportCodingPlanUpgradeClick } from "@/lib/codingPlanFunnelTelemetry.js
 
 interface CodingPlanUpgradeDialogContextValue {
   inventory: CodingPlanEntryInventory;
+  hidden?: boolean;
   openCodingPlanUpgrade: (
     target: CodingPlanUpgradeDialogTarget,
     observation?: { signal: AbortSignal; onResult: (opened: boolean) => void },
@@ -32,7 +33,30 @@ const CodingPlanUpgradeDialogContext = createContext<CodingPlanUpgradeDialogCont
   null,
 );
 
-export function CodingPlanUpgradeDialogProvider({ children }: { children: ReactNode }) {
+const disabledCodingPlanContext: CodingPlanUpgradeDialogContextValue = {
+  hidden: true,
+  inventory: { status: "error", entryPlanList: "", retry: () => undefined },
+  openCodingPlanUpgrade: () => false,
+};
+
+export function CodingPlanUpgradeDialogProvider({
+  children,
+  disabled = false,
+}: {
+  children: ReactNode;
+  disabled?: boolean;
+}) {
+  // fork 不装配官方购买和权益查询；保留兼容上下文，不让既有消费者抛错。
+  return disabled ? (
+    <CodingPlanUpgradeDialogContext.Provider value={disabledCodingPlanContext}>
+      {children}
+    </CodingPlanUpgradeDialogContext.Provider>
+  ) : (
+    <EnabledCodingPlanUpgradeDialogProvider>{children}</EnabledCodingPlanUpgradeDialogProvider>
+  );
+}
+
+function EnabledCodingPlanUpgradeDialogProvider({ children }: { children: ReactNode }) {
   const platform = usePlatform();
   const inventory = useCodingPlanEntryPlanList();
   const inventoryRef = useRef(inventory);

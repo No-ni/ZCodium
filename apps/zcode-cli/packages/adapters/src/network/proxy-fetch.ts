@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { subscribe } from "node:diagnostics_channel";
 import http from "node:http";
 import https from "node:https";
 import { ProxyAgent } from "proxy-agent";
@@ -11,6 +13,7 @@ import { readIncomingResponse, toWebResponse } from "./incoming-response.js";
 export type NetworkFetch = typeof globalThis.fetch;
 
 interface NetworkProxyFetchOptions {
+  observeRequestBodySend?: boolean;
   caCertFile?: string;
   env?: Record<string, string | undefined>;
   fetch?: NetworkFetch;
@@ -28,8 +31,19 @@ interface NormalizedFetchRequest {
 
 export function createNetworkProxyFetch(options: NetworkProxyFetchOptions): NetworkFetch {
   const directFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const sendDirect: NetworkFetch = (input, init) => {
+    const onBodySent =
+      options.observeRequestBodySend && !options.fetch
+        ? takeNetworkRequestSendObservation()
+        : undefined;
+    if (!onBodySent) return directFetch(input, init);
+    const hasBody = init?.body != null || (input instanceof Request && input.body !== null);
+    return hasBody
+      ? observeNativeFetchBodySend(onBodySent, () => directFetch(input, init))
+      : directFetch(input, init);
+  };
   if (!hasNetworkFetchPolicy(options)) {
-    return directFetch;
+    return options.observeRequestBodySend ? sendDirect : directFetch;
   }
 
   let tlsCaCertificates: Buffer | undefined;
@@ -46,20 +60,27 @@ export function createNetworkProxyFetch(options: NetworkProxyFetchOptions): Netw
   return async (input, init) => {
     const requestUrl = readFetchInputUrl(input);
     if (!requestUrl || (requestUrl.protocol !== "http:" && requestUrl.protocol !== "https:")) {
-      return directFetch(input, init);
+      return sendDirect(input, init);
     }
 
     const proxyUrl = resolveProxyUrlForRequest(requestUrl, options);
     const caCertFile = resolveTlsCaCertFile(options);
     if (!proxyUrl && !caCertFile) {
-      return directFetch(input, init);
+      return sendDirect(input, init);
     }
 
+    const onBodySent = options.observeRequestBodySend
+      ? takeNetworkRequestSendObservation()
+      : undefined;
     const request = await normalizeFetchRequest(input, init);
-    return fetchWithAgent(request, {
-      ca: caCertFile ? getTlsCaCertificates() : undefined,
-      proxyUrl,
-    });
+    return fetchWithAgent(
+      request,
+      {
+        ca: caCertFile ? getTlsCaCertificates() : undefined,
+        proxyUrl,
+      },
+      onBodySent,
+    );
   };
 }
 
@@ -109,6 +130,7 @@ async function normalizeFetchRequest(
 function fetchWithAgent(
   request: NormalizedFetchRequest,
   options: { ca?: Buffer; proxyUrl?: string },
+  onBodySent?: () => void,
 ): Promise<Response> {
   const transport = request.url.protocol === "https:" ? https : http;
 
@@ -190,6 +212,8 @@ function fetchWithAgent(
     // 监听随请求对象回收，不能提前移除或只监听一次，否则单次 MCP 失败会带崩 Agent。
     clientRequest.on("error", onRequestError);
     clientRequest.once("close", onRequestClose);
+    // finish 表示客户端已交付完整正文，不代表服务端收到；取消或写入失败时不做推算。
+    if (request.body && onBodySent) clientRequest.once("finish", onBodySent);
     clientRequest.end(request.body);
   });
 }
@@ -230,4 +254,55 @@ function headersToOutgoing(headers: Headers): http.OutgoingHttpHeaders {
     outgoing[key] = value;
   });
   return outgoing;
+}
+
+type BodySent = () => void;
+const observations = new AsyncLocalStorage<{ onBodySent: BodySent; taken?: boolean }>();
+const directRequests = new AsyncLocalStorage<{ onBodySent: BodySent; bound?: boolean }>();
+const callbacks = new WeakMap<object, BodySent>();
+let observingNativeFetch = false;
+
+export function withNetworkRequestSendObservation(
+  onBodySent: BodySent,
+  send: () => Promise<Response>,
+): Promise<Response> {
+  return observations.run({ onBodySent }, send);
+}
+
+function takeNetworkRequestSendObservation(): BodySent | undefined {
+  const observation = observations.getStore();
+  if (!observation || observation.taken) return undefined;
+  observation.taken = true;
+  return observation.onBodySent;
+}
+
+function observeNativeFetchBodySend(
+  onBodySent: BodySent,
+  send: () => Promise<Response>,
+): Promise<Response> {
+  if (!observingNativeFetch) {
+    observingNativeFetch = true;
+    // Fetch 不暴露上传完成回调。只把本次 native fetch 产生的首个 Undici 对象与记录绑定；
+    // 不按 URL 匹配，也不把其重定向或其他并发请求的事件当作本次发送完成。
+    subscribe("undici:request:create", (message) => {
+      const scope = directRequests.getStore();
+      const request = readRequestIdentity(message);
+      if (!scope || scope.bound || !request) return;
+      scope.bound = true;
+      callbacks.set(request, scope.onBodySent);
+    });
+    subscribe("undici:request:bodySent", (message) => {
+      const request = readRequestIdentity(message);
+      if (!request) return;
+      const onSent = callbacks.get(request);
+      callbacks.delete(request);
+      onSent?.();
+    });
+  }
+  return directRequests.run({ onBodySent }, send);
+}
+
+function readRequestIdentity(message: unknown): object | undefined {
+  if (!message || typeof message !== "object" || !("request" in message)) return undefined;
+  return message.request && typeof message.request === "object" ? message.request : undefined;
 }

@@ -78,3 +78,10 @@ __pycache__/
 
 # CR-01：afterPack 生成的 NSIS helper define，按架构命名，不得入库
 packages/desktop/build/generated/
+
+# ZCodium isolated validation tools, stores and outputs.
+/.zcodium-validation/
+
+# 本地代理开发指令不进入工作树提交或 GitHub 构建。
+[Aa][Gg][Ee][Nn][Tt][Ss].[Mm][Dd]
+[Ss][Uu][Bb][Aa][Gg][Ee][Nn][Tt][Ss].[Mm][Dd]

@@ -22,6 +22,7 @@ import type {
 import type { RegistryModelConfig, RegistryProviderConfig } from "@zcode/provider";
 import {
   AiSdkModelExecution,
+  createModelPromptCacheKey,
   type AiSdkResolvedModel,
   type AiSdkNetworkConfig,
   type AiSdkModelExecutionConfig,
@@ -46,6 +47,7 @@ import {
   type AiSdkModelTextRequest,
   type ResolvedAiSdkModel,
 } from "./runner-runtime.js";
+import { createModelRequestRecordTarget } from "./request-recording/index.js";
 import { resolveModelRequestCapabilities } from "./tool-search.js";
 import { createModel, type ModelExecutionRequest } from "./model.js";
 import { refreshOffPeakRequestAuth } from "./off-peak-request-auth.js";
@@ -81,6 +83,7 @@ export interface AiSdkModelAdapterOptions {
 
 export interface CreateAiSdkModelOptions {
   providerId: string;
+  providerName?: string | null;
   modelId: string;
   providerConfig: RegistryProviderConfig;
   modelConfig: RegistryModelConfig;
@@ -158,6 +161,7 @@ export class AiSdkModelAdapter {
   createModel(options: CreateAiSdkModelOptions): Model {
     const boundResolution = this.execution.bindModel({
       providerId: options.providerId,
+      providerName: options.providerName,
       modelId: options.modelId,
       providerConfig: options.providerConfig,
       supportsJsonSchemaOutput: options.modelConfig.properties.supportsJsonSchemaOutput,
@@ -262,11 +266,25 @@ export class AiSdkModelAdapter {
       optionValues: Required<ModelOptions>,
     ): ((requestAuth?: ModelRequestAuth) => ResolvedAiSdkModel) => {
       const maxOutputTokens = requireMaxOutputTokens(optionValues);
+      const sessionId = request.traceContext?.sessionId ?? request.metadata?.sessionId;
+      const wirePolicy = {
+        cacheKey: createModelPromptCacheKey(String(resolved.providerId), sessionId),
+        responsesContinuation: request.responsesContinuation,
+        skipDefaultMessagesCache: request.modelCall?.operation === "context_compaction",
+      };
+      const requestRecordTarget = createModelRequestRecordTarget(
+        this.debugDir,
+        sessionId,
+        request.modelCall?.operation,
+        request.responsesContinuation?.isFallback,
+      );
       return request.refreshRuntimeHeadersBeforeAttempt
         ? (requestAuth) => ({
             ...assertSameBoundModel(
               resolved,
               boundResolution.resolveRequest({
+                ...wirePolicy,
+                requestRecordTarget,
                 options: {
                   maxOutputTokens,
                   reasoningLevel: optionValues.reasoningLevel,
@@ -281,6 +299,8 @@ export class AiSdkModelAdapter {
           })
         : () => ({
             ...boundResolution.resolveRequest({
+              ...wirePolicy,
+              requestRecordTarget,
               options: {
                 maxOutputTokens,
                 reasoningLevel: optionValues.reasoningLevel,
@@ -293,10 +313,12 @@ export class AiSdkModelAdapter {
           });
     };
     return createModel({
-      requestCapabilities: resolveModelRequestCapabilities(
-        options.providerConfig.api.type,
-        options.providerConfig.access,
-      ),
+      requestCapabilities: {
+        ...resolveModelRequestCapabilities(options.providerConfig.api.type, options.providerConfig.access),
+        ...(boundResolution.responsesContinuationScope
+          ? { responsesContinuationScope: boundResolution.responsesContinuationScope }
+          : {}),
+      },
       providerId: resolved.providerId,
       modelId: resolved.modelId,
       displayName: options.displayName,

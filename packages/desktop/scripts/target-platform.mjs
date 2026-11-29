@@ -52,6 +52,15 @@ export function getTargetPlatform() {
   };
 }
 
+// 桌面构建入口在准备资源前拒绝 Linux；通用 CLI / Server 仍可解析 Linux 目标。
+export function getDesktopBuildTargetPlatform() {
+  const target = getTargetPlatform();
+  if (target.os !== "win32" && target.os !== "darwin") {
+    throw new Error("ZCodium desktop only supports Windows and macOS");
+  }
+  return target;
+}
+
 export function resolvePlatformKeyForPackagedApp() {
   return `${process.platform}-${process.arch}`;
 }

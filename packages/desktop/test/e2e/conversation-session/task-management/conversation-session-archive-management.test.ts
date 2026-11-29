@@ -6,6 +6,7 @@ import { openMobilePairingPage, seedMobileFixtureLogin } from "#e2e/helpers/mobi
 import { DatabaseSync } from "node:sqlite";
 import { readFile, mkdir, writeFile, access } from "node:fs/promises";
 import { join, basename } from "node:path";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { isE2EHomeDirName } from "#e2e/helpers/e2e-runtime-paths";
 import { restartIntoWorkspacePreservingProfile } from "#e2e/helpers/model-provider-restart-runtime";
 import { waitForWorkspaceApp, DEFAULT_WORKSPACE } from "#e2e/helpers/desktop-app";
@@ -15,7 +16,7 @@ const row = (id: string) => $(`[data-testid="archive-task"][data-task-id="${id}"
 const home = process.env.ZCODE_E2E_HOME_DIR!;
 const ids = ["arm-alpha", "arm-beta", "arm-scheduled", "arm-loose", "arm-removed"];
 function readRow(id: string) {
-  const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"), { readOnly: true });
+  const db = new DatabaseSync(join(resolveE2EStorageRoot(home), "v2/tasks-index.sqlite"), { readOnly: true });
   try {
     return db
       .prepare("SELECT archived,cli_deleted,project_id FROM tasks WHERE task_id=?")
@@ -73,8 +74,8 @@ describe("归档管理", () => {
     // 旧夹具在运行中的 Host 下写库且缺少必填 meta，列表可见不代表任务命令能读取它。
     await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE, {
       afterElectronProcessExit: async () => {
-        const db = new DatabaseSync(join(home, ".zcode/v2/tasks-index.sqlite"));
-        const cli = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"));
+        const db = new DatabaseSync(join(resolveE2EStorageRoot(home), "v2/tasks-index.sqlite"));
+        const cli = new DatabaseSync(join(resolveE2EStorageRoot(home), "cli/db/db.sqlite"));
         try {
           for (const [i, name] of [
             "E2E 虚拟项目甲",
@@ -152,7 +153,7 @@ describe("归档管理", () => {
               "INSERT INTO part(id,message_id,session_id,time_created,time_updated,data) VALUES('arm-fork-part','arm-fork-msg','arm-fork',1,1,?)",
             )
             .run(JSON.stringify({ type: "file", url: "zcode-artifact://arm-beta/shared" }));
-          const artifactDir = join(home, ".zcode/cli/artifacts/arm-beta");
+          const artifactDir = join(resolveE2EStorageRoot(home), "cli/artifacts/arm-beta");
           await mkdir(artifactDir, { recursive: true });
           await writeFile(join(artifactDir, "shared.png"), "retained shared attachment");
           await writeFile(join(artifactDir, "private.png"), "private attachment");
@@ -346,7 +347,7 @@ describe("归档管理", () => {
     await $('[role="option"]*=7 天后归档').click();
     await expect(days).toHaveText("7 天后归档");
     await browser.waitUntil(async () => {
-      const settings = JSON.parse(await readFile(join(home, ".zcode/v2/setting.json"), "utf8"));
+      const settings = JSON.parse(await readFile(join(resolveE2EStorageRoot(home), "v2/setting.json"), "utf8"));
       return (
         settings.taskAutoArchiveEnabled === false && settings.taskAutoArchiveOlderThanDays === 7
       );
@@ -360,7 +361,7 @@ describe("归档管理", () => {
     await expect(days).toHaveText("7 天后归档");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
-    expect(JSON.parse(await readFile(join(home, ".zcode/v2/setting.json"), "utf8"))).toMatchObject({
+    expect(JSON.parse(await readFile(join(resolveE2EStorageRoot(home), "v2/setting.json"), "utf8"))).toMatchObject({
       taskAutoArchiveEnabled: true,
       taskAutoArchiveOlderThanDays: 7,
     });
@@ -368,7 +369,7 @@ describe("归档管理", () => {
     await $('[role="option"]*=14 天后归档').click();
     await expect(days).toHaveText("14 天后归档");
     await browser.waitUntil(async () => {
-      const settings = JSON.parse(await readFile(join(home, ".zcode/v2/setting.json"), "utf8"));
+      const settings = JSON.parse(await readFile(join(resolveE2EStorageRoot(home), "v2/setting.json"), "utf8"));
       return (
         settings.taskAutoArchiveEnabled === true && settings.taskAutoArchiveOlderThanDays === 14
       );
@@ -387,7 +388,7 @@ describe("归档管理", () => {
     await $('[role="option"]*=30 天后归档').click();
     await expect(days).toHaveText("30 天后归档");
     await browser.waitUntil(async () => {
-      const settings = JSON.parse(await readFile(join(home, ".zcode/v2/setting.json"), "utf8"));
+      const settings = JSON.parse(await readFile(join(resolveE2EStorageRoot(home), "v2/setting.json"), "utf8"));
       return (
         settings.taskAutoArchiveEnabled === false && settings.taskAutoArchiveOlderThanDays === 30
       );
@@ -504,7 +505,7 @@ describe("归档管理", () => {
     await expect(confirmation).toHaveText(expect.stringContaining("shared.png"));
     await expect(confirmation).toHaveText(expect.stringContaining("arm-fork"));
     // 确认后内容变化必须拒绝旧 revision，不能扩大用户确认范围。
-    const changed = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"));
+    const changed = new DatabaseSync(join(resolveE2EStorageRoot(home), "cli/db/db.sqlite"));
     try {
       changed.prepare("UPDATE session SET time_updated=time_updated+1 WHERE id='arm-beta'").run();
     } finally {
@@ -530,7 +531,7 @@ describe("归档管理", () => {
         DEFAULT_WORKSPACE,
       ),
     ).not.toContain("E2E_PRIVATE_DRAFT");
-    const cli = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"), { readOnly: true });
+    const cli = new DatabaseSync(join(resolveE2EStorageRoot(home), "cli/db/db.sqlite"), { readOnly: true });
     try {
       expect(cli.prepare("SELECT id FROM session WHERE id=?").get("arm-beta")).toBeUndefined();
       expect(cli.prepare("SELECT id FROM session WHERE id='arm-child'").get()).toBeUndefined();
@@ -540,10 +541,10 @@ describe("归档管理", () => {
         cli.prepare("SELECT state FROM session_purge WHERE session_id='arm-beta'").get()?.state,
       ).toBe("deleted");
       await expect(
-        access(join(home, ".zcode/cli/artifacts/arm-beta/shared.png")),
+        access(join(resolveE2EStorageRoot(home), "cli/artifacts/arm-beta/shared.png")),
       ).resolves.toBeUndefined();
       await expect(
-        access(join(home, ".zcode/cli/artifacts/arm-beta/private.png")),
+        access(join(resolveE2EStorageRoot(home), "cli/artifacts/arm-beta/private.png")),
       ).rejects.toThrow();
     } finally {
       cli.close();
@@ -586,7 +587,7 @@ describe("归档管理", () => {
     expect(readRow("arm-scheduled").archived).toBe(0);
   });
   it("APD03/11：待处理输入逐项显示原因，零项可删时禁止确认", async () => {
-    const cli = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"));
+    const cli = new DatabaseSync(join(resolveE2EStorageRoot(home), "cli/db/db.sqlite"));
     try {
       cli
         .prepare(
@@ -605,7 +606,7 @@ describe("归档管理", () => {
     if (await confirmation.isDisplayed()) await browser.keys("Escape");
     await confirmation.waitForExist({ reverse: true });
     expect(readRow("arm-removed")).toBeDefined();
-    const stopped = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"));
+    const stopped = new DatabaseSync(join(resolveE2EStorageRoot(home), "cli/db/db.sqlite"));
     try {
       stopped.prepare("UPDATE session_input SET status='cancelled' WHERE id='apd-queued'").run();
     } finally {
@@ -753,7 +754,7 @@ describe("归档管理", () => {
         document.querySelector('[data-testid="archive-delete-all"]')?.hasAttribute("disabled"),
       );
       await browser.waitUntil(() => readRow("arm-removed") === undefined);
-      const cli = new DatabaseSync(join(home, ".zcode/cli/db/db.sqlite"), { readOnly: true });
+      const cli = new DatabaseSync(join(resolveE2EStorageRoot(home), "cli/db/db.sqlite"), { readOnly: true });
       try {
         expect(cli.prepare("SELECT 1 FROM session WHERE id='arm-removed'").get()).toBeUndefined();
       } finally {

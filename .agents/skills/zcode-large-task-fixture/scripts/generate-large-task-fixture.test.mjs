@@ -1,28 +1,28 @@
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 
-const fixture = vi.hoisted(() => ({ home: "" }));
-vi.mock("node:os", async (importOriginal) => ({
-  ...(await importOriginal()),
-  homedir: () => fixture.home,
-}));
+const fixture = { home: "" };
+const checkout = fileURLToPath(new URL("../../../../", import.meta.url));
+const script = fileURLToPath(new URL("./generate-large-task-fixture.mjs", import.meta.url));
 
 const originalArgv = process.argv;
 afterEach(async () => {
   process.argv = originalArgv;
   vi.restoreAllMocks();
   if (fixture.home) await rm(fixture.home, { recursive: true, force: true });
+  fixture.home = "";
 });
 
 it("生成的本地 fixture 使用路径归属，不把目录哈希写成显式身份", async () => {
-  fixture.home = await mkdtemp(join(tmpdir(), "large-task-fixture-"));
+  fixture.home = await mkdtemp(join(checkout, ".e2e-home-large-task-fixture-"));
   const workspace = join(fixture.home, "workspace");
   await mkdir(workspace);
-  const cliPath = join(fixture.home, ".zcode/cli/db/db.sqlite");
-  const indexPath = join(fixture.home, ".zcode/v2/tasks-index.sqlite");
+  const cliPath = join(fixture.home, ".zcodium/cli/db/db.sqlite");
+  const indexPath = join(fixture.home, ".zcodium/v2/tasks-index.sqlite");
   for (const [path, schema] of [
     [cliPath, "apps/zcode-cli/packages/adapters/src/storage/session-store/schema.baseline.sql"],
     [indexPath, "packages/services/src/project-storage/schema.baseline.sql"],
@@ -40,6 +40,8 @@ it("生成的本地 fixture 使用路径归属，不把目录哈希写成显式�
   process.argv = [
     process.execPath,
     "generate-large-task-fixture.mjs",
+    "--data-base-dir",
+    fixture.home,
     "--workspace",
     workspace,
     "--turns",
@@ -82,5 +84,16 @@ it("生成的本地 fixture 使用路径归属，不把目录哈希写成显式�
   } finally {
     cli.close();
     index.close();
+  }
+});
+
+it("缺少隔离数据根或传入非隔离路径时不打开任何数据库", () => {
+  for (const [args, expected] of [
+    [[], /--data-base-dir is required/],
+    [["--data-base-dir", checkout], /isolated \.e2e-home profile/],
+  ]) {
+    const result = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(expected);
   }
 });

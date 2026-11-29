@@ -17,7 +17,7 @@ import type {
   TraceContext,
 } from "../deps.js";
 import { prepareRuntimeProviderRequest, throwIfTurnAborted } from "../helpers/index.js";
-import { projectMessagesForModelMediaPolicy } from "../helpers/media-budget.js";
+import { projectMessagesForAuxiliaryModelMediaPolicy } from "../helpers/media-budget.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { isRuntimeAttachmentEntry, type RuntimeMessageEntry } from "../../agent/message-history.js";
 import { createRefreshRuntimeHeadersBeforeModelAttempt } from "./model-runtime-headers.js";
@@ -145,10 +145,12 @@ async function verifyTargetCompletion(
   });
   // verifier 直接消费完整历史但曾绕过正常请求的媒体策略；只补 capability
   // 仍会让聚合超限失败进入 fail-open。请求前统一执行能力和预算投影。
-  const messages = projectMessagesForModelMediaPolicy(
+  const { messages } = await projectMessagesForAuxiliaryModelMediaPolicy(
     prepared.request.messages,
     model.properties.inputFormat,
-  ).messages;
+    this,
+    input.abortSignal,
+  );
   const modelRequestEvent = this.createEvent(
     SessionEventType.ModelRequest,
     {

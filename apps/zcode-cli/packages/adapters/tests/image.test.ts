@@ -240,6 +240,20 @@ describe("Jimp image processor adapter", () => {
     });
   });
 
+  it("reports dimensions from an extended WebP header without transcoding", async () => {
+    const webp = Buffer.alloc(30);
+    webp.write("RIFF", 0);
+    webp.writeUInt32LE(22, 4);
+    webp.write("WEBPVP8X", 8);
+    webp.writeUInt32LE(10, 16);
+    webp.writeUIntLE(1599, 24, 3);
+    webp.writeUIntLE(899, 27, 3);
+    await expect(createJimpImageProcessorAdapter().prepareForModel({
+      data: webp, maxBase64Bytes: 150_000, maxRawBytes: 112_500,
+      maxDimension: 1440, mediaType: "image/webp",
+    })).resolves.toMatchObject({ data: webp, width: 1600, height: 900, compressed: false });
+  });
+
   it("rejects over-budget WebP inputs because this adapter cannot transcode WebP", async () => {
     const webpBytes = Buffer.concat([
       Buffer.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]),

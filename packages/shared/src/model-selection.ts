@@ -16,6 +16,33 @@ export const modelSelectionSchema = z
 
 export type ModelSelection = z.infer<typeof modelSelectionSchema>;
 
+export type SummaryModelPurpose = "title" | "memory";
+
+export const summaryModelPreferencesShape = {
+  summaryModelSelection: modelSelectionSchema.nullish(),
+  titleSummaryModelSelection: modelSelectionSchema.nullish(),
+  memorySummaryModelSelection: modelSelectionSchema.nullish(),
+};
+
+export interface SummaryModelPreferences {
+  /** 只读兼容旧版共享选项；不再由新版界面写入。 */
+  summaryModelSelection?: ModelSelection | null;
+  titleSummaryModelSelection?: ModelSelection | null;
+  memorySummaryModelSelection?: ModelSelection | null;
+}
+
+export function resolveSummaryModelPreference(
+  preferences: SummaryModelPreferences,
+  purpose: SummaryModelPurpose,
+): ModelSelection | null {
+  const selection =
+    purpose === "title"
+      ? preferences.titleSummaryModelSelection
+      : preferences.memorySummaryModelSelection;
+  // undefined 才表示升级时沿用旧值；null 是用户显式恢复默认，不能再继承。
+  return selection === undefined ? (preferences.summaryModelSelection ?? null) : selection;
+}
+
 /** 公共解析结果。页面可以展示不完整选择，执行入口必须同时检查 selectionIssue。 */
 export interface EffectiveModelSelectionResult {
   readonly effectiveSelection: ModelSelection | null;

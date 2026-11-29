@@ -220,11 +220,8 @@ function createSharedDefines() {
 function createMainDefines() {
   return {
     ...createSharedDefines(),
-    // 正式安装包无法继承 GitLab Runner 或开发终端环境。这里只把 CI 提供的低权限写入配置
-    // 编译进 Desktop Main，再由既有 Main -> Host -> Agent 安全边界定向传递。
-    __ZCODE_PACKAGED_AGENT_TELEMETRY_ENV__: JSON.stringify(
-      resolveBuildPackagedAgentTelemetryEnv(process.env),
-    ),
+    // 不把构建机的 Agent 上报端点或凭据编入 ZCodium 安装包。
+    __ZCODE_PACKAGED_AGENT_TELEMETRY_ENV__: JSON.stringify({}),
   };
 }
 
@@ -274,6 +271,9 @@ export default defineConfig([
     // desktop 保持 undici 为外部依赖，remote 单文件 bundle 再单独内联。
     external: desktopNodeRuntimeExternals,
     noExternal: [
+      // 预装工具进程启动时静态加载 tar；安装包曾漏收它，导致进程在初始化前退出。
+      // 内联其 ESM 解包链，不依赖 app.asar 收集 hoisted 依赖或共用其他模块的 yallist 版本。
+      "tar",
       "@zcode/server",
       "@zcode/shared",
       "@zcode/rpc",

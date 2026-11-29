@@ -414,7 +414,7 @@ export function resolveSharedZCodeCredentialsPath(
     if (assigned) return assigned;
   }
   const baseDir = options.baseDir ?? env[ZCODE_DATA_BASE_DIR_ENV_KEY] ?? homedir();
-  return join(resolveUserPath(baseDir), ".zcode", "v2", "credentials.json");
+  return join(resolveUserPath(baseDir), ".zcodium", "v2", "credentials.json");
 }
 
 async function readRawCredentialRecord(

@@ -4,6 +4,7 @@
 // chat completions。所有断言读取上游请求体：system 与 messages 里都没有 `<total_tokens>`。
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { TID_V4_COMPOSER_INPUT } from "@zcode/shared/test-ids";
 import {
   clearAppData,
@@ -261,7 +262,7 @@ function blocksText(content: unknown): string {
 function rewriteSnapshotWithLine(sessionId: string) {
   const home = process.env.ZCODE_E2E_HOME_DIR;
   if (!home) throw new Error("缺少 ZCODE_E2E_HOME_DIR");
-  const database = new DatabaseSync(join(home, ".zcode", "cli", "db", "db.sqlite"));
+  const database = new DatabaseSync(join(resolveE2EStorageRoot(home), "cli", "db", "db.sqlite"));
   try {
     const id = `${sessionId}:runtime-prompt-snapshot`;
     const row = database.prepare("select data from session_entry where id = ?").get(id) as

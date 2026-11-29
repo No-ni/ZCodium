@@ -5,6 +5,7 @@ import { selectNativeProjectDirectories } from "#e2e/helpers/project-sidebar";
 import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mkdir, writeFile } from "node:fs/promises";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import {
   TID_V4_COMPOSER_INPUT,
   TID_V4_COMPOSER_SEND,
@@ -287,7 +288,7 @@ describe("虚拟项目 Composer 候选", () => {
       }
     });
     const readOwnership = () => {
-      const db = new DatabaseSync(join(home, ".zcode", "v2", "tasks-index.sqlite"), {
+      const db = new DatabaseSync(join(resolveE2EStorageRoot(home), "v2", "tasks-index.sqlite"), {
         readOnly: true,
       });
       try {

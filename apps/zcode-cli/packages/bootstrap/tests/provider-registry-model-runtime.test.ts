@@ -119,7 +119,7 @@ describe("ApiProviderModelRuntime", () => {
   });
 
   it("Registry 更新只影响之后创建的 Model", () => {
-    const first = provider();
+    const first = { ...provider(), providerName: "原渠道名" };
     const registry = new ProviderRegistry([first]);
     const { created, runtime } = captureRuntime(registry);
     runtime.modelFactory({ selection: selection() });
@@ -132,10 +132,11 @@ describe("ApiProviderModelRuntime", () => {
         models: ["model-a"],
       }),
     );
-    registry.replace([second], "test update");
+    registry.replace([{ ...second, providerName: "新渠道名" }], "test update");
     runtime.modelFactory({ selection: selection() });
     expect(created[0]?.providerConfig).toBe(first.config);
     expect(created[1]?.providerConfig).toBe(second.config);
+    expect(created.map((entry) => entry.providerName)).toEqual(["原渠道名", "新渠道名"]);
   });
 
   it("Account Provider 直接传递账号访问配置", () => {

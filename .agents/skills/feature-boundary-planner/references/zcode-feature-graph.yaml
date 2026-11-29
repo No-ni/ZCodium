@@ -1318,6 +1318,22 @@ nodes:
       - "docs/ask-user-question-auto-resolution.md"
       - "docs/conversation-session-case-catalog.md"
 
+  - id: "capability.zcodium-auxiliary-summary-models"
+    kind: "capability"
+    label: "ZCodium independent title and memory summary models"
+    aliases: ["辅助模型", "标题总结模型", "记忆总结模型", "summaryModelSelection"]
+    docs: ["docs/specs/zcodium/summary-model.md"]
+    codeSeeds:
+      - symbol: "resolveSummaryModelPreference"
+        file: "packages/shared/src/model-selection.ts"
+      - symbol: "resolvePreferredSummaryModel"
+        file: "apps/zcode-cli/packages/core/src/runtime/methods/runtime-model.ts"
+      - symbol: "generateTitleCandidate"
+        file: "apps/zcode-cli/packages/core/src/runtime/methods/title-generation-sidecar.ts"
+    invariants:
+      - "Missing per-purpose values inherit the legacy shared selection; explicit null uses the existing default and never inherits."
+      - "Only title sidecars and project Memory Extraction read these overrides; the main selection and approvals are unchanged."
+
   - id: "capability.project-memory"
     kind: "capability"
     label: "CLI project Memory"
@@ -1773,6 +1789,30 @@ nodes:
         file: "packages/shared/src/subagent-markdown-selection.ts"
     invariants:
       - "Host and standalone Agent await offline migration of user-directory Markdown and builtin state before formal reads. Markdown keeps model/thoughtLevel; intermediate modelSelection is not consumed. Only user Markdown provider values are rewritten, preserving unrelated bytes; project/plugin files and symlinks are excluded. JSON uses builtInModelSelectionOverrides after one-way import. Ordinary readers do not remap legacy identities or fall back to old fields. Explicit execution still validates its concrete selection; Host effective-selection protocol remains a separate Todo96 decision."
+
+  - id: "capability.zcodium-model-wire-policy"
+    kind: "capability"
+    label: "ZCodium model request compression, cache keys and Responses continuation"
+    aliases: ["Zstd", "渠道亲和", "prompt_cache_key", "Responses 有状态", "首字时间"]
+    docs: ["docs/specs/zcodium/provider-and-settings.md", "docs/specs/zcodium/image-request-policy.md", "docs/specs/zcodium/model-request-records.md"]
+    codeSeeds:
+      - file: "apps/zcode-cli/packages/core/src/runtime/responses-continuation/index.ts"
+        symbol: "runWithResponsesContinuation"
+      - file: "apps/zcode-cli/packages/adapters/src/model/model-execution.ts"
+        symbol: "AiSdkModelExecution"
+      - file: "packages/ui/src/settings/model-provider-section/ProviderCardSections.tsx"
+        symbol: "ProviderConnectionSection"
+
+  - id: "capability.zcodium-github-release-check"
+    kind: "capability"
+    label: "Manual stable GitHub release check for ZCodium"
+    aliases: ["GitHub 更新检查", "ZCodium Releases"]
+    docs: ["docs/specs/zcodium/network-and-storage.md"]
+    codeSeeds:
+      - file: "packages/desktop/src/main/github-release-check/index.ts"
+        symbol: "checkLatestGitHubRelease"
+      - file: "packages/desktop/src/main/autoUpdater.ts"
+        symbol: "checkForUpdateMenuClick"
 
   - id: "capability.provider-registry"
     kind: "capability"
@@ -2554,6 +2594,8 @@ nodes:
       - "Web Remote Control QR dialog"
       - "手机远控二维码弹窗"
     docs:
+      - "docs/specs/zcodium/remote-and-bots.md"
+      - "docs/testing/zcodium-mobile-remote-control-coverage.md"
       - "docs/web-remote-control/web-remote-control-architecture.md"
     codeSeeds:
       - symbol: "WebRemoteControlDialog"
@@ -3111,6 +3153,15 @@ nodes:
     docs:
       - "docs/settings-command-list.md"
     codeSeeds: [] # App 单测已退役，当前没有该层自动化证据。
+
+  - id: "surface.zcodium-auxiliary-model-settings"
+    kind: "ui-surface"
+    label: "Advanced Configuration auxiliary model pickers"
+    codeSeeds:
+      - symbol: "AuxiliaryModelSettings"
+        file: "packages/ui/src/advanced-configuration/AuxiliaryModelSettings.tsx"
+      - symbol: "SettingsPage"
+        file: "packages/ui/src/SettingsPage.tsx"
 
   - id: "surface.project-memory-settings"
     kind: "ui-surface"
@@ -5631,6 +5682,11 @@ nodes:
       - "An in-flight directory publication finishes or rolls back before releasing its lock; late results cannot restore capabilities."
 
 edges:
+  - from: "capability.zcodium-model-wire-policy"
+    to: "capability.provider-registry"
+    type: "uses-bound-execution-config"
+    rank: "must-inspect"
+    condition: "The target Host provider snapshot, not Renderer state, decides the API and wire settings; the session runtime alone owns its Responses anchor."
   - from: "capability.archive-permanent-deletion"
     to: "surface.archive-management"
     type: "implemented-in"
@@ -7057,6 +7113,19 @@ edges:
     type: "waits-before-close-for"
     rank: "must-inspect"
     condition: "Explicit --memory-bench with -p/--prompt enables Extraction for this invocation and waits without a drain deadline before normal close. Effective Project Memory must already be enabled; signals retain cancellation, and other entry points keep their existing close policy."
+  - from: "capability.zcodium-auxiliary-summary-models"
+    to: "surface.zcodium-auxiliary-model-settings"
+    type: "renders-in"
+    rank: "must-inspect"
+  - from: "surface.zcodium-auxiliary-model-settings"
+    to: "persistence.app-settings"
+    type: "persists-to"
+    rank: "must-inspect"
+    condition: "The active base Host owns the catalog and settings. Save only the edited purpose."
+  - from: "capability.zcodium-auxiliary-summary-models"
+    to: "service.project-memory-extraction-lifecycle"
+    type: "selects-model-for"
+    rank: "must-inspect"
   - from: "capability.project-memory"
     to: "surface.project-memory-settings"
     type: "renders-read-only-local-catalog-in"

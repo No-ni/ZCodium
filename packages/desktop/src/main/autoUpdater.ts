@@ -1,36 +1,47 @@
 /* eslint-disable max-lines -- autoUpdater 需要集中维护 Electron 事件、菜单状态与 IPC 交互，过度拆分会让更新状态流更难追踪 */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
 import type { ISettingService } from "@zcode/services";
 import pkg, { CancellationToken } from "electron-updater";
 import semver from "semver";
-const { autoUpdater } = pkg;
+let autoUpdater = pkg.autoUpdater;
 const execFileAsync = promisify(execFile);
 const LINUX_SUDO_PROBE_TIMEOUT_MS = 3_000;
 import {
   DEFAULT_LOCALE,
-  DEFAULT_ZCODE_ENDPOINT_ORIGIN,
-  TEST_ZCODE_ENDPOINT_ORIGIN,
+  ZCODIUM_UPDATE_ORIGIN,
+  ZCODE_ENV,
+  ZCODE_PRODUCT_FLAVOR,
   PlatformChannels,
   ZCODE_VERSION,
   desktopMenuMessageIds,
   formatDesktopMenuMessage,
   getDesktopMenuMessage,
-  resolveRuntimeZCodeEndpointOrigin,
   type ElectronReleaseChannel,
+  type GitHubUpdatePresentation,
   type Locale,
   type PostUpdateReleaseNotesPayload,
   type UpdateCheckResultPayload,
   type UpdateStatePayload,
 } from "@zcode/shared";
 import { logger } from "./logger.js";
+import {
+  resolveGitHubUpdateTarget,
+  type GitHubReleaseOffer,
+} from "./github-release-check/index.js";
+import {
+  configureGitHubUpdateProvider,
+  GitHubDmgUpdater,
+  verifyGitHubUpdateFile,
+} from "./github-release-check/provider.js";
 import { verifyWindowsAuthenticodeSignature } from "../../scripts/powershell-command.mjs";
 import { ManifestUpdateProvider, getElectronReleasePlatform } from "./manifestUpdateProvider.js";
 
 export const CHECK_FOR_UPDATE_MENU_ID = "check-for-update";
 const AUTO_UPDATE_POLL_INTERVAL_MS = 15 * 60 * 1000;
 const AUTO_UPDATE_VISIBLE_POLL_INTERVAL_MS = 2 * 60 * 1000;
+const GITHUB_UPDATE_POLL_INTERVAL_MS = 60 * 60 * 1000;
 const UPDATE_FEED_URL_ENV = "ZCODE_UPDATE_FEED_URL";
 const UPDATE_FEED_URL_SWITCH = "--zcode-update-feed-url";
 const DEV_AUTO_UPDATE_ENV = "ZCODE_AUTO_UPDATE_DEV";
@@ -47,6 +58,11 @@ let deliveredPostUpdateReleaseNotesWebContentsId: number | null = null;
 let autoUpdatePollTimer: NodeJS.Timeout | null = null;
 let autoUpdatePollIntervalMs: number | null = null;
 let checkForUpdatesInFlight = false;
+let usingGitHubRelease = false;
+let githubReleaseOffer: GitHubReleaseOffer | null = null;
+let readyGitHubFile: string | null = null;
+const githubAutoDownloadAttempts = new Set<string>();
+let showUpdateStatusWindow: (() => void) | undefined;
 let autoUpdateCheckGeneration = 0;
 let activeAutoUpdateCheckId: number | null = null;
 let activeAutoUpdateCheckChannel: ElectronReleaseChannel | null = null;
@@ -67,7 +83,7 @@ let autoUpdaterSettingService: SettingServiceLike | undefined;
 // initAutoUpdater({ enabled: false }) 只清轮询并 return，electron-updater 实例保持未配置
 // （占位 feed、autoDownload 默认值）。任何漏改成按身份判断的入口若仍调用手动检查，
 // 都会对占位 feed 发真实请求。这里记住“本 flavor 已禁用”，让手动检查在模块内部 fail-closed。
-let autoUpdaterDisabledForProductFlavor = false;
+let autoUpdaterDisabledForProductFlavor = true;
 
 type SettingServiceLike = Pick<ISettingService, "get" | "update">;
 
@@ -79,6 +95,8 @@ type ReleaseNoteInfoLike = {
 type UpdateDownloadedInfoLike = {
   version: string;
   path?: string | null;
+  downloadedFile?: string;
+  zcodiumGitHubRelease?: GitHubReleaseOffer;
   files?: Array<{ url?: string | null } | null> | null;
   packages?: Record<string, { path?: string | null } | null> | null;
   zcodeReleaseChannel?: ElectronReleaseChannel | null;
@@ -119,12 +137,10 @@ let forceAutoUpdateLastLoggedProgressBucket: number | null = null;
 interface InitAutoUpdaterOptions {
   enabled?: boolean;
   onBeforeQuitAndInstall?: () => void | Promise<void>;
+  showUpdateStatusWindow?: () => void;
   settingService?: SettingServiceLike;
   locale?: Locale;
   updateFeedSource?: RuntimeUpdateFeedSource;
-  deviceMid?: string;
-  resolveEndpointOrigin?: () => string | Promise<string>;
-  resolveZcodeJwtToken?: () => Promise<string | null | undefined>;
 }
 
 let quitAndInstallState: "idle" | "preparing" | "installing" | "recovering" = "idle";
@@ -259,6 +275,7 @@ function hasVisibleUpdateTarget(state: AutoUpdaterMenuState): boolean {
 }
 
 function resolveAutoUpdatePollInterval(state: AutoUpdaterMenuState): number {
+  if (usingGitHubRelease) return GITHUB_UPDATE_POLL_INTERVAL_MS;
   return hasVisibleUpdateTarget(state)
     ? AUTO_UPDATE_VISIBLE_POLL_INTERVAL_MS
     : AUTO_UPDATE_POLL_INTERVAL_MS;
@@ -370,6 +387,38 @@ function isReadyUpdateCurrentTarget(): boolean {
   );
 }
 
+function getDefaultGitHubUpdateTarget() {
+  return app.isPackaged &&
+    ZCODE_ENV === "production" &&
+    ZCODE_PRODUCT_FLAVOR === "production" &&
+    !ZCODIUM_UPDATE_ORIGIN
+    ? resolveGitHubUpdateTarget(process.platform, process.arch)
+    : null;
+}
+
+function githubPresentation(version: string | null | undefined): {
+  githubRelease?: GitHubUpdatePresentation;
+} {
+  const offer = githubReleaseOffer;
+  if (!usingGitHubRelease || !offer || offer.version !== version) return {};
+  return {
+    githubRelease: {
+      releaseUrl: offer.url,
+      delivery: offer.asset
+        ? process.platform === "darwin"
+          ? "disk-image"
+          : "installer"
+        : "release-page",
+    },
+  };
+}
+
+function getGitHubUpdateErrorMessage(): string {
+  return menuLocale === "zh-CN"
+    ? "无法完成更新，请稍后重试。"
+    : "Could not complete the update. Please try again.";
+}
+
 function buildUpdateDownloadedState(version: string): AutoUpdaterMenuState {
   return {
     kind: "update-downloaded",
@@ -377,6 +426,7 @@ function buildUpdateDownloadedState(version: string): AutoUpdaterMenuState {
     version,
     ...(readyUpdateChannel ? { channel: readyUpdateChannel } : {}),
     ...(readyUpdateReleaseNotes ? { releaseNotes: readyUpdateReleaseNotes } : {}),
+    ...githubPresentation(version),
   };
 }
 
@@ -384,6 +434,7 @@ function buildUpdateAvailableState(
   version: string,
   releaseNotes: PostUpdateReleaseNotesPayload | null,
   channel: ElectronReleaseChannel,
+  downloadFailed = false,
 ): AutoUpdaterMenuState {
   return {
     kind: "update-available",
@@ -391,6 +442,8 @@ function buildUpdateAvailableState(
     version,
     channel,
     ...(releaseNotes ? { releaseNotes } : {}),
+    ...githubPresentation(version),
+    ...(downloadFailed ? { downloadFailed } : {}),
   };
 }
 
@@ -442,6 +495,7 @@ function buildDownloadProgressState(
     ...(downloadingUpdateVersion ? { version: downloadingUpdateVersion } : {}),
     ...(downloadingUpdateChannel ? { channel: downloadingUpdateChannel } : {}),
     ...(downloadingUpdateReleaseNotes ? { releaseNotes: downloadingUpdateReleaseNotes } : {}),
+    ...githubPresentation(downloadingUpdateVersion),
   };
 }
 
@@ -578,10 +632,23 @@ async function quitAndInstallUpdate(rejectUnavailable = false, showLinuxAuthoriz
       const installerPath = (autoUpdater as unknown as { readonly installerPath: string | null })
         .installerPath;
       if (!installerPath) throw new Error("Windows update installer is missing");
+      if (
+        usingGitHubRelease &&
+        (installerPath !== readyGitHubFile ||
+          !githubReleaseOffer?.asset ||
+          !(await verifyGitHubUpdateFile(installerPath, githubReleaseOffer.asset)))
+      ) {
+        throw new Error("github-update-installer-invalid");
+      }
       const failure = await verifyWindowsAuthenticodeSignature(installerPath);
       if (failure) throw new Error(failure);
     } catch (error) {
       quitAndInstallState = "idle";
+      if (usingGitHubRelease && githubReleaseOffer) {
+        invalidateDownloadedGitHubOffer(githubReleaseOffer);
+        if (rejectUnavailable) throw new Error(getGitHubUpdateErrorMessage());
+        return;
+      }
       handleAutoUpdateFailure(error, "Windows update signature verification failed");
       if (rejectUnavailable) throw error;
       return;
@@ -667,9 +734,13 @@ function getMenuItemLabel(state: AutoUpdaterMenuState): string {
         { progress: state.progress },
       );
     case "update-downloaded":
-      return formatDesktopMenuMessage(menuLocale, desktopMenuMessageIds.helpRestartToUpdate, {
-        version: state.version,
-      });
+      return formatDesktopMenuMessage(
+        menuLocale,
+        state.githubRelease?.delivery === "disk-image"
+          ? desktopMenuMessageIds.helpUpdateAvailableVersion
+          : desktopMenuMessageIds.helpRestartToUpdate,
+        { version: state.version },
+      );
     case "idle":
     default:
       return getDesktopMenuMessage(menuLocale, desktopMenuMessageIds.helpCheckForUpdates);
@@ -685,10 +756,16 @@ function isSameAutoUpdaterMenuState(left: AutoUpdaterMenuState, right: AutoUpdat
     return false;
   }
 
+  if (
+    JSON.stringify("githubRelease" in left ? left.githubRelease : null) !==
+    JSON.stringify("githubRelease" in right ? right.githubRelease : null)
+  )
+    return false;
   switch (left.kind) {
     case "update-available":
       return (
         right.kind === left.kind &&
+        right.downloadFailed === left.downloadFailed &&
         right.version === left.version &&
         right.channel === left.channel &&
         JSON.stringify(right.releaseNotes ?? null) === JSON.stringify(left.releaseNotes ?? null)
@@ -925,25 +1002,9 @@ function applyManifestUpdateProvider(options: InitAutoUpdaterOptions): void {
   autoUpdater.setFeedURL({
     provider: "custom",
     updateProvider: ManifestUpdateProvider,
-    endpointOrigin: DEFAULT_ZCODE_ENDPOINT_ORIGIN,
+    endpointOrigin: ZCODIUM_UPDATE_ORIGIN || (manifestUrl ? new URL(manifestUrl).origin : ""),
     ...(manifestUrl ? { manifestUrl } : {}),
     releasePlatform: getElectronReleasePlatform(),
-    deviceMid: options.deviceMid,
-    resolveZcodeJwtToken: options.resolveZcodeJwtToken,
-    resolveEndpointOrigin: async () => {
-      const origin = await (
-        options.resolveEndpointOrigin ?? (() => resolveRuntimeZCodeEndpointOrigin(process.env))
-      )();
-      // 通用后端覆盖不是更新发布授权；正式包只允许既有官方 HTTPS 入口。
-      if (
-        app.isPackaged &&
-        origin !== DEFAULT_ZCODE_ENDPOINT_ORIGIN &&
-        origin !== TEST_ZCODE_ENDPOINT_ORIGIN
-      ) {
-        return DEFAULT_ZCODE_ENDPOINT_ORIGIN;
-      }
-      return origin;
-    },
     resolveReleaseChannel: async () => {
       const channel = await resolveUpdateReleaseChannel(options.settingService);
       if (!isUpdateTargetLocked()) availableUpdateChannel = channel;
@@ -984,6 +1045,16 @@ function normalizeReleaseDate(
 function toPostUpdateReleaseNotesPayload(
   info: UpdateDownloadedInfoLike,
 ): PostUpdateReleaseNotesPayload | null {
+  const github = usingGitHubRelease ? info.zcodiumGitHubRelease : undefined;
+  if (github) {
+    return {
+      version: github.version,
+      title: github.title,
+      markdown: github.markdown,
+      ...(github.publishedAt ? { releaseDate: github.publishedAt } : {}),
+      source: "github",
+    };
+  }
   const releaseNotesByLocale = normalizeLocalizedReleaseNotes(
     info.version,
     info.releaseNotesByLocale,
@@ -1110,6 +1181,7 @@ function clearDownloadingUpdateState() {
 }
 
 function clearReadyUpdateState() {
+  readyGitHubFile = null;
   readyUpdateVersion = null;
   readyUpdateReleaseNotes = null;
   readyUpdateChannel = null;
@@ -1174,7 +1246,11 @@ function handleAutoUpdateFailure(error: unknown, source: string) {
     return;
   }
   const failedInstall = quitAndInstallState === "installing";
-  const message = error instanceof Error ? error.message : String(error);
+  const message = usingGitHubRelease
+    ? getGitHubUpdateErrorMessage()
+    : error instanceof Error
+      ? error.message
+      : String(error);
   const failedDownload =
     menuState.kind === "download-progress"
       ? {
@@ -1204,7 +1280,8 @@ function handleAutoUpdateFailure(error: unknown, source: string) {
     return;
   }
 
-  logger.error(`[auto-update] ${source}:`, error);
+  if (usingGitHubRelease) logger.warn(`[auto-update] GitHub update failed: ${source}`);
+  else logger.error(`[auto-update] ${source}:`, error);
   if (
     source.endsWith("check failed") &&
     hasVisibleUpdateTarget(menuState) &&
@@ -1238,6 +1315,7 @@ function handleAutoUpdateFailure(error: unknown, source: string) {
         failedDownload.version,
         failedDownload.releaseNotes,
         failedDownload.channel,
+        usingGitHubRelease,
       ),
     );
   } else {
@@ -1252,7 +1330,7 @@ function handleAutoUpdateFailure(error: unknown, source: string) {
   // 下载失败也是一次下载结束，无论来自 Promise reject 还是 error 事件。
   // 没有强制更新在进行时立即复查，避免弱网失败期间错过更高版本。
   // 失败可能发生在启动检查的结果处理里，记下原因，等这次检查收口后再查。
-  if (failedDownload && !activeForceAutoUpdateListener) {
+  if (failedDownload && !activeForceAutoUpdateListener && !usingGitHubRelease) {
     recheckAfterDownload?.("download-failed");
   }
   if (failedInstall) recoverFromFailedUpdateInstall();
@@ -1397,7 +1475,7 @@ function publishDownloadedUpdate(info: UpdateDownloadedInfoLike): void {
   logger.info(`[auto-update] downloaded: ${info.version}, waiting for explicit install`);
   setAutoUpdaterMenuState(buildUpdateDownloadedState(info.version));
   notifyForceAutoUpdate({ kind: "ready", version: info.version });
-  if (!activeForceAutoUpdateListener) {
+  if (!activeForceAutoUpdateListener && !usingGitHubRelease) {
     recheckAfterDownload?.("download-finished");
   }
 
@@ -1407,7 +1485,7 @@ function publishDownloadedUpdate(info: UpdateDownloadedInfoLike): void {
 
   if (autoUpdaterSettingService) {
     const releaseNotesPayload = readyUpdateReleaseNotes;
-    const persistTask = releaseNotesPayload
+    const persistTask = releaseNotesPayload?.markdown
       ? persistPendingPostUpdateReleaseNotes(
           autoUpdaterSettingService,
           releaseNotesPayload,
@@ -1430,7 +1508,8 @@ function publishDownloadedUpdate(info: UpdateDownloadedInfoLike): void {
 
 export function downloadAvailableUpdate(reason = "renderer") {
   if (isUpdateTargetLocked()) return;
-  if (!canUseAutoUpdaterInCurrentRuntime()) {
+  if (usingGitHubRelease && checkForUpdatesInFlight && reason === "renderer") return;
+  if (autoUpdaterDisabledForProductFlavor || !canUseAutoUpdaterInCurrentRuntime()) {
     logger.info(`[auto-update] skip ${reason} download: not packaged`);
     return;
   }
@@ -1455,6 +1534,21 @@ export function downloadAvailableUpdate(reason = "renderer") {
     return;
   }
 
+  if (usingGitHubRelease) {
+    if (!githubReleaseOffer?.asset || githubReleaseOffer.version !== menuState.version) return;
+    // 取消或失败后允许手动重试，同一版本不会被下一次轮询立即自动拉起。
+    githubAutoDownloadAttempts.add(menuState.version);
+    if (menuState.downloadFailed) {
+      setAutoUpdaterMenuState(
+        buildUpdateAvailableState(
+          menuState.version,
+          availableUpdateReleaseNotes,
+          availableUpdateChannel,
+        ),
+      );
+      if (menuState.kind !== "update-available") return;
+    }
+  }
   downloadingUpdateVersion = menuState.version;
   downloadingUpdateReleaseNotes = menuState.releaseNotes ?? availableUpdateReleaseNotes;
   downloadingUpdateChannel = menuState.channel ?? availableUpdateChannel;
@@ -1472,9 +1566,24 @@ export function downloadAvailableUpdate(reason = "renderer") {
   pendingDownloadedUpdate = null;
   autoUpdater
     .downloadUpdate(cancellationToken)
-    .then(() => {
+    .then(async () => {
       if (downloadCancellationToken !== cancellationToken) return;
       const downloaded = pendingDownloadedUpdate;
+      if (usingGitHubRelease) {
+        const asset = githubReleaseOffer?.asset;
+        const file = downloaded?.info.downloadedFile;
+        if (
+          downloaded?.token !== cancellationToken ||
+          downloaded.info.version !== githubReleaseOffer?.version ||
+          !file ||
+          !asset ||
+          !(await verifyGitHubUpdateFile(file, asset)) ||
+          (process.platform === "win32" && (await verifyWindowsAuthenticodeSignature(file)))
+        )
+          throw new Error("github-update-download-invalid");
+        if (downloadCancellationToken !== cancellationToken || cancellationToken.cancelled) return;
+        readyGitHubFile = file;
+      }
       pendingDownloadedUpdate = null;
       downloadCancellationToken = null;
       if (
@@ -1501,6 +1610,19 @@ export function downloadAvailableUpdate(reason = "renderer") {
       }
       cancellationToken.dispose();
     });
+  return true;
+}
+
+export function applyGitHubAutoDownloadPreference(enabled: boolean) {
+  if (
+    enabled &&
+    usingGitHubRelease &&
+    !checkForUpdatesInFlight &&
+    githubReleaseOffer?.asset &&
+    !githubAutoDownloadAttempts.has(githubReleaseOffer.version)
+  ) {
+    downloadAvailableUpdate("settings");
+  }
 }
 
 export function cancelDownloadingUpdate(reason = "renderer") {
@@ -1530,7 +1652,7 @@ export function cancelDownloadingUpdate(reason = "renderer") {
     availableUpdateReleaseNotes = releaseNotes;
     availableUpdateChannel = channel;
     setAutoUpdaterMenuState(buildUpdateAvailableState(version, releaseNotes, channel));
-    recheckAfterDownload?.("download-finished");
+    if (!usingGitHubRelease) recheckAfterDownload?.("download-finished");
     return;
   }
 
@@ -1578,6 +1700,7 @@ export async function hydratePendingPostUpdateReleaseNotes(settingService: Setti
   }
 
   if (
+    !getDefaultGitHubUpdateTarget() &&
     pendingPostUpdateReleaseNotes &&
     isPendingReleaseNotesForFutureVersion(pendingPostUpdateReleaseNotes)
   ) {
@@ -1616,7 +1739,8 @@ export function refreshAutoUpdaterReleaseChannel(
   receivePreviewUpdates: boolean,
   reason = "settings receivePreviewUpdates changed",
 ) {
-  if (quitAndInstallState !== "idle") return;
+  if (quitAndInstallState !== "idle" || autoUpdaterDisabledForProductFlavor || usingGitHubRelease)
+    return;
   const nextChannel: ElectronReleaseChannel = receivePreviewUpdates ? "preview" : "stable";
 
   if (!canUseAutoUpdaterInCurrentRuntime()) {
@@ -1725,17 +1849,26 @@ export async function acknowledgePostUpdateReleaseNotes(
 }
 
 export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Promise<void> {
-  if (options.enabled === false) {
+  const githubTarget = getDefaultGitHubUpdateTarget();
+  if (
+    options.enabled === false ||
+    (!githubTarget &&
+      !ZCODIUM_UPDATE_ORIGIN &&
+      (app.isPackaged || !options.updateFeedSource?.url.trim()))
+  ) {
     autoUpdaterDisabledForProductFlavor = true;
     if (autoUpdatePollTimer) {
       clearInterval(autoUpdatePollTimer);
       autoUpdatePollTimer = null;
     }
-    logger.info("[auto-update] disabled for this desktop product flavor");
+    logger.info("[auto-update] disabled or no ZCodium update origin configured");
     return;
   }
-  autoUpdaterDisabledForProductFlavor = false;
   if (!canUseAutoUpdaterInCurrentRuntime()) return;
+  usingGitHubRelease = githubTarget !== null;
+  if (githubTarget?.platform === "mac") autoUpdater = new GitHubDmgUpdater();
+  autoUpdaterDisabledForProductFlavor = false;
+  showUpdateStatusWindow = options.showUpdateStatusWindow;
 
   onBeforeQuitAndInstall = options.onBeforeQuitAndInstall;
   if (options.locale) {
@@ -1768,16 +1901,21 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
   // 与失败后的 relaunch 组合后，会让有 pending 包的进程每次退出都重新安装、重启。
   // 所有平台只允许显式安装入口接管，避免退出循环及关机期间的半更新。
   autoUpdater.autoInstallOnAppQuit = false;
-  autoUpdater.logger = logger;
+  // GitHub CDN 的临时签名 URL 可能出现在依赖错误中；公开源只通过本模块输出净化后的诊断。
+  autoUpdater.logger = usingGitHubRelease ? null : logger;
   if (autoUpdater instanceof pkg.NsisUpdater) {
     // 保留包内 publisherName 来激活 NSIS hook，但不把旧 DN 当作未来换证的准入条件。
     autoUpdater.verifyUpdateCodeSignature = (_publisherNames, filePath) =>
       verifyWindowsAuthenticodeSignature(filePath);
   }
-  applyManifestUpdateProvider(options);
+  if (githubTarget) {
+    configureGitHubUpdateProvider(autoUpdater, githubTarget, getCurrentAppVersionForUpdate());
+  } else {
+    applyManifestUpdateProvider(options);
+  }
 
   const triggerCheckForUpdates = (reason: string) => {
-    if (quitAndInstallState !== "idle") return;
+    if (quitAndInstallState !== "idle" || (usingGitHubRelease && downloadCancellationToken)) return;
     if (checkForUpdatesInFlight) {
       logger.info(`[auto-update] skip ${reason}: check already in flight`);
       return;
@@ -1790,13 +1928,14 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
     }
 
     const checkId = beginAutoUpdateCheck();
-    const checkForUpdatesPromise = options.settingService
-      ? (async () => {
-          await syncAutoUpdateCheckChannelFromSettings(checkId, options.settingService, reason);
-          if (isUpdateTargetLocked()) return;
-          await autoUpdater.checkForUpdates();
-        })()
-      : autoUpdater.checkForUpdates();
+    const checkForUpdatesPromise =
+      options.settingService && !usingGitHubRelease
+        ? (async () => {
+            await syncAutoUpdateCheckChannelFromSettings(checkId, options.settingService, reason);
+            if (isUpdateTargetLocked()) return;
+            await autoUpdater.checkForUpdates();
+          })()
+        : autoUpdater.checkForUpdates();
 
     checkForUpdatesPromise
       .catch((err) => {
@@ -1843,8 +1982,29 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
     }
 
     void settleAutoUpdateCheckResult("update available", async () => {
+      const previousOffer = githubReleaseOffer;
+      if (usingGitHubRelease) {
+        const offer = info.zcodiumGitHubRelease;
+        if (!offer) return;
+        if (
+          readyUpdateVersion &&
+          (offer.version !== readyUpdateVersion ||
+            !offer.asset ||
+            previousOffer?.asset?.sha512 !== offer.asset.sha512 ||
+            previousOffer.asset.size !== offer.asset.size)
+        ) {
+          const oldVersion = readyUpdateVersion;
+          clearReadyUpdateState();
+          clearPersistedPostUpdateReleaseNotesForVersion(
+            oldVersion,
+            "github-update-target-changed",
+          );
+        }
+        githubReleaseOffer = offer;
+      }
       if (!shouldDownloadAvailableUpdate(info.version)) {
         const readyVersion = readyUpdateVersion ?? info.version;
+        if (usingGitHubRelease) readyUpdateReleaseNotes = toPostUpdateReleaseNotesPayload(info);
         logger.info(
           `[auto-update] keep downloaded update version=${readyVersion}; remote=${info.version}`,
         );
@@ -1878,7 +2038,16 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
         clearReadyUpdateState();
       }
       setAutoUpdaterMenuState(
-        buildUpdateAvailableState(info.version, availableUpdateReleaseNotes, channel),
+        buildUpdateAvailableState(
+          info.version,
+          availableUpdateReleaseNotes,
+          channel,
+          usingGitHubRelease &&
+            menuState.kind === "update-available" &&
+            menuState.downloadFailed === true &&
+            previousOffer?.version === info.version &&
+            previousOffer.asset?.sha512 === githubReleaseOffer?.asset?.sha512,
+        ),
       );
 
       if (activeForceAutoUpdateListener) {
@@ -1886,9 +2055,16 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
         return;
       }
 
+      if (usingGitHubRelease && manualCheckWebContentsId !== null) showUpdateStatusWindow?.();
       const autoDownload = await shouldAutoDownloadAndInstallUpdates(options.settingService);
       if (isUpdateTargetLocked()) return;
-      if (autoDownload) {
+      if (
+        autoDownload &&
+        (!usingGitHubRelease ||
+          (githubReleaseOffer?.asset && !githubAutoDownloadAttempts.has(info.version)))
+      ) {
+        if (usingGitHubRelease)
+          sendManualCheckResult({ kind: "available", version: info.version, channel });
         // 功能原因：自动下载偏好属于 main 进程更新状态机，不能依赖 renderer 弹窗是否打开。
         // 检测到更新后复用手动下载入口，保持取消、缓存命中、失败恢复等行为完全一致。
         downloadAvailableUpdate("auto-download");
@@ -1909,6 +2085,22 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
   autoUpdater.on("update-not-available", (info) => {
     if (isUpdateTargetLocked()) return;
     void settleAutoUpdateCheckResult("update not available", () => {
+      if (usingGitHubRelease) {
+        if (readyUpdateVersion)
+          clearPersistedPostUpdateReleaseNotesForVersion(
+            readyUpdateVersion,
+            "github-update-no-longer-published",
+          );
+        githubReleaseOffer = null;
+        clearReadyUpdateState();
+        clearAvailableUpdateState();
+        setAutoUpdaterMenuState({ kind: "idle", enabled: true });
+        sendManualCheckResult({
+          kind: "up-to-date",
+          currentVersion: getCurrentAppVersionForUpdate(),
+        });
+        return;
+      }
       logger.info(
         `[auto-update] already up to date (local=${getCurrentAppVersionForUpdate()}, remote=${info.version})`,
       );
@@ -1995,6 +2187,7 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
       handleAutoUpdateFailure(err, "background check failed");
       return;
     }
+    if (usingGitHubRelease && downloadCancellationToken) return; // 下载 Promise 负责一次性收口。
     if (shouldIgnoreCancelledDownloadError(err)) {
       // electron-updater 在取消下载后可能异步补发 error("cancelled")。
       // 用户取消已经把状态恢复到可重试的 update-available，迟到取消事件不能再清空入口。
@@ -2010,13 +2203,18 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
   ipcMain.handle(PlatformChannels.QuitAndInstallUpdate, () =>
     // renderer 只有在 IPC reject 时才知道安装器没有接管。ready 失效或
     // 退出准备失败不能返回成功 ACK，否则“重启以更新”会永久保持 pending。
-    quitAndInstallUpdate(true),
+    usingGitHubRelease && process.platform === "darwin"
+      ? openDownloadedGitHubDmg()
+      : quitAndInstallUpdate(true),
   );
   ipcMain.on(PlatformChannels.QuitAndInstallUpdate, () => {
-    void quitAndInstallUpdate(false, true);
+    if (usingGitHubRelease) showUpdateStatusWindow?.();
+    else void quitAndInstallUpdate(false, true);
   });
   ipcMain.handle(PlatformChannels.DownloadUpdate, () => {
-    downloadAvailableUpdate("renderer");
+    if (!downloadAvailableUpdate("renderer") && usingGitHubRelease) {
+      throw new Error(getGitHubUpdateErrorMessage());
+    }
   });
   ipcMain.handle(PlatformChannels.CancelUpdateDownload, () => {
     cancelDownloadingUpdate("renderer");
@@ -2035,6 +2233,7 @@ export async function initAutoUpdater(options: InitAutoUpdaterOptions = {}): Pro
 }
 
 function ensureAutoUpdatePollInterval() {
+  if (autoUpdaterDisabledForProductFlavor) return;
   if (menuState.kind === "download-progress") {
     if (autoUpdatePollTimer) {
       clearInterval(autoUpdatePollTimer);
@@ -2068,6 +2267,10 @@ export function requestForceAutoUpdate(
     }
   };
 
+  if (usingGitHubRelease || getDefaultGitHubUpdateTarget()) {
+    onStateChange({ kind: "dev-skipped" });
+    return dispose;
+  }
   activeForceAutoUpdateListener = onStateChange;
   forceAutoUpdateLastLoggedProgressBucket = null;
   logger.info(`[force-update] 自动升级开始 reason=${reason}`);
@@ -2077,8 +2280,8 @@ export function requestForceAutoUpdate(
   }
   onStateChange({ kind: "checking" });
 
-  if (!canUseAutoUpdaterInCurrentRuntime()) {
-    const message = "not packaged";
+  if (autoUpdaterDisabledForProductFlavor || !canUseAutoUpdaterInCurrentRuntime()) {
+    const message = "update source not enabled";
     logger.info(`[force-update] 自动升级跳过：${message}`);
     onStateChange({ kind: "dev-skipped", message });
     return dispose;
@@ -2136,7 +2339,8 @@ export function requestForceAutoUpdate(
 }
 
 export function requestAutoUpdateCheckWithoutWindow(reason = "force-update") {
-  if (quitAndInstallState !== "idle") return;
+  if (quitAndInstallState !== "idle" || usingGitHubRelease || getDefaultGitHubUpdateTarget())
+    return;
   logger.info(`[auto-update] ${reason}: user requested update check without renderer window`);
 
   if (!canUseAutoUpdaterInCurrentRuntime()) {
@@ -2179,6 +2383,46 @@ export function requestAutoUpdateCheckWithoutWindow(reason = "force-update") {
     });
 }
 
+function invalidateDownloadedGitHubOffer(offer: GitHubReleaseOffer): void {
+  clearReadyUpdateState();
+  clearPersistedPostUpdateReleaseNotesForVersion(offer.version, "github-update-file-invalid");
+  availableUpdateReleaseNotes = toPostUpdateReleaseNotesPayload({
+    version: offer.version,
+    zcodiumGitHubRelease: offer,
+  });
+  setAutoUpdaterMenuState(
+    buildUpdateAvailableState(offer.version, availableUpdateReleaseNotes, "stable", true),
+  );
+}
+
+async function openDownloadedGitHubDmg(): Promise<void> {
+  const offer = githubReleaseOffer;
+  const file = readyGitHubFile;
+  if (isUpdateTargetLocked() || !isReadyUpdateCurrentTarget() || !offer?.asset || !file) {
+    throw new Error(getGitHubUpdateErrorMessage());
+  }
+  quitAndInstallState = "preparing";
+  try {
+    if (!(await verifyGitHubUpdateFile(file, offer.asset))) {
+      invalidateDownloadedGitHubOffer(offer);
+      throw new Error(getGitHubUpdateErrorMessage());
+    }
+    // Electron 写入的缓存不经过浏览器下载代理，显式保留 macOS 对网络安装包的隔离检查。
+    await execFileAsync("/usr/bin/xattr", [
+      "-w",
+      "com.apple.quarantine",
+      `0081;${Math.floor(Date.now() / 1000).toString(16)};ZCodium;`,
+      file,
+    ]);
+    if (await shell.openPath(file)) throw new Error(getGitHubUpdateErrorMessage());
+  } catch {
+    throw new Error(getGitHubUpdateErrorMessage());
+  } finally {
+    // 打开磁盘映像不等于安装，也不能走退出屏障或触发自动重启。
+    quitAndInstallState = "idle";
+  }
+}
+
 export function checkForUpdateMenuClick(originWindow?: BrowserWindow | null) {
   if (quitAndInstallState !== "idle") return;
   logger.info("[auto-update] user clicked Check for Updates");
@@ -2212,6 +2456,14 @@ export function checkForUpdateMenuClick(originWindow?: BrowserWindow | null) {
     return;
   }
 
+  if (
+    usingGitHubRelease &&
+    (hasVisibleUpdateTarget(menuState) || menuState.kind === "download-progress")
+  ) {
+    // 原生菜单和托盘与标题栏共用更新窗口，不走直达安装的旧菜单路径。
+    showUpdateStatusWindow?.();
+    return;
+  }
   if (menuState.kind === "update-downloaded" && isReadyUpdateCurrentTarget()) {
     // 菜单文案已经是“重启以更新”。只有 ready 包仍等于当前目标时才安装；
     // 目标已经更高时落到下面的重新检查，避免装上旧包。
@@ -2227,6 +2479,10 @@ export function checkForUpdateMenuClick(originWindow?: BrowserWindow | null) {
     return;
   }
   if (checkForUpdatesInFlight) {
+    if (usingGitHubRelease) {
+      manualCheckWebContentsId = targetWindow.webContents.id;
+      return;
+    }
     logger.info("[auto-update] skip manual check: check already in flight");
     targetWindow.webContents.send(PlatformChannels.UpdateCheckResult, {
       kind: "error",
@@ -2249,10 +2505,14 @@ export function checkForUpdateMenuClick(originWindow?: BrowserWindow | null) {
   })()
     .catch((err) => {
       if (isUpdateTargetLocked()) return;
-      logger.error("[auto-update] manual check failed:", err);
+      if (!usingGitHubRelease) logger.error("[auto-update] manual check failed:", err);
       sendManualCheckResult({
         kind: "error",
-        message: err instanceof Error ? err.message : String(err),
+        message: usingGitHubRelease
+          ? getGitHubUpdateErrorMessage()
+          : err instanceof Error
+            ? err.message
+            : String(err),
       });
     })
     .finally(() => {

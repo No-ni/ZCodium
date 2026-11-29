@@ -1,3 +1,4 @@
+import { resolveE2EStorageRoot } from "./e2e-runtime-paths.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -59,7 +60,7 @@ export async function seedSidebarRichContentFixture(options: {
       throw new Error("会话副本缺少完整消息或 part 所属消息");
     }
     // node:sqlite 只有同步 API；仅在测试进程、Host 启动前写入离线副本。
-    const db = new DatabaseSync(join(options.e2eHomeDir, ".zcode/cli/db/db.sqlite"));
+    const db = new DatabaseSync(join(resolveE2EStorageRoot(options.e2eHomeDir), "cli/db/db.sqlite"));
     try {
       db.exec("BEGIN IMMEDIATE");
       db.prepare("DELETE FROM part WHERE session_id = ?").run(SIDEBAR_RICH_SESSION_ID);

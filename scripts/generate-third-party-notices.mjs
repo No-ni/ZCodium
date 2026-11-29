@@ -1,6 +1,7 @@
 import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { collectNpmNotices, hashBytes } from "./third-party-npm.mjs";
+import { isLocalInstructionPath } from "./local-agent-instructions.mjs";
 import {
   noticesFileName,
   readNativeSearchNotices,
@@ -55,6 +56,8 @@ export async function generateThirdPartyNotices(root = repositoryRoot) {
     })),
   }));
   async function copiedFiles(file, files) {
+    // 本地代理指令保留在工作树，但不属于公开分发的复制源码。
+    if (isLocalInstructionPath(file)) return;
     if ((await stat(join(root, file))).isDirectory()) {
       for (const child of (await readdir(join(root, file))).sort())
         await copiedFiles(`${file}/${child}`, files);

@@ -1,12 +1,14 @@
 # CDN Zip Plugin Source 安装设计
 
+ZCodium 的官方 CDN 入口与出网例外以[官方插件市场](specs/zcodium/network-and-storage.md#官方插件市场)为准；不会接回官方账号或应用更新。
+
 ## 1. Goals / non-goals
 
 ### Goals
 
 - 支持 marketplace plugin entry 指向 CDN 托管的 `.zip` 插件包，并复用现有安装闭环：
   `installMarketplacePlugin` -> `cacheMarketplacePlugin` -> `resolvePluginSourceRoot` -> 拷贝到
-  `~/.zcode/cli/plugins/cache/{marketplace}/{plugin}/{version}/` -> 写入
+  `~/.zcodium/cli/plugins/cache/{marketplace}/{plugin}/{version}/` -> 写入
   `installed_plugins.json`。
 - 在 plugin entry 现有 `{ "source": "url" }` 上新增显式 artifact type：
   `{ "source": "url", "type": "zip", ... }`。无 `type` 的 `{ "source": "url" }`
@@ -137,7 +139,7 @@
 }
 ```
 
-入口 URL 为 `https://cdn-zcode.z.ai/zcode/official-plugin/index.json`。示例中的版本和 digest
+入口 URL 为 `https://cdn-zcode.z.ai/zcode/official-plugin/marketplace.json`。示例中的版本和 digest
 仅表示发布时快照；客户端 smoke 测试应从 overview 读取 live 版本，避免 CDN 增量发布造成硬编码漂移。
 
 ## 3. Install pipeline steps
@@ -186,7 +188,7 @@ Phase 1 zip 安装步骤：
 10. `cacheMarketplacePlugin()` 继续按现有逻辑复制 plain directory 到：
 
 ```text
-~/.zcode/cli/plugins/cache/{marketplace}/{plugin}/{version}/
+~/.zcodium/cli/plugins/cache/{marketplace}/{plugin}/{version}/
 ```
 
 11. cache 复制成功后的 source cleanup 是 best-effort；cleanup failure 不得阻断安装记录构造和
@@ -428,8 +430,8 @@ cache/{marketplace}/{plugin}/{version}/
 - pending manual-review spec：
   `packages/desktop/test/e2e/plugins/installation/plugin-cdn-zip-marketplace-install.test.ts`。
 - WDIO `beforeSession` 在 Electron 启动前启动 loopback zip fixture server，并把 zip marketplace seed 到
-  `<E2E_HOME>/.zcode/cli/plugins/known_marketplaces.json` 与
-  `<E2E_HOME>/.zcode/cli/plugins/marketplaces/{marketplace}/marketplace.json`。
+  `<E2E_HOME>/.zcodium/cli/plugins/known_marketplaces.json` 与
+  `<E2E_HOME>/.zcodium/cli/plugins/marketplaces/{marketplace}/marketplace.json`。
 - spec 通过 renderer `window.__testActions` 调用真实 `zcodeAgentService.installPlugin()`，覆盖
   desktop renderer -> services -> agent protocol -> bootstrap -> adapters 的安装链路。
 - 断言范围：
@@ -445,13 +447,8 @@ cache/{marketplace}/{plugin}/{version}/
   `packages/desktop/test/e2e/plugins/installation/manual-review/pending/plugin-cdn-zip-official-cdn-smoke.test.ts`。
 - 这两个用例验证插件安装，不涉及 conversation/session 状态机，因此登记在 plugin 专项目录，不进入
   conversation case catalog 和 coverage matrix。
-- 通过真实 `addPluginMarketplace()` 添加官方 `index.json`，随后走真实
-  `installPlugin()` 和 `listPlugins()` 服务入口。
-- 版本从 add 后的 overview 动态读取，不在测试中固定 CDN 发布版本；安装成功同时证明 manifest
-  可解析且 zip 的 `sha256` 与下载内容一致。
-- 断言 cache、`installed_plugins.json`、enabled config 和 command/skill discover。
-- 此用例依赖公网与官方 CDN 当前内容，只作为 manual smoke，不进入离线 replay/CI 稳定套件；确定性 CI
-  覆盖由 loopback seed 用例承担。
+- 现网候选通过「公开」刷新默认的官方 `marketplace.json`，打开现网插件详情并确认安装状态不变。不依赖目录中可随时下架的示例插件。
+- 安装及摘要失败使用受控 ZIP 夹具；真实插件安装需要独立授权，不作为例行验收。
 
 ### Fixture strategy
 

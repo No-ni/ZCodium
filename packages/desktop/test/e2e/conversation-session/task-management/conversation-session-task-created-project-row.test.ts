@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { TID_TASK_ITEM, testId } from "@zcode/shared/test-ids";
@@ -91,7 +91,7 @@ function readWorkspaceTaskCount(): number {
 
 function readWorkspaceTaskIds(): string[] {
   // Node 当前内置 SQLite 只提供 DatabaseSync；E2E 轮询每次都立即关闭只读句柄。
-  const database = new DatabaseSync(join(homedir(), ".zcode", "v2", "tasks-index.sqlite"), {
+  const database = new DatabaseSync(join(resolveE2EStorageRoot(), "v2", "tasks-index.sqlite"), {
     readOnly: true,
   });
   try {

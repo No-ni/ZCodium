@@ -17,7 +17,7 @@ Definition provenance is durable run state. New snapshots record `definitionId` 
 Definition files live under the workflow definition directory:
 
 ```text
-~/.zcode/cli/workflows/
+~/.zcodium/cli/workflows/
   definitions/
     <definitionId>.json
 ```
@@ -29,7 +29,7 @@ The file body is the same `WorkflowDefinition` JSON object accepted by the runti
 Expert workflow state is user-level CLI state, not project state:
 
 ```text
-~/.zcode/cli/workflows/
+~/.zcodium/cli/workflows/
   definitions/
   runs/
     <runId>/
@@ -41,7 +41,7 @@ Expert workflow state is user-level CLI state, not project state:
   index.json
 ```
 
-Implementations must resolve the leading `~` through the same cross-platform storage-root logic used by CLI config. Do not hardcode Unix paths. The default root is derived from `storage.dir`; with the current default `storage.dir = ~/.zcode`, the workflow root is `~/.zcode/cli/workflows`.
+Implementations must resolve the leading `~` through the same cross-platform storage-root logic used by CLI config. Do not hardcode Unix paths. The default root is derived from `storage.dir`; with the current default `storage.dir = ~/.zcodium`, the workflow root is `~/.zcodium/cli/workflows`.
 
 ## Architecture
 
@@ -174,7 +174,7 @@ ZCode Protocol extension notifications:
 
 - `zcode.dev/workflow/event`: emitted when workflow lifecycle events are appended.
 
-All workflow extension requests are scoped through a ZCode app-server `sessionId`. The session identifies the workspace process and parent session; the workflow run then records child agent sessions through `activities[].sessionId`. Requests may include a non-empty `kind` string, which defaults to `expert`, and may include a non-empty `definitionId` string to load a definition from `~/.zcode/cli/workflows/definitions`. When both are supplied, the loaded definition's `kind` must match the requested `kind`. ZCode protocol clients should render workflow runs as scheduler objects and link out to child sessions instead of flattening a workflow into a normal chat session.
+All workflow extension requests are scoped through a ZCode app-server `sessionId`. The session identifies the workspace process and parent session; the workflow run then records child agent sessions through `activities[].sessionId`. Requests may include a non-empty `kind` string, which defaults to `expert`, and may include a non-empty `definitionId` string to load a definition from `~/.zcodium/cli/workflows/definitions`. When both are supplied, the loaded definition's `kind` must match the requested `kind`. ZCode protocol clients should render workflow runs as scheduler objects and link out to child sessions instead of flattening a workflow into a normal chat session.
 
 `zcode.dev/workflow/get` returns the durable snapshot and may include recent workflow events. Clients can derive active, ready, and blocked nodes from `snapshot.graph.nodes[].status`, `dependsOn`, and `snapshot.graph.edges`. The server also emits scheduler lifecycle events so clients can refresh without polling every field:
 

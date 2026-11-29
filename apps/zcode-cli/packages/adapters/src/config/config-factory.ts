@@ -2,7 +2,7 @@
 
 import { readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type {
   ConfigPort,
   HookConfigSource,
@@ -51,7 +51,7 @@ import {
 } from "./project-config.adapter.js";
 
 export interface ConfigFactoryOptions {
-  /** Path to user config file (default: ~/.zcode/cli/config.json) */
+  /** Path to user config file (default: ~/.zcodium/cli/config.json) */
   userConfigPath?: string;
   /** Path to project config file */
   projectConfigPath?: string;
@@ -226,7 +226,7 @@ export async function createConfigWithPluginMigrations(
  *
  * Priority (lowest to highest):
  * 1. System defaults
- * 2. User config file (~/.zcode/cli/config.json)
+ * 2. User config file (~/.zcodium/cli/config.json)
  * 3. Project config files (root to cwd, then explicit projectConfigPath)
  * 4. Environment variables (ZCODE_*)
  * 5. CLI overrides
@@ -241,9 +241,20 @@ function assembleConfig(
   workspaceHookScriptStates?: ReadonlyMap<string, WorkspaceHookScriptState>,
 ): ConfigResult {
   const { userConfigResult, discoveredProjectConfigs } = sources;
-  // 1. System defaults
+  // 自选数据根只替换系统默认，不能抢占用户、项目、环境或 CLI 的显式存储配置。
+  const env = options.env ?? process.env;
+  const dataBaseDir = env[ZCODE_DATA_BASE_DIR_ENV_KEY]?.trim();
+  const systemConfig = dataBaseDir
+    ? {
+        ...DefaultRuntimeConfig,
+        storage: {
+          dir: join(dataBaseDir, ".zcodium"),
+          sessionDbPath: join(dataBaseDir, ".zcodium", "cli", "db", "db.sqlite"),
+        },
+      }
+    : DefaultRuntimeConfig;
   const configs: ReturnType<typeof createPrioritizedConfig>[] = [
-    createPrioritizedConfig(DefaultRuntimeConfig, ConfigScope.System),
+    createPrioritizedConfig(systemConfig, ConfigScope.System),
   ];
 
   // 2. User config file
@@ -289,7 +300,7 @@ function assembleConfig(
   }
 
   // 4. Environment variables
-  const envConfig = parseEnvConfig(options.env ?? process.env);
+  const envConfig = parseEnvConfig(env);
   if (Object.keys(envConfig).length > 0) {
     configs.push(
       createPrioritizedConfig(

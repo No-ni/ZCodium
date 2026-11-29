@@ -4,3 +4,4 @@ export { default as FeishuChannelIcon } from "./icon-feishu@2x.png";
 export { default as TelegramChannelIcon } from "./icon-telegram@2x.png";
 export { default as WeComChannelIcon } from "./icon-wecom@2x.png";
 export { default as WeixinChannelIcon } from "./icon-weixin@2x.png";
+export { default as AstrBotChannelIcon } from "./icon-astrbot.svg";

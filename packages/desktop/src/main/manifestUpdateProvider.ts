@@ -1,11 +1,6 @@
 import { posix } from "node:path";
 import type { CustomPublishOptions, PackageFileInfo } from "builder-util-runtime";
-import {
-  DEFAULT_ZCODE_ENDPOINT_ORIGIN,
-  normalizeZCodeEndpointOrigin,
-  toBearerAuthorization,
-  type ElectronReleaseChannel,
-} from "@zcode/shared";
+import { isZCodiumOfficialServiceHostname, type ElectronReleaseChannel } from "@zcode/shared";
 import {
   Provider,
   AppImageUpdater,
@@ -25,14 +20,11 @@ export const ELECTRON_MANIFEST_API_PATH = "/api/v1/releases/electron/manifest";
 const MANIFEST_ACCEPT_HEADER = "application/x-yaml,text/yaml,text/plain,*/*";
 
 export interface ManifestUpdateProviderOptions extends CustomPublishOptions {
-  endpointOrigin?: string;
+  endpointOrigin: string;
   manifestUrl?: string;
-  deviceMid?: string;
   releasePlatform?: string;
   releaseChannel?: ElectronReleaseChannel;
-  resolveEndpointOrigin?: () => string | Promise<string>;
   resolveReleaseChannel?: () => ElectronReleaseChannel | Promise<ElectronReleaseChannel>;
-  resolveZcodeJwtToken?: () => Promise<string | null | undefined>;
 }
 
 function normalizeReleaseChannel(channel: string | null | undefined): ElectronReleaseChannel {
@@ -83,13 +75,11 @@ export function buildElectronManifestUrl(options: {
   deviceMid?: string;
   channel: ElectronReleaseChannel;
 }): URL {
-  const url = options.manifestUrl?.trim()
-    ? new URL(options.manifestUrl.trim())
-    : new URL(ELECTRON_MANIFEST_API_PATH, normalizeZCodeEndpointOrigin(options.endpointOrigin));
+  const url = resolveManifestUrl(
+    options.manifestUrl?.trim() || ELECTRON_MANIFEST_API_PATH,
+    options.endpointOrigin || undefined,
+  );
   url.searchParams.set("platform", options.platform);
-  if (options.deviceMid?.trim()) {
-    url.searchParams.set("device_mid", options.deviceMid.trim());
-  }
   url.searchParams.set("channel", mapReleaseChannelToApiValue(options.channel));
   return url;
 }
@@ -121,8 +111,13 @@ function readManifestFileList(updateInfo: UpdateInfo): UpdateFileInfo[] {
   throw new Error("Manifest update info does not contain files or path");
 }
 
-function resolveManifestUrl(pathname: string, baseUrl: URL): URL {
-  return new URL(pathname, baseUrl);
+function resolveManifestUrl(pathname: string, baseUrl?: URL | string): URL {
+  const url = new URL(pathname, baseUrl);
+  // 自有清单也可能沿用官方模板；不能按其中的绝对地址回到官方服务下载。
+  if (isZCodiumOfficialServiceHostname(url.hostname)) {
+    throw new Error("Official update URLs are not supported by ZCodium");
+  }
+  return url;
 }
 
 function getLinuxUpdateExtensions(updater: AppUpdater): readonly string[] | null {
@@ -184,22 +179,20 @@ export class ManifestUpdateProvider extends Provider<UpdateInfo> {
   private readonly options: ManifestUpdateProviderOptions;
   private readonly releasePlatform: string;
   private readonly linuxExtensions: readonly string[] | null;
-  private readonly logger: AppUpdater["logger"];
-  private resolveBaseUrl = new URL(DEFAULT_ZCODE_ENDPOINT_ORIGIN);
+  private resolveBaseUrl: URL;
 
   constructor(
-    options: ManifestUpdateProviderOptions,
+    rawOptions: CustomPublishOptions,
     updater: AppUpdater,
     runtimeOptions: ProviderRuntimeOptions,
   ) {
     super(runtimeOptions);
-    this.options = options;
-    this.logger = updater.logger;
+    const options = rawOptions as Partial<ManifestUpdateProviderOptions>;
+    if (!options.endpointOrigin) throw new Error("ZCodium update origin is required");
+    this.options = { ...rawOptions, ...options, endpointOrigin: options.endpointOrigin };
     this.linuxExtensions = getLinuxUpdateExtensions(updater);
     this.releasePlatform = options.releasePlatform?.trim() || getElectronReleasePlatform();
-    this.resolveBaseUrl = new URL(
-      normalizeZCodeEndpointOrigin(options.endpointOrigin ?? DEFAULT_ZCODE_ENDPOINT_ORIGIN),
-    );
+    this.resolveBaseUrl = new URL(options.endpointOrigin);
   }
 
   override get isUseMultipleRangeRequest(): boolean {
@@ -207,35 +200,19 @@ export class ManifestUpdateProvider extends Provider<UpdateInfo> {
   }
 
   override async getLatestVersion(): Promise<UpdateInfo> {
-    const endpointOrigin = await this.resolveEndpointOrigin();
     const releaseChannel = await this.resolveReleaseChannel();
     const manifestUrl = buildElectronManifestUrl({
-      endpointOrigin,
+      endpointOrigin: this.options.endpointOrigin,
       manifestUrl: this.options.manifestUrl,
       platform: this.releasePlatform,
-      deviceMid: this.options.deviceMid,
       channel: releaseChannel,
     });
     this.resolveBaseUrl = new URL("/", manifestUrl);
     const releaseChannelApiValue = mapReleaseChannelToApiValue(releaseChannel);
-    // 更新器独立于业务 API 客户端，原先漏传登录凭据；每次读取当前 Token，避免换号或退出后复用旧值。
-    // 只加到本次 manifest 请求，不设 updater 全局请求头，以免把登录凭据带到 CDN 下载。
-    let authorization: string | null = null;
-    try {
-      authorization = toBearerAuthorization(await this.options.resolveZcodeJwtToken?.());
-    } catch {
-      // 登录凭据是可选信息；读取失败不能阻断更新恢复通道，也不能把异常中的凭据写入日志。
-      this.logger?.warn(
-        "[auto-update] credential read failed; checking manifest without authorization",
-      );
-    }
-
     const raw = await this.httpRequest(manifestUrl, {
       accept: MANIFEST_ACCEPT_HEADER,
       "X-Platform": this.releasePlatform,
       "X-Release-Channel": releaseChannelApiValue,
-      ...(authorization ? { Authorization: authorization } : {}),
-      ...(this.options.deviceMid?.trim() ? { "X-Device-Mid": this.options.deviceMid.trim() } : {}),
     });
     if (!raw) {
       throw new Error(`Empty electron update manifest: ${manifestUrl.toString()}`);
@@ -257,14 +234,6 @@ export class ManifestUpdateProvider extends Provider<UpdateInfo> {
 
   override resolveFiles(updateInfo: UpdateInfo): ResolvedUpdateFileInfo[] {
     return resolveManifestFiles(updateInfo, this.resolveBaseUrl, this.linuxExtensions);
-  }
-
-  private async resolveEndpointOrigin(): Promise<string> {
-    const resolved =
-      (await this.options.resolveEndpointOrigin?.()) ??
-      this.options.endpointOrigin ??
-      DEFAULT_ZCODE_ENDPOINT_ORIGIN;
-    return normalizeZCodeEndpointOrigin(resolved);
   }
 
   private async resolveReleaseChannel(): Promise<ElectronReleaseChannel> {

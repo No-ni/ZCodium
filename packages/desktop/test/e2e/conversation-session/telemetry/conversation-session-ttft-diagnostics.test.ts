@@ -2,6 +2,7 @@ import { startDraftFromProject } from "#e2e/helpers/project-sidebar";
 import { ttftReceiverUrl } from "#e2e/helpers/ttft-otlp-fixture";
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import {
   TID_V4_COMPOSER_KEEP_QUEUE_SEND,
   TID_TASK_SETTINGS_BUTTON,
@@ -134,7 +135,7 @@ async function setInteractionBehavior(behavior: "queue" | "guide") {
 }
 
 describe("TTFT02 真实发送诊断到最终 OTLP", () => {
-  const configPath = join(dirname(DEFAULT_WORKSPACE), ".zcode", "cli", "config.json");
+  const configPath = join(resolveE2EStorageRoot(), "cli", "config.json");
   let originalConfig: string | undefined;
   const runtimeEvidence: unknown[] = [];
   beforeEach(async () => {

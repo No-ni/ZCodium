@@ -72,7 +72,7 @@ marketplace id，例如 `claude-plugins-official`。
 ## 存储布局
 
 ```text
-~/.zcode/cli/plugins/
+~/.zcodium/cli/plugins/
   known_marketplaces.json
   installed_plugins.json
   marketplaces/

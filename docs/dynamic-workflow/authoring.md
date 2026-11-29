@@ -711,7 +711,7 @@ How the pack reaches each runtime:
   not depend on an old plugin cache or on the server's working directory.
 - SEA binaries embed `skills/**` under the `zcode-bundled-skills/` asset prefix
   (`cli/scripts/sea-bundled-skill-assets.mjs`) with a manifest whose hash covers every file.
-  On start the CLI extracts the pack once into `~/.zcode/cli/bundled-skills/<hash>/`; the
+  On start the CLI extracts the pack once into `~/.zcodium/cli/bundled-skills/<hash>/`; the
   directory name is the content identity, so restarts are idempotent and concurrent starts
   have exactly one winner. A hash mismatch refuses the pack and falls back to the newest
   complete extraction.
@@ -943,8 +943,7 @@ ZCode, an interactive coding agent") is skipped, and the identity section is rep
    The name clause appears only when the subagent has a name.
 2. The author's persona, if any. It sits after the opening sentence so the role is
    prominent, and after it so the opening cannot be overridden.
-3. The security notice and the `# Harness` block, reused verbatim from the interactive
-   identity.
+3. The `# Harness` block, reused verbatim from the interactive identity.
 4. The workflow contract, `# Working inside a workflow`:
    - You have the regular working tools (reading, searching, editing, running commands)
      plus `submit_result` and `escalate`. There is no tool that asks a person anything.
@@ -1278,7 +1277,7 @@ In brief, because the rendering belongs to `docs/dynamic-workflow/presentation.m
   source the tab can reach, and "copy path". The header therefore carries one file control,
   not two; where the split button is absent, "show in workspace" stands in the header on
   its own. The file is a **copy the desktop writes** from the bytes the tab
-  already read, at `~/.zcode/tmp/workflow-artifacts/<runId>-<digest>/<artifactId>-<digest>/v<N>/<name>`;
+  already read, at `<dataBaseDir>/.zcodium/tmp/workflow-artifacts/<runId>-<digest>/<artifactId>-<digest>/v<N>/<name>`;
   the name is the base name of `sourcePath` for `file` (its extension picks the app) and
   `<artifactId>.md` for `markdown`. Each `<digest>` is the first 8 hex digits of the SHA-256 of
   the id before it, as the CLI sent it. It keeps two ids the engine tells apart in two directories

@@ -152,6 +152,10 @@ import type {
   ZCodeTaskIndexSyncer,
   ZCodeTaskIndexTerminalEvent,
 } from "./zcodeTaskIndexSyncer.js";
+import {
+  projectLegacyModelRequestProviderNames,
+  readModelRequestRecords,
+} from "@zcode/shared/model-request-records/node";
 import { readModelTrajectory } from "./modelTrajectory.js";
 import {
   errorAttributionSchema,
@@ -166,6 +170,7 @@ import {
 import {
   getLegacyDeletedTaskSessionSnapshotPath,
   getLegacyTaskSessionSnapshotPath,
+  getZCodeDataRootDir,
 } from "#src/paths.js";
 import { claudeNativeSessionImportRepo } from "#src/session/claude-native/claudeNativeSessionImportRepo.js";
 import { importClaudeNativeSessions } from "#src/session/claude-native/claudeNativeSessionImportService.js";
@@ -191,6 +196,7 @@ interface CreateZCodeTaskServiceAdapterOptions {
   // 否则 desktop-continuous 路径和 task adapter 路径的事件订阅会分裂成两份，UI 收不全。
   taskIndexSyncer: ZCodeTaskIndexSyncer;
   settingService?: Pick<ISettingService, "get">;
+  getModelRequestProviderNames?: () => Promise<ReadonlyMap<string, string | null | undefined>>;
   cuaProductMcpServerResolver?: CuaProductMcpServerResolver;
 }
 
@@ -244,7 +250,7 @@ function formatZCodeAgentLogDate(now: Date): string {
 
 function resolveZCodeAgentCurrentLogFilePath(now = new Date()): string {
   const configuredLogDir = process.env.ZCODE_LOG_DIR?.trim();
-  const logDir = configuredLogDir || join(homedir(), ".zcode", "cli", "log");
+  const logDir = configuredLogDir || join(homedir(), ".zcodium", "cli", "log");
   return join(logDir, `zcode-${formatZCodeAgentLogDate(now)}.jsonl`);
 }
 
@@ -2953,6 +2959,22 @@ export function createZCodeTaskServiceAdapter(
         `[ZCodeTaskService] getModelTrajectory taskId=${params.taskId} records=${trajectory.records.length} files=${trajectory.sourceFiles.length} truncated=${trajectory.truncated}`,
       );
       return trajectory;
+    },
+
+    async getModelRequestRecords({ taskId, before }) {
+      const page = await readModelRequestRecords(
+        join(getZCodeDataRootDir(), "cli"),
+        taskId,
+        before,
+      );
+      if (
+        !options.getModelRequestProviderNames ||
+        !page.records.some((row) => row.providerName === undefined && row.provider !== "—")
+      )
+        return page;
+      // 只读当前 Host 的现有目录；目录未就绪时旧记录仍可用，绝不查客户端或其他连接。
+      const names = await options.getModelRequestProviderNames().catch(() => undefined);
+      return names ? projectLegacyModelRequestProviderNames(page, names) : page;
     },
 
     async getTaskTokenUsage(params): Promise<ZCodeTaskTokenUsageResult> {

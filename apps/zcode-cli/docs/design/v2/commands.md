@@ -45,13 +45,13 @@ TUI 的 slash command 候选列表见 [`tui-slash-command-suggestions.md`](./tui
 - 全局 `--prompt <text>`: 作为脚本友好的单轮 headless 入口。未显式传入 `--mode` 时，CLI 必须以 `yolo` permission mode 创建 runtime，避免无交互 broker 的 headless prompt 在常见写文件、执行命令路径上停在审批流；显式 `--mode build|edit|plan|yolo` 仍然优先于该默认值。该默认只属于 `--prompt` 入口，不改变无参数 TUI、`zcode tui`、ZCode app-server session 或单独 `--target` 的初始化 mode。
 - 全局 `--browser-use=headless`: 为 `--prompt`、`--target` 和 TUI 显式启用 CLI managed CDP Browser Use。CLI 在首次 backend discovery 时启动 native headless Chromium，只有完成 CDP handshake 后才返回 `type: "cdp"` descriptor。该参数不使用 `agent-browser`，不改变 browser-use plugin/node_repl 模型入口；plugin 禁用时不得启动 Chromium。`zcode app-server` 使用该参数必须 fail closed，避免 Desktop/Web Remote shared-host 链路获得第二个 browser runtime。
 - 全局 `--browser-executable <absolute-path>`: 指定 `--browser-use=headless` 使用的 Chrome/Chromium 可执行文件；不能单独使用。省略时只查找本机已安装 browser 和 Playwright cache，P0 不联网下载。路径或可执行性错误必须发生在 app/session 创建前；实现使用跨平台 path/fs API 和参数数组 spawn，不经 shell，不默认添加 `--no-sandbox`。
-- 全局 `--browser-state <path>` / `--no-browser-state`: 为 `--browser-use=headless` 注入只读的 Playwright storage state 登录态。不传参数时自动加载 `~/.zcode/cli/browser-state.json`（存在时）；`--no-browser-state` 关闭默认加载；两者互斥，且都不能脱离 `--browser-use=headless` 使用。文件缺失或校验失败必须发生在 app/session 创建前。每个 session 创建 BrowserContext 时重新读取文件，会话中的登录变化不写回。完整合同见 `docs/browser-use/2026-11-17-cli-browser-state-spec.md`。
+- 全局 `--browser-state <path>` / `--no-browser-state`: 为 `--browser-use=headless` 注入只读的 Playwright storage state 登录态。不传参数时自动加载 `~/.zcodium/cli/browser-state.json`（存在时）；`--no-browser-state` 关闭默认加载；两者互斥，且都不能脱离 `--browser-use=headless` 使用。文件缺失或校验失败必须发生在 app/session 创建前。每个 session 创建 BrowserContext 时重新读取文件，会话中的登录变化不写回。完整合同见 `docs/browser-use/2026-11-17-cli-browser-state-spec.md`。
 - 全局 `--workflow-mode <disabled|onDemand|alwaysOn>`: 决定本进程 TUI 与 headless（`--prompt`、`--target`）会话的动态工作流面，语义同服务端 `dynamicWorkflow.mode`（`docs/dynamic-workflow/launch.md`「The standalone CLI: `--workflow-mode`」）。**缺省为 `disabled`**。取值用 shared 的 `normalizeDynamicWorkflowMode`（精确拼写、忽略首尾空白），非法值在 CLI 入口报错并列出三个取值，退出码 1，不创建 app/session。`app-server`/`agent-server` 由 Host 决定 mode，带该参数即报作用域错误；`login`、`plugins`、`skills`、`doctor` 等不建会话的子命令同样报错。入口把 mode 一次性折成两个显式 runtime 字段 `dynamicWorkflowEnabled = mode !== "disabled"`、`dynamicWorkflowToolsOnDemand = mode === "onDemand"`，写进本进程创建的每个 app（含 `/new`、`/resume`、fork）；mode 不落盘，resume 到不同 mode 静默切换。不新增环境变量或配置键。
 - 全局 `--target <objective>`: 用于兼容 headless goal 场景，等价于在 headless session 里执行 `/goal <objective>`；CLI 必须复用 command center 的 goal 语义，而不是重新发明一套 target-only 控制流。`--resume` / `--continue` 时作用于恢复出来的 session；未指定时作用于新建 session。`--target` 不与 `--prompt` 组合；需要显式 slash command 形态时使用 `--prompt "/goal ..."`。实现不得把 `--target` 改造成环境变量。
 - 全局 `--target-replace`: `--target` 的显式覆盖确认开关。若当前 session 已有 goal，而未显式提供 `--target-replace`，CLI 必须在本地返回明确错误，不得静默覆盖 goal，也不得发送模型请求。`--target-replace` 单独出现时必须报错。
 - `zcode skills list`: 只读列举当前工作目录可发现的 skills。它复用 bootstrap 的 skill discovery 接口，不启动 TUI、不创建 session、不发模型请求；`zcode skills` 等价于 `zcode skills list`。普通输出展示 name、scope/source、description 和 path；`--json` 输出结构化 skills 与 diagnostics；`--verbose` 在普通输出后追加 diagnostics。
 - `zcode commands list`: 只读列举当前工作目录可发现的自定义 prompt commands。它复用 bootstrap 的 custom command discovery 接口，不启动 TUI、不创建 session、不发模型请求；`zcode commands` 等价于 `zcode commands list`。普通输出展示 `/name`、argument hint、scope/source、description 和 path；`--json` 输出结构化 commands 与 diagnostics；`--verbose` 追加 diagnostics。
-- `zcode login`: 使用 ZCode/Z.AI CLI OAuth device flow 登录，浏览器授权后把敏感 token 写入与桌面 Z Code 共享的 `~/.zcode/v2/credentials.json`，并只在 `~/.zcode/cli/config.json` patch 非敏感 provider/model 默认配置。`--no-browser` 只打印授权 URL，不自动打开浏览器，仍继续轮询。
+- `zcode login`: 使用 ZCode/Z.AI CLI OAuth device flow 登录，浏览器授权后把敏感 token 写入与桌面 Z Code 共享的 `~/.zcodium/v2/credentials.json`，并只在 `~/.zcodium/cli/config.json` patch 非敏感 provider/model 默认配置。`--no-browser` 只打印授权 URL，不自动打开浏览器，仍继续轮询。
 - `zcode logout`: 清理共享 credential store 中的 ZAI 登录态；如果 `oauth:active_provider` 当前是 `zai`，同步清空 active provider。
 - `zcode doctor`: 输出运行时和打包假设检查，是 CLI 健康检查和 smoke-test 的唯一进程级入口。
 
@@ -162,7 +162,7 @@ Headless `--target` 测试覆盖：
 
 `/locale` 是本地 command-center 命令，不发送模型请求。无参数时展示当前 effective locale 和可配置值；带 `auto`、`en-US` 或 `zh-CN` 时调用 app/server 暴露的 `setLocale()`，成功后返回新的 effective locale 给 TUI。TUI 只消费返回结果里的 `locale` 投影并重新选择 copy catalog，不直接读写配置文件，也不保存业务状态。
 
-持久化目标按 UI 语言的配置归属选择：如果当前 project config 明确包含 `ui.locale`，更新该 project config；否则更新 user config，缺失时创建 `~/.zcode/cli/config.json`。CLI `--locale` 是当前进程覆盖，但 TUI 内 `/locale` 成功后可以覆盖当前进程里后续 `/new`、`/resume` 创建 app 时使用的 locale。
+持久化目标按 UI 语言的配置归属选择：如果当前 project config 明确包含 `ui.locale`，更新该 project config；否则更新 user config，缺失时创建 `~/.zcodium/cli/config.json`。CLI `--locale` 是当前进程覆盖，但 TUI 内 `/locale` 成功后可以覆盖当前进程里后续 `/new`、`/resume` 创建 app 时使用的 locale。
 
 写入只 patch `ui.locale`，必须保留 `model`、`provider`、`mcp`、`skills`、`permission` 等其它字段。`auto` 按请求值落盘，当前进程 effective locale 继续按 adapter 检测结果解析；检测不到支持语言时为 `en-US`。写入失败时返回明确错误，并保持当前 effective locale 不变。
 
@@ -194,7 +194,7 @@ Headless `--target` 测试覆盖：
 
 `/login`、`/logout` 与进程级 `zcode login` / `zcode logout` 共用 [`auth-login.md`](./auth-login.md) 的 bootstrap service。OAuth、打开浏览器、credential 读写、配置 patch 都放在 adapter/bootstrap 层；core 不读取环境变量、不直接网络请求、不直接写配置文件。
 
-保存 token 时复用桌面 Z Code 的 `~/.zcode/v2/credentials.json` 加密 key-value store。`~/.zcode/cli/config.json` 只 patch provider/model 相关非敏感字段，保留已有 `mcp`、`skills`、`permission` 等配置；新配置使用 provider-first shape，不恢复 bak 的 flat `provider/model/baseURL/apiKey` 配置。
+保存 token 时复用桌面 Z Code 的 `~/.zcodium/v2/credentials.json` 加密 key-value store。`~/.zcodium/cli/config.json` 只 patch provider/model 相关非敏感字段，保留已有 `mcp`、`skills`、`permission` 等配置；新配置使用 provider-first shape，不恢复 bak 的 flat `provider/model/baseURL/apiKey` 配置。
 
 测试覆盖：
 

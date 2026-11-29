@@ -56,7 +56,7 @@ import {
 } from "@/lib/settingsNavigation.js";
 import { runWorkspaceVisibleCommand } from "@/lib/workspaceVisibleCommand.js";
 import { ZCODE_PRODUCT_DOCS_URL } from "@/lib/productDocs.js";
-import appLogoUrl from "@/assets/provider-icons/logo-zai.svg";
+import { ZCODIUM_APP_ICON_URL as appLogoUrl } from "@/components/ui/ZCodeAboutLogo.js";
 import { resolveTheme } from "@/useTheme.js";
 import { WorkspaceShellLayout } from "@/app-shell/WorkspaceShellLayout.js";
 import { useAppChromeState } from "@/app-shell/useAppChromeState.js";
@@ -243,6 +243,7 @@ export function App({
     handleToggleGit,
     handleOpenGit,
     handleOpenWhiteboard,
+    handleOpenRequestRecords,
     handleOpenDeveloperTools,
     handleOpenExtensionView,
     handleOpenExtensionLogs,
@@ -1435,6 +1436,7 @@ export function App({
             handleOpenPluginMarket={handleOpenPluginMarket}
             handleOpenTerminalTab={handleOpenTerminalTabIfWritable}
             handleToggleGit={handleToggleGitIfWritable}
+            handleOpenRequestRecords={handleOpenRequestRecords}
             handleToggleSidePane={handleToggleSidePane}
             handleOpenBrowserUrl={handleOpenBrowserUrl}
             handleOpenCodeViewer={handleOpenCodeViewerIfWritable}

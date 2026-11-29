@@ -1,5 +1,8 @@
 import {
   ZCODE_PRODUCT_FLAVOR,
+  ZCODE_ENV,
+  ZCODE_AUTO_UPDATE_ENABLED,
+  ZCODIUM_UPDATE_ORIGIN,
   type ZCodeProductFlavor,
   type UpdateStatePayload,
 } from "@zcode/shared";
@@ -11,6 +14,18 @@ export function shouldShowDesktopUpdateEntry(
   return flavor === "production";
 }
 
+export function getDesktopUpdateSettingsMode({
+  desktop,
+  supportedGitHubPlatform,
+}: {
+  desktop: boolean;
+  supportedGitHubPlatform: boolean;
+}): "github" | "manifest" | null {
+  if (!desktop || !shouldShowDesktopUpdateEntry()) return null;
+  if (ZCODIUM_UPDATE_ORIGIN) return ZCODE_AUTO_UPDATE_ENABLED ? "manifest" : null;
+  return ZCODE_ENV === "production" && supportedGitHubPlatform ? "github" : null;
+}
+
 export function getUpdateMenuLabelId(state: UpdateStatePayload | null) {
   switch (state?.kind) {
     case "checking":
@@ -20,7 +35,9 @@ export function getUpdateMenuLabelId(state: UpdateStatePayload | null) {
     case "download-progress":
       return "desktopMenu.help.downloadingUpdateProgress";
     case "update-downloaded":
-      return "desktopMenu.help.restartToUpdate";
+      return state.githubRelease?.delivery === "disk-image"
+        ? "desktopMenu.help.updateAvailableVersion"
+        : "desktopMenu.help.restartToUpdate";
     case "idle":
     default:
       return "titleBar.menu.help.checkForUpdates";

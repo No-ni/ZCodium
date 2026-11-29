@@ -43,9 +43,9 @@ async function fixture(event: "SessionStart" | "PreToolUse", hook: Record<string
   roots.push(root);
   const homeDir = join(root, "home");
   const workspace = join(root, "workspace");
-  const userConfigPath = join(homeDir, ".zcode", "cli", "config.json");
+  const userConfigPath = join(homeDir, ".zcodium", "cli", "config.json");
   await mkdir(join(homeDir, ".zcode", "security"), { recursive: true });
-  await mkdir(join(homeDir, ".zcode", "cli"), { recursive: true });
+  await mkdir(join(homeDir, ".zcodium", "cli"), { recursive: true });
   await mkdir(join(workspace, ".zcode"), { recursive: true });
   await mkdir(join(workspace, ".git"));
   // storage.dir 指向测试 HOME：CLI/协议授权与会话装配读写同一个 Trust store，不碰真实 HOME。

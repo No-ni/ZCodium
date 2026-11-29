@@ -23,32 +23,27 @@ if (
 )
   process.exit(1);
 const post = (message: PreinstalledToolsToMainMessage) => parent.postMessage(message);
+function relayLog(level: "info" | "warn" | "error", [prefix, message, details]: unknown[]) {
+  // 只转发固定文案和分类字段；网络与文件系统错误可能包含代理凭据、完整 URL 和本机路径。
+  const fields =
+    details && typeof details === "object"
+      ? Object.fromEntries(
+          Object.entries(details).filter(
+            ([key]) => !["error", "path", "resourceId", "toolId"].includes(key),
+          ),
+        )
+      : undefined;
+  post({
+    type: "log",
+    level,
+    message: `${prefix} ${message}${fields ? ` ${JSON.stringify(fields)}` : ""}`,
+  });
+}
 const log = createServiceLogger("preinstalled-tools", {
   sink: {
-    log: (...args) =>
-      post({
-        type: "log",
-        level: "info",
-        message: args
-          .map((arg) => (typeof arg === "object" ? JSON.stringify(arg) : String(arg)))
-          .join(" "),
-      }),
-    warn: (...args) =>
-      post({
-        type: "log",
-        level: "warn",
-        message: args
-          .map((arg) => (typeof arg === "object" ? JSON.stringify(arg) : String(arg)))
-          .join(" "),
-      }),
-    error: (...args) =>
-      post({
-        type: "log",
-        level: "error",
-        message: args
-          .map((arg) => (typeof arg === "object" ? JSON.stringify(arg) : String(arg)))
-          .join(" "),
-      }),
+    log: (...args) => relayLog("info", args),
+    warn: (...args) => relayLog("warn", args),
+    error: (...args) => relayLog("error", args),
   },
 });
 let installation: PreinstalledToolsCoordinator | undefined;
@@ -66,6 +61,7 @@ async function initialize(
     tools: message.tools,
     appStartup: message.autoPrepare,
     windowsEntryShim: message.windowsEntryShim,
+    // 缺省偏好随产品开启；保留已保存的 false，避免升级后为已关闭的用户启动后台下载。
     readAutoInstall: async () => (await settings.get()).preinstalledToolsAutoInstall ?? true,
     persistAutoInstall: (enabled) => settings.update({ preinstalledToolsAutoInstall: enabled }),
     readAgentDisabled: async () => (await settings.get()).preinstalledToolsAgentDisabled ?? [],

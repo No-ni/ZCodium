@@ -4,7 +4,7 @@
 
 ## Scope
 
-`~/.zcode/v2/tasks-index.sqlite` is the app/host-side index for task list queries. ZCode Agent owns core session content and runtime state; the sqlite index owns fast list metadata and product shell state.
+`~/.zcodium/v2/tasks-index.sqlite` is the app/host-side index for task list queries. ZCode Agent owns core session content and runtime state; the sqlite index owns fast list metadata and product shell state.
 
 The index is not a replacement for ZCode Protocol session snapshots.
 

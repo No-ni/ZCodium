@@ -514,7 +514,7 @@ const ruRU: Record<string, string> = {
   "startPlan.recommendation.dismiss": "Больше не показывать",
   "occupationOnboarding.stepMode": "Режим интерфейса",
   "occupationOnboarding.modeTitle": "Выберите режим интерфейса",
-  "occupationOnboarding.modeDescription": "Как ZCode показывать свою работу?",
+  "occupationOnboarding.modeDescription": "Как ZCodium показывать свою работу?",
   "occupationOnboarding.coding": "Режим разработки",
   "occupationOnboarding.codingDescription":
     "Хочу видеть код, вывод команд и подробности изменений на всех этапах разработки.",
@@ -567,27 +567,27 @@ const ruRU: Record<string, string> = {
   "occupationOnboarding.migrationDescription": "Перенести историю диалогов из Claude Code",
   "occupationOnboarding.memory": "Включить память рабочего пространства",
   "occupationOnboarding.memoryDescription":
-    "ZCode будет запоминать ваши предпочтения и контекст работы.",
+    "ZCodium будет запоминать ваши предпочтения и контекст работы.",
   "occupationOnboarding.suggestions": "Включить проактивные подсказки задач",
   "occupationOnboarding.suggestionsDescription":
     "Показывать подсказки в новых диалогах. Нажмите, чтобы подставить в поле ввода.",
   "occupationOnboarding.close": "Выйти из мастера",
-  "startup.global.silent": "Запуск ZCode",
+  "startup.global.silent": "Запуск ZCodium",
   "startup.global.upgrading": "Обновление локальных данных",
   "startup.global.initializing": "Инициализация локальных данных",
   "startup.global.waiting": "Ожидание подготовки базы данных",
   "startup.global.saving": "Сохранение обновлений",
   "startup.global.finishing": "Завершение запуска",
   "startup.global.servicesFailed":
-    "Локальные данные готовы, но сервисы приложения не запустились. Скопируйте диагностику, затем закройте и снова откройте ZCode.",
+    "Локальные данные готовы, но сервисы приложения не запустились. Скопируйте диагностику, затем закройте и снова откройте ZCodium.",
   "startup.global.starting": "Подготовка локальных данных",
   "startup.global.preparing_host_storage": "Подготовка индекса задач",
   "startup.global.preparing_session_storage": "Подготовка истории чатов",
-  "startup.global.starting_services": "Запуск ZCode",
+  "startup.global.starting_services": "Запуск ZCodium",
   "startup.global.ready": "Локальные данные готовы",
   "startup.global.failed": "Ошибка подготовки к запуску",
   "startup.global.help":
-    "ZCode откроется после завершения подготовки. При большой истории это может занять больше времени. Не закрывайте приложение.",
+    "ZCodium откроется после завершения подготовки. При большой истории это может занять больше времени. Не закрывайте приложение.",
   "startup.global.diagnostic": "ID диагностики",
   "startup.global.copy": "Копировать диагностику",
   "startup.global.exportLogs": "Экспорт логов",
@@ -612,15 +612,15 @@ const ruRU: Record<string, string> = {
   "startup.global.error.open_failed":
     "Не удалось открыть базу данных. Проверьте, что папка данных существует и доступна, и повторите попытку.",
   "startup.global.error.lock_timeout":
-    "Истекло время ожидания блокировки записи базы данных. Возможно, данные обновляет другой процесс ZCode или CLI. Повторите после его завершения.",
+    "Истекло время ожидания блокировки записи базы данных. Возможно, данные обновляет другой процесс ZCodium или CLI. Повторите после его завершения.",
   "startup.global.error.sql_failed":
     "Подготовка не завершена. Скопируйте диагностику и проверьте логи. Устраните проблему и повторите вручную. Приложение не будет повторять автоматически.",
   "startup.global.error.startup_status_timeout":
-    "Статус запуска не получен. Закройте и снова откройте ZCode. Если ошибка повторится, передайте диагностику в поддержку.",
+    "Статус запуска не получен. Закройте и снова откройте ZCodium. Если ошибка повторится, передайте диагностику в поддержку.",
   "startup.global.error.transport_closed":
-    "Процесс подготовки завершился или отключился. Закройте и снова откройте ZCode, чтобы заново проверить записи миграций.",
+    "Процесс подготовки завершился или отключился. Закройте и снова откройте ZCodium, чтобы заново проверить записи миграций.",
   "startup.global.error.unsupported_runtime":
-    "Настроенный агент не поддерживает подготовку хранилища. Восстановите встроенный агент и снова откройте ZCode.",
+    "Настроенный агент не поддерживает подготовку хранилища. Восстановите встроенный агент и снова откройте ZCodium.",
 
   "startup.database.checking": "Проверка истории",
   "startup.database.waiting_for_lock": "Ожидание подготовки данных другим окном",
@@ -677,7 +677,7 @@ const ruRU: Record<string, string> = {
   "offPeak.chatCreated.queuedAt": "№{position} в очереди",
   "offPeak.chatCreated.open": "К задачам в простое",
   "settings.computerUse.disabledToast":
-    "Computer Use отключён. Для существующих диалогов изменения вступят в силу после перезапуска ZCode.",
+    "Computer Use отключён. Для существующих диалогов изменения вступят в силу после перезапуска ZCodium.",
   "settings.modelProvider.connectionUnavailableNotice": "Текущий план недоступен.",
   "settings.modelProvider.switchConnection": "Переключиться на «{connection}»",
   "settings.modelProvider.connectionSuggestionStale":
@@ -1216,7 +1216,7 @@ const ruRU: Record<string, string> = {
     "Не удалось выполнить операцию или обновить список. Обновите, чтобы проверить оставшиеся задачи.",
   "taskList.noArchivedTasks": "Архивных задач нет",
   "bots.title": "Боты",
-  "bots.description": "Подключайте внешние чаты и webhook к ботам ZCode.",
+  "bots.description": "Подключайте внешние чаты и webhook к ботам ZCodium.",
   "bots.listTitle": "Боты",
   "bots.addBot": "Новый бот",
   "bots.addBinding": "Добавить привязку",
@@ -1272,9 +1272,9 @@ const ruRU: Record<string, string> = {
   "bots.setup.guide.weixin.create.1":
     "Запустите вход в Weixin по QR-коду, отсканируйте код в Weixin и подтвердите на телефоне.",
   "bots.setup.guide.weixin.create.2":
-    "ZCode автоматически сохраняет bot_token от iLink; после сканирования отправьте боту в Weixin любое сообщение, чтобы активировать чат.",
+    "ZCodium автоматически сохраняет bot_token от iLink; после сканирования отправьте боту в Weixin любое сообщение, чтобы активировать чат.",
   "bots.setup.guide.weixin.create.3":
-    "ZCode использует встроенный клиент iLink: `/ilink/bot/getupdates` для long polling и `/ilink/bot/sendmessage` для ответов.",
+    "ZCodium использует встроенный клиент iLink: `/ilink/bot/getupdates` для long polling и `/ilink/bot/sendmessage` для ответов.",
   "bots.setup.guide.weixin.bind.1": "Откройте личный чат Weixin, который нужно привязать.",
   "bots.setup.guide.weixin.bind.2": "Отправьте {command}.",
   "bots.setup.guide.weixin.bind.3":
@@ -1291,13 +1291,13 @@ const ruRU: Record<string, string> = {
   "bots.setup.guide.feishu.bind.3":
     "После успешной привязки вернитесь сюда, чтобы задать рабочее пространство и параметры CLI.",
   "bots.setup.guide.webhook.create.1":
-    "Режиму webhook не нужен собственный бот в сторонней платформе: интеграции достаточно отправлять сообщения в ZCode методом POST.",
+    "Режиму webhook не нужен собственный бот в сторонней платформе: интеграции достаточно отправлять сообщения в ZCodium методом POST.",
   "bots.setup.guide.webhook.create.2":
     "Сначала задайте общий секрет; добавьте исходящий webhook URL, если нужны асинхронные ответы.",
   "bots.setup.guide.webhook.create.3":
     "Используйте один постоянный userId для каждого внешнего пользователя, чтобы привязка и контекст относились к одному человеку.",
   "bots.setup.guide.webhook.bind.1":
-    "Отправьте POST-callback личного сообщения на endpoint ZCode `/api/bots/webhook`.",
+    "Отправьте POST-callback личного сообщения на endpoint ZCodium `/api/bots/webhook`.",
   "bots.setup.guide.webhook.bind.2":
     'Payload должен содержать как минимум этот botId, постоянный userId, `chatType: "private"`, а text должен быть равен {command}.',
   "bots.setup.guide.webhook.bind.3":
@@ -1362,6 +1362,7 @@ const ruRU: Record<string, string> = {
   "bots.channel.dingding": "DingTalk",
   "bots.channel.discord": "Discord",
   "bots.channel.wecom": "WeCom",
+  "bots.channel.astrbot": "AstrBot",
   "bots.channel.webhook": "Webhook",
   "bots.newBot.title": "Новый бот",
   "bots.newBot.chooseChannel": "Выберите канал",
@@ -1376,6 +1377,7 @@ const ruRU: Record<string, string> = {
     "Создайте приложение по QR, затем привяжите сообщением.",
   "bots.newBot.providerDescription.lark": "Создайте приложение по QR, затем привяжите сообщением.",
   "bots.newBot.providerDescription.dingding": "Интеграция с ботом DingTalk запланирована.",
+  "bots.newBot.providerDescription.astrbot": "Подключите AstrBot через локальный плагин.",
   "bots.newBot.providerDescription.webhook":
     "Получайте callback из своей системы и при необходимости отправляйте ответы обратно.",
   "bots.newBot.providerDescription.discord": "Интеграция с ботом Discord запланирована.",
@@ -1431,6 +1433,10 @@ const ruRU: Record<string, string> = {
   "bots.botTokenDescription.feishu": "Отсканируйте, чтобы получить учётные данные приложения.",
   "bots.botTokenDescription.lark": "Отсканируйте, чтобы получить учётные данные приложения.",
   "bots.botTokenDescription.weixin": "Учётные данные сохраняются после сканирования.",
+  "bots.botTokenDescription.astrbot":
+    "Настройте локальный плагин AstrBot, затем введите код привязки.",
+  "bots.botTokenDescription.discord": "Канал бота Discord пока недоступен.",
+  "bots.botTokenDescription.wecom": "Канал бота WeCom пока недоступен.",
   "bots.botTokenDescription.webhook": "Используется для подключения этого webhook-бота.",
   "bots.telegramBotFatherQrAlt": "QR-код Telegram BotFather",
   "bots.telegramBotFatherScanHint":
@@ -1442,7 +1448,7 @@ const ruRU: Record<string, string> = {
   "bots.runtime.telegramLongPollingStarting": "Telegram long polling запускается.",
   "bots.runtime.telegramLongPollingStopped": "Telegram long polling остановлен.",
   "bots.runtime.telegramLongPollingHandledElsewhere":
-    "Telegram long polling обрабатывается другим окном ZCode.",
+    "Telegram long polling обрабатывается другим окном ZCodium.",
   "bots.runtime.telegramTokenMissing": "Нет учётных данных бота Telegram.",
   "bots.runtime.telegramPollingFailedRetrying": "Ошибка опроса Telegram; повтор.",
   "bots.runtime.feishuWebSocketStarting": "Feishu WebSocket запускается.",
@@ -1532,14 +1538,14 @@ const ruRU: Record<string, string> = {
   "bots.deleteFailed": "Не удалось удалить бота: {error}",
 
   // Welcome / Login
-  "welcome.title": "Добро пожаловать в ZCode",
+  "welcome.title": "Добро пожаловать в ZCodium",
   "welcome.username": "Имя пользователя",
   "welcome.password": "Пароль",
   "welcome.login": "Войти",
   "welcome.loggingIn": "Вход...",
   "welcome.loginFailed": "Не удалось войти",
-  "login.title": "Добро пожаловать в ZCode",
-  "login.description": "Подключите аккаунт, чтобы начать работу с ZCode",
+  "login.title": "Добро пожаловать в ZCodium",
+  "login.description": "Подключите аккаунт, чтобы начать работу с ZCodium",
   "login.oauth.activeProviderHint":
     "Текущий провайдер: {provider}. Повторный вход заменит текущую учётную запись.",
   "login.oauth.loadingProviders": "Загрузка провайдеров аккаунтов...",
@@ -2430,7 +2436,7 @@ const ruRU: Record<string, string> = {
   "titleBar.menu.view.actualSize": "Фактический размер",
   "titleBar.menu.view.zoomIn": "Увеличить",
   "titleBar.menu.view.zoomOut": "Уменьшить",
-  "titleBar.menu.help.about": "О ZCode",
+  "titleBar.menu.help.about": "О ZCodium",
   "titleBar.menu.help.checkForUpdates": "Проверить обновления",
   "titleBar.menu.help.feedback": "Обратная связь",
   "sidebar.menu.community": "Сообщество",
@@ -2811,6 +2817,9 @@ const ruRU: Record<string, string> = {
   "webRemoteControl.triggerStatus.connecting": "Подключение телефона",
   "webRemoteControl.triggerStatus.connected": "Телефон подключён",
   "webRemoteControl.triggerStatus.error": "Ошибка удалённого управления",
+  "webRemoteControl.relayAuthFailed.title": "Ошибка проверки собственного ретранслятора",
+  "webRemoteControl.relayAuthFailed.description":
+    "Убедитесь, что приложение и ретранслятор используют один адрес и ключ устройства, затем откройте удалённое управление снова.",
   "webRemoteControl.authRequired.title": "Требуется вход",
   "webRemoteControl.authRequired.description":
     "Войдите, чтобы управлять этим компьютером с телефона. Используйте один аккаунт на обоих устройствах.",
@@ -3753,19 +3762,20 @@ const ruRU: Record<string, string> = {
   "settings.taskAutoArchiveDays.option.30": "Архивировать через 30 дней",
   "settings.dataBaseDir": "Путь хранения данных",
   "settings.dataBaseDirDescription":
-    "Корневая папка данных приложения (по умолчанию домашняя папка пользователя). Существующие данные будут скопированы в новое место. Суффикс .zcode/v2 изменить нельзя.",
+    "Выберите родительскую папку для данных приложения (по умолчанию — домашняя папка). Данные хранятся во вложенной папке .zcodium/v2, имя которой нельзя изменить. При сохранении данные приложения копируются, а база сеансов CLI — нет. Изменение вступит в силу после перезапуска.",
   "settings.dataBaseDirPlaceholder": "По умолчанию: домашняя папка пользователя",
   "settings.dataBaseDirBrowse": "Выбрать папку",
   "settings.dataBaseDirSave": "Сохранить",
   "settings.dataBaseDirCopying": "Копирование данных, не закрывайте приложение...",
   "settings.dataBaseDirCopyFailed": "Не удалось скопировать данные. Путь не изменён.",
   "settings.dataBaseDirForbiddenInstallDir":
-    "В Windows папка данных не может совпадать с папкой установки ZCode. Выберите папку вне места установки приложения.",
+    "В Windows папка данных не может совпадать с папкой установки ZCodium. Выберите папку вне места установки приложения.",
   "settings.dataBaseDirRestartRequired":
     "Данные сохранены. Перезапустите приложение, чтобы изменения вступили в силу.",
   "settings.locale.system": "Как в системе",
   "settings.locale.zh-CN": "中文简体",
   "settings.locale.en-US": "English",
+  "sidebar.settings.preferences": "Настройки",
   "sidebar.settings.systemDefault": "Как в системе",
   "sidebar.settings.locale.en-US": "English",
   "sidebar.settings.locale.zh-CN": "中文简体",
@@ -4212,6 +4222,10 @@ const ruRU: Record<string, string> = {
   "settings.plugins.toggle.failed": "Не удалось обновить {plugin}. Повторите попытку.",
   "settings.modelProviderDescription":
     "Свои провайдеры моделей: после настройки их можно выбрать в чате.",
+  "settings.modelProvider.connectionsTitle": "Подключения моделей",
+  "settings.modelProvider.loadFailed": "Не удалось загрузить подключения моделей.",
+  "settings.modelProvider.refreshFailed": "Не удалось обновить подключения моделей.",
+  "settings.modelProvider.deleteFailed": "Не удалось удалить это подключение модели.",
   "settings.modelProvider.add": "Добавить провайдера",
   "settings.modelProvider.createCustomProvider": "Создать своего провайдера",
   "settings.modelProvider.templateCreateFailed":
@@ -4928,6 +4942,7 @@ const ruRU: Record<string, string> = {
     "Контекстное окно должно быть положительным целым числом",
   "settings.modelProvider.modelMetadata.invalid.maxOutputTokens":
     "Макс. токенов вывода должно быть положительным целым числом",
+  "settings.modelProvider.modelMetadata.invalid.inputFormat": "Текстовый тип ввода обязателен",
   "settings.modelProvider.modelMetadata.invalid.inputModalities": "Текстовый тип ввода обязателен",
   "settings.modelProvider.newProviderName": "Новый провайдер",
   "settings.modelProvider.modelsPlaceholder": "Одно имя модели в строке",
@@ -5157,6 +5172,7 @@ const ruRU: Record<string, string> = {
   "settings.usage.currentStreak": "Текущая серия",
   "settings.usage.longestStreak": "Лучшая серия",
   "settings.usage.cacheHitRate": "Доля попаданий в кэш",
+  "requestRecords.cacheRate": "Кэш, %",
   "settings.usage.creditsTotal": "Всего кредитов",
   "settings.usage.averageDailyCredits": "Кредитов в день в среднем",
   "settings.usage.peakHour": "Пиковый час",
@@ -6353,6 +6369,8 @@ const ruRU: Record<string, string> = {
   "chat.goalVerification.cancelled": "Проверка цели прервана",
   "chat.goalVerification.openSummary": "Развернуть сводку",
   "chat.goalBanner.label": "Цель",
+  "chat.configReadRetryStatus":
+    "Повторная попытка загрузить настройки запроса… {attempt}/{maxRetries}",
   "chat.apiRetryStatus": "Переподключение... {attempt}/{maxRetries}",
   "chat.target.title": "Цель",
   "chat.target.status.active": "Активна",
@@ -8667,7 +8685,7 @@ const ruRU: Record<string, string> = {
   "remoteSync.device.status.online": "Подключено",
   "remoteSync.empty.title": "Нет подключённых устройств",
   "remoteSync.empty.description":
-    "Подключите устройство SSH, WSL или Docker, чтобы отправить конфигурацию этого устройства в его каталог ~/.zcode.",
+    "Подключите устройство SSH, WSL или Docker, чтобы отправить конфигурацию этого устройства в его каталог пользовательской конфигурации.",
   "remoteSync.empty.connect": "Подключить удалённое устройство",
   "remoteSync.device.neverSynced": "Ещё не синхронизировано",
   "remoteSync.device.lastSynced.today": "Синхронизировано сегодня в {time}",
@@ -8734,7 +8752,7 @@ const ruRU: Record<string, string> = {
   "remoteSync.blocked.compatDirectory":
     "Удалённый элемент находится в каталоге совместимости ~/.agents, перезаписать его нельзя",
   "remoteSync.blocked.externalDirectory":
-    "Удалённый плагин с тем же именем находится вне ~/.zcode/plugins (например, рабочая копия для разработки), обновить его нельзя",
+    "Удалённый плагин с тем же именем находится вне каталога пользовательских плагинов удалённого устройства (например, рабочая копия для разработки), обновить его нельзя",
   "remoteSync.blocked.targetCompatConfig":
     "Удалённое устройство использует конфигурацию совместимости ~/.agents; отправка отключит её",
   "remoteSync.blocked.sourceRemoved": "Источник удалён, синхронизация невозможна",

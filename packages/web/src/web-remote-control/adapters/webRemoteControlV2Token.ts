@@ -18,6 +18,8 @@ export function createWebRemoteControlV2TokenClient(origin: string, fetcher = fe
             body: JSON.stringify({ role: "terminal" }),
             signal: requestSignal,
             redirect: "error",
+            credentials: "omit",
+            referrerPolicy: "no-referrer",
           },
         );
         if (response.status === 401) throw new WebRemoteControlV2ConnectionError("auth-required");

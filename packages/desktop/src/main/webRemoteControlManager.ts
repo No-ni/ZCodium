@@ -2,6 +2,7 @@ import type { RendererTelemetryEventPayload } from "@zcode/shared";
 /* eslint-disable max-lines -- Web 远程控制 manager 承担外部 relay app payload 路由与 workspace bridge 编排。 */
 import type { MessagePortMain, UtilityProcess as ElectronUtilityProcess } from "electron";
 import { randomUUID } from "node:crypto";
+import type { Agent as HttpAgent } from "node:http";
 import { MessagePortProtocol, type MessagePortLike, type MessagePortPayload } from "@zcode/rpc";
 import {
   createAcknowledgedWebRemoteControlRelayProtocol,
@@ -23,6 +24,7 @@ import {
   type WebRemoteControlAppPayload,
   type WebRemoteControlAuthStateChange,
   type WebRemoteControlContext,
+  type WebRemoteControlConnection,
   type WebRemoteControlExternalWorkspaceBridge,
   type WebRemoteControlFailure,
   type WebRemoteControlFailureReason,
@@ -55,6 +57,7 @@ import {
   buildWebRemoteControlClientLanguageHeader,
   createWebRemoteControlV2Http,
   type WebRemoteControlLogin,
+  type WebRemoteControlRelayFetch,
   createMobileLogPullCoordinator,
   MobileLogPullError,
   type MobileLogPullQuery,
@@ -126,11 +129,14 @@ const WEB_REMOTE_CONTROL_START_AUTHORIZATION_TTL_MS = 30_000;
 interface WindowControlLifecycle {
   controller: AbortController;
   identity?: { userId: string; endpointOrigin: string };
+  closeLocalEndpoint?: () => Promise<void>;
+  endpointPreparation?: Promise<void>;
 }
 
 interface WindowControlRuntime {
   terminalOwner?: { clientSessionId: string; id: string };
   windowId: number;
+  connectionMode?: WebRemoteControlConnection["mode"];
   workspacePath: string;
   workspaceIdentity?: string;
   remoteSessionId?: string;
@@ -144,6 +150,7 @@ interface WindowControlRuntime {
   connectUrl: string;
   qrUrl: string;
   transport: WebRemoteControlDeviceTransportLike;
+  revokePairing?: () => Promise<void>;
   mobileConnected: boolean;
   hasEverPaired: boolean;
   hasObservedSendReadyForPairing: boolean;
@@ -172,6 +179,22 @@ interface WindowControlRuntime {
 }
 
 interface WebRemoteControlManagerDependencies {
+  selfHosted?: boolean;
+  resolveZCodiumEndpoint?: (
+    connection: WebRemoteControlConnection,
+    signal: AbortSignal,
+  ) => Promise<
+    | { kind: "unavailable"; issue: NonNullable<WebRemoteControlStatus["relayConfigurationIssue"]> }
+    | {
+        kind: "ready";
+        remoteUrl: string;
+        relayWsUrl: string;
+        login: WebRemoteControlLogin;
+        close?: () => Promise<void>;
+        fetcher?: WebRemoteControlRelayFetch;
+        webSocketAgent?: HttpAgent;
+      }
+  >;
   /** 当前界面语言（Main 的 currentApplicationLocale），用于 ZCode endpoint 请求的 X-Client-Language。 */
   getClientLanguage?: () => string | undefined;
   getEndpointUrls?: () => Promise<ZCodeEndpointUrls> | ZCodeEndpointUrls;
@@ -340,8 +363,10 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
   const runtimes = new Map<number, WindowControlRuntime>();
   // 身份绑定与取消令牌覆盖首次启动到连接释放的整个生命周期，不缓存 JWT。
   const windowLifecycles = new Map<number, WindowControlLifecycle>();
+  const endpointRetirements = new Map<number, Promise<void>>();
   const authRequiredWindows = new Set<number>();
   let registrationQueue: Promise<unknown> = Promise.resolve();
+  const endpointProblems = new Map<number, WebRemoteControlStatus>();
   const startAuthorizations = new Map<string, WebRemoteControlStartAuthorization>();
   const availableWorkspacesByWindowId = new Map<number, WebRemoteControlWorkspaceTarget[]>();
   const mobileLogPulls = createMobileLogPullCoordinator({
@@ -464,6 +489,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     return operation;
   }
   const notificationConnection = new MobilePushConnection(async (signal) => {
+    if (dependencies.selfHosted) return null;
     const login = await dependencies.getLogin();
     const endpoint = await dependencies.getEndpointUrls?.();
     signal.throwIfAborted();
@@ -711,6 +737,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     const target = getRuntimeStatusTarget(runtime);
     return {
       status: runtime.status,
+      ...(runtime.connectionMode ? { connectionMode: runtime.connectionMode } : {}),
       sessionId: runtime.deviceSid,
       windowControlSessionId: runtime.deviceSid,
       mobileConnected: runtime.mobileConnected,
@@ -876,6 +903,32 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     bufferOutboundPayload(runtime, payload);
   }
 
+  function retireWindowEndpoint(
+    windowId: number,
+    lifecycle?: WindowControlLifecycle,
+    runtime?: WindowControlRuntime,
+  ): Promise<void> {
+    const previous = endpointRetirements.get(windowId);
+    const close = lifecycle?.closeLocalEndpoint;
+    const revoke = runtime?.revokePairing;
+    if (lifecycle) lifecycle.closeLocalEndpoint = undefined;
+    if (runtime) runtime.revokePairing = undefined;
+    if (!close && !revoke && !lifecycle?.endpointPreparation) return previous ?? Promise.resolve();
+    // 并发 start 已经移除旧 runtime，仍须等上一次撤销；迟到的 listener 也属于旧生命周期。
+    const retiring = Promise.allSettled([
+      previous,
+      lifecycle?.endpointPreparation,
+      close && Promise.resolve().then(close),
+      revoke && Promise.resolve().then(revoke),
+    ]).then((results) => {
+      if (results.some(({ status }) => status === "rejected"))
+        dependencies.logger.warn("[web-remote-control] endpoint retirement incomplete");
+      if (endpointRetirements.get(windowId) === retiring) endpointRetirements.delete(windowId);
+    });
+    endpointRetirements.set(windowId, retiring);
+    return retiring;
+  }
+
   function preserveWindowRuntimeFailure(
     windowId: number,
     runtime: WindowControlRuntime,
@@ -898,6 +951,13 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     clearMobileDisconnectGraceTimer(runtime);
     runtime.pendingOutboundPayloads.length = 0;
     runtime.transport.dispose();
+    const lifecycle = windowLifecycles.get(windowId);
+    if (dependencies.resolveZCodiumEndpoint) {
+      // 终态错误不再拥有监听或 QR；中止慢 grant，避免迟到签发覆盖错误状态。
+      lifecycle?.controller.abort();
+      runtime.qrUrl = runtime.connectUrl = "";
+    }
+    void retireWindowEndpoint(windowId, lifecycle, runtime);
     mobileLogPulls.cancelOwner(runtime, `remote control closed: ${failure.reason}`);
     runtime.status = "error";
     runtime.mobileConnected = false;
@@ -911,10 +971,12 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
   }
 
   async function stopWindowRuntime(windowId: number, reason: string): Promise<void> {
-    windowLifecycles.get(windowId)?.controller.abort();
+    const lifecycle = windowLifecycles.get(windowId);
+    lifecycle?.controller.abort();
     windowLifecycles.delete(windowId);
     const runtime = runtimes.get(windowId);
     if (!runtime) {
+      await retireWindowEndpoint(windowId, lifecycle);
       return;
     }
 
@@ -932,6 +994,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     clearMobileDisconnectGraceTimer(runtime);
     runtime.pendingOutboundPayloads.length = 0;
     runtime.transport.dispose();
+    const retiring = retireWindowEndpoint(windowId, lifecycle, runtime);
     mobileLogPulls.cancelOwner(runtime, `remote control stopped: ${reason}`);
     dependencies.disposeWorkspaceHostAttachmentsForWindow(windowId, reason);
 
@@ -939,6 +1002,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       `[web-remote-control] stopped window=${windowId} session=${runtime.deviceSid} reason=${reason}`,
     );
     emitIdleStatus(windowId);
+    await retiring;
   }
 
   function requireAuthentication(windowId: number): void {
@@ -1822,14 +1886,17 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       windowId: number,
       context: WebRemoteControlContext,
       authorization: WebRemoteControlStartAuthorization,
+      connection?: WebRemoteControlConnection,
     ): Promise<WebRemoteControlStartResult> {
       consumeStartAuthorization(windowId, context, authorization);
-      return this.start(windowId, context);
+      return this.start(windowId, context, connection);
     },
     async start(
       windowId: number,
       context: WebRemoteControlContext,
+      connection: WebRemoteControlConnection = { mode: "lan" },
     ): Promise<WebRemoteControlStartResult> {
+      endpointProblems.delete(windowId);
       clearStartAuthorizationsForWindow(windowId);
       dependencies.featureGate.assertEnabled();
       startupRestoreClaimed = true;
@@ -1841,6 +1908,32 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       const assertActive = () => signal.throwIfAborted();
       try {
         await stopped;
+        assertActive();
+        const endpointPromise = dependencies
+          .resolveZCodiumEndpoint?.(connection, signal)
+          .then(async (endpoint) => {
+            if (endpoint.kind === "ready" && endpoint.close) {
+              if (signal.aborted) await endpoint.close();
+              else lifecycle.closeLocalEndpoint = endpoint.close;
+            }
+            return endpoint;
+          });
+        if (endpointPromise)
+          lifecycle.endpointPreparation = endpointPromise.then(
+            () => {},
+            () => {},
+          );
+        const endpoint = await endpointPromise;
+        lifecycle.endpointPreparation = undefined;
+        assertActive();
+        if (endpoint?.kind === "unavailable") {
+          endpointProblems.set(windowId, {
+            status: "idle",
+            connectionMode: "relay",
+            relayConfigurationIssue: endpoint.issue,
+          });
+          throw new Error("relay-configuration-required");
+        }
         const readAuthContext = async () => {
           for (;;) {
             const revision = authNotificationRevision;
@@ -1851,10 +1944,13 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
             if (revision === authNotificationRevision) return { endpointUrls, login };
           }
         };
-        const { endpointUrls, login } = await readAuthContext();
-        const relayWsUrl = endpointUrls?.relayWsUrl ?? dependencies.relayWsUrl;
+        const { endpointUrls, login } = endpoint
+          ? { endpointUrls: undefined, login: endpoint.login }
+          : await readAuthContext();
+        const relayWsUrl =
+          endpoint?.relayWsUrl ?? endpointUrls?.relayWsUrl ?? dependencies.relayWsUrl;
         const mobileRemoteControlUrl =
-          endpointUrls?.remoteUrl ?? dependencies.mobileRemoteControlUrl;
+          endpoint?.remoteUrl ?? endpointUrls?.remoteUrl ?? dependencies.mobileRemoteControlUrl;
         const endpointOrigin = new URL(endpointUrls?.origin ?? mobileRemoteControlUrl).origin;
         assertActive();
         if (!login?.jwt || !login.userId) {
@@ -1863,21 +1959,26 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
         }
         lifecycle.identity = { userId: login.userId, endpointOrigin };
         authRequiredWindows.delete(windowId);
-        await dependencies.deviceStorage.clearLegacy();
+        if (!dependencies.selfHosted) await dependencies.deviceStorage.clearLegacy();
         assertActive();
         const http = createWebRemoteControlV2Http(
           endpointOrigin,
-          fetch,
+          endpoint?.fetcher ?? fetch,
           dependencies.getClientLanguage,
         );
         const currentLogin = async () => {
+          // LAN/弹窗中继的凭据只绑定本次窗口启动；走全局 getLogin 会把有效配置当成未登录。
+          if (endpoint) {
+            assertActive();
+            return endpoint.login;
+          }
           const current = await dependencies.getLogin();
-          const endpoint = await dependencies.getEndpointUrls?.();
+          const currentEndpoint = await dependencies.getEndpointUrls?.();
           assertActive();
           if (
             !current?.jwt ||
             current.userId !== login.userId ||
-            (endpoint && endpoint.origin !== endpointOrigin)
+            (currentEndpoint && currentEndpoint.origin !== endpointOrigin)
           ) {
             throw new WebRemoteControlV2ConnectionError("auth-required");
           }
@@ -1893,6 +1994,16 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
         let deviceSid = "";
         let runtime: WindowControlRuntime;
         let readySettled = false;
+        let pairingRequest: Promise<void> | undefined;
+        const deleteSelfHostedDevice = async (sid: string) => {
+          try {
+            await http.delete(sid, login.jwt, AbortSignal.timeout(2000));
+          } catch {
+            dependencies.logger.warn(
+              "[web-remote-control] self-hosted device revocation unavailable",
+            );
+          }
+        };
         let persistEnabled: Promise<void> | undefined;
         const readyPromise = new Promise<void>((resolve, reject) => {
           const finish = (error?: Error) => {
@@ -1914,6 +2025,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
           );
           const transport = createTransport({
             relayWsUrl,
+            ...(endpoint?.webSocketAgent ? { webSocketAgent: endpoint.webSocketAgent } : {}),
             deviceMid: dependencies.deviceMid,
             meta: {
               platform: process.platform,
@@ -1930,16 +2042,70 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
               return token;
             },
             resolveDeviceSid: async (transportSignal, forceRegistration) => {
-              deviceSid = await register(forceRegistration, transportSignal);
+              if (dependencies.selfHosted) {
+                if (!deviceSid || forceRegistration) {
+                  const oldSid = deviceSid;
+                  const registeredSid = await http.register(
+                    dependencies.deviceMid,
+                    login.jwt,
+                    AbortSignal.any([signal, transportSignal]),
+                  );
+                  if (signal.aborted || transportSignal.aborted) {
+                    void deleteSelfHostedDevice(registeredSid);
+                    AbortSignal.any([signal, transportSignal]).throwIfAborted();
+                  }
+                  deviceSid = registeredSid;
+                  if (oldSid) void deleteSelfHostedDevice(oldSid);
+                  // LAN 关闭 listener 即撤销所有授权，不需再向本机做删除请求。
+                  if (!lifecycle.closeLocalEndpoint)
+                    runtime.revokePairing = () => deleteSelfHostedDevice(registeredSid);
+                  pairingRequest = undefined;
+                }
+              } else {
+                deviceSid = await register(forceRegistration, transportSignal);
+              }
               if (runtimes.get(windowId) === runtime) {
+                // 同 SID 重连不会重签授权；不能清空已签发的二维码。
+                if (!dependencies.selfHosted || runtime.deviceSid !== deviceSid) {
+                  runtime.qrUrl = runtime.connectUrl = "";
+                }
                 runtime.deviceSid = deviceSid;
-                runtime.qrUrl = runtime.connectUrl = "";
               }
               return deviceSid;
             },
             logger: dependencies.logger,
             onStateChange: (state) => {
               if (runtimes.get(windowId) !== runtime) return;
+              if (dependencies.selfHosted) {
+                mapTransportState(runtime, state);
+                if (state === "waiting_terminal" || state === "paired") {
+                  const sid = deviceSid;
+                  pairingRequest ??= http
+                    .pairingGrant(sid, login.jwt, signal)
+                    .then((grant) => {
+                      if (signal.aborted || runtimes.get(windowId) !== runtime || deviceSid !== sid)
+                        return;
+                      // 配对授权只放 fragment，避免随 HTTP 请求或 Referrer 发出。
+                      const url = new URL(createQrUrl(sid, mobileRemoteControlUrl));
+                      url.hash = new URLSearchParams({ pair: grant }).toString();
+                      runtime.qrUrl = runtime.connectUrl = url.href;
+                      emitRuntimeStatus(runtime);
+                      finish();
+                    })
+                    .catch((error: Error) => {
+                      if (
+                        !signal.aborted &&
+                        runtimes.get(windowId) === runtime &&
+                        deviceSid === sid
+                      ) {
+                        finish(error);
+                        void stopWindowRuntime(windowId, "pairing-grant-failed");
+                      }
+                    });
+                }
+                if (state === "kicked") finish(new Error("session-conflict"));
+                return;
+              }
               if (state === "waiting_terminal" || state === "paired") {
                 runtime.qrUrl = runtime.connectUrl = createQrUrl(deviceSid, mobileRemoteControlUrl);
               }
@@ -1991,12 +2157,14 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
                 error.message,
               );
               finish(error);
-              if (failure.reason === "auth-required") requireAuthentication(windowId);
+              if (failure.reason === "auth-required" && !dependencies.selfHosted)
+                requireAuthentication(windowId);
               else preserveWindowRuntimeFailure(windowId, runtime, "v2-auth-failed", failure);
             },
           });
           runtime = {
             windowId,
+            connectionMode: endpoint ? connection.mode : undefined,
             workspacePath: context.workspacePath,
             workspaceIdentity: context.workspaceIdentity,
             remoteSessionId: context.remoteSessionId,
@@ -2023,6 +2191,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
         assertActive();
         return {
           status: runtime!.status === "active" ? "active" : "running",
+          ...(endpoint ? { connectionMode: connection.mode } : {}),
           sessionId: deviceSid,
           windowControlSessionId: deviceSid,
           qrUrl: runtime!.qrUrl,
@@ -2034,6 +2203,27 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
         };
       } catch (error) {
         if (
+          connection.mode === "lan" &&
+          dependencies.resolveZCodiumEndpoint &&
+          !signal.aborted &&
+          error instanceof Error &&
+          /^lan-(no-interface|assets-unavailable|listen-unavailable)$/.test(error.message)
+        ) {
+          endpointProblems.set(windowId, {
+            status: "error",
+            connectionMode: "lan",
+            error: error.message,
+          });
+        }
+        if (
+          dependencies.resolveZCodiumEndpoint &&
+          windowLifecycles.get(windowId) === lifecycle &&
+          runtimes.get(windowId)?.status !== "error"
+        ) {
+          await stopWindowRuntime(windowId, "start-failed");
+        }
+        if (
+          !dependencies.selfHosted &&
           !signal.aborted &&
           error instanceof WebRemoteControlV2ConnectionError &&
           error.reason === "auth-required"
@@ -2045,6 +2235,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     },
 
     async stop(windowId: number): Promise<void> {
+      endpointProblems.delete(windowId);
       lifecycleRevision += 1;
       authNotificationRevision += 1;
       startupRestoreClaimed = true;
@@ -2067,6 +2258,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       windowId: number,
       change: WebRemoteControlAuthStateChange,
     ): Promise<void> {
+      if (dependencies.selfHosted) return; // 官方 OAuth 状态不拥有自托管的 device 配对。
       const revision = ++authNotificationRevision;
       if (change.state === "signed-in") {
         const login = await dependencies.getLogin();
@@ -2138,7 +2330,12 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
         })),
       );
       // 401/登出后只有登录通知能解除门禁，workspace 同步不能重试失效 JWT。
-      if (startupRestoreClaimed || runtimes.has(windowId) || authRequiredWindows.has(windowId))
+      if (
+        dependencies.selfHosted ||
+        startupRestoreClaimed ||
+        runtimes.has(windowId) ||
+        authRequiredWindows.has(windowId)
+      )
         return false;
       const revision = lifecycleRevision;
       const persistedContext = await dependencies.startupRestoreStorageProvider
@@ -2245,7 +2442,12 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       if (authRequiredWindows.has(windowId)) return { status: "auth-required" };
       const runtime = runtimes.get(windowId);
       if (!runtime) {
-        return { status: "idle" };
+        return (
+          endpointProblems.get(windowId) ??
+          (dependencies.resolveZCodiumEndpoint
+            ? { status: "idle", connectionMode: "lan" }
+            : { status: "idle" })
+        );
       }
 
       return buildRuntimeStatus(runtime);
@@ -2313,6 +2515,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     },
 
     async disposeWindow(windowId: number): Promise<void> {
+      endpointProblems.delete(windowId);
       lifecycleRevision += 1;
       authRequiredWindows.delete(windowId);
       clearStartAuthorizationsForWindow(windowId);

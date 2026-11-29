@@ -26,7 +26,7 @@ const state = () =>
   });
 
 describe("内置预装资源真实 CDN（待审核）", () => {
-  it("按平台从默认 CDN 安装，并通过公开入口运行资源检查", async function () {
+  it("缺省偏好在打开面板前自动从默认 CDN 准备，并通过公开入口检查", async function () {
     // 真实 CDN 的五个大包在低带宽链路上可能需要数十分钟；失败状态仍立即结束等待。
     this.timeout(3600000);
     await prepareV4ConversationE2E();
@@ -69,6 +69,11 @@ describe("内置预装资源真实 CDN（待审核）", () => {
       const resource = resources.find((item) => item.toolId === tool.toolId);
       expect(tool.target?.resourceId ?? null).toBe(resource?.resourceId ?? null);
     }
+    await browser.waitUntil(
+      async () =>
+        (await state()).tools.some((tool) => tool.target && tool.status !== "not-installed"),
+      { timeoutMsg: "未打开面板时，内置目标没有自动开始准备" },
+    );
     await sendV4Prompt(
       "E2E_PREINSTALLED_BUILTIN_CHAT: Reply with E2E_PREINSTALLED_BUILTIN_CHAT_DONE.",
     );
@@ -76,6 +81,10 @@ describe("内置预装资源真实 CDN（待审核）", () => {
     await $('[data-testid="workspace-help-menu-trigger"]').click();
     await $('[data-testid="workspace-help-menu-preinstalled-tools"]').click();
     await $('[data-testid="preinstalled-tools-dialog"]').waitForDisplayed();
+    const autoInstall = $('[data-testid="preinstalled-tools-auto-install"]');
+    await browser.waitUntil(async () => (await autoInstall.getAttribute("aria-checked")) === "true", {
+      timeoutMsg: "面板没有显示自动预装已开启",
+    });
     const recoveries: PreinstalledToolState[] = [];
     for (let attempt = 0; attempt < 2; attempt += 1) {
       let failed: PreinstalledToolState | undefined;

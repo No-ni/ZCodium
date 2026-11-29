@@ -521,7 +521,7 @@ const jaJP: Record<string, string> = {
   "startPlan.recommendation.dismiss": "今後表示しない",
   "occupationOnboarding.stepMode": "UI モード",
   "occupationOnboarding.modeTitle": "UI モードを選択",
-  "occupationOnboarding.modeDescription": "ZCode の作業内容をどのように表示しますか？",
+  "occupationOnboarding.modeDescription": "ZCodium の作業内容をどのように表示しますか？",
   "occupationOnboarding.coding": "コーディングモード",
   "occupationOnboarding.codingDescription":
     "開発の過程で、コード、コマンド出力、変更の詳細を確認したい。",
@@ -574,27 +574,27 @@ const jaJP: Record<string, string> = {
   "occupationOnboarding.migrationDescription": "Claude Code から会話履歴を移行します",
   "occupationOnboarding.memory": "ワークスペースメモリを有効にする",
   "occupationOnboarding.memoryDescription":
-    "ZCode があなたの好みや作業のコンテキストを記憶します。",
+    "ZCodium があなたの好みや作業のコンテキストを記憶します。",
   "occupationOnboarding.suggestions": "タスクの提案を有効にする",
   "occupationOnboarding.suggestionsDescription":
     "新しい会話で提案を表示します。クリックすると入力欄に入力されます。",
   "occupationOnboarding.close": "オンボーディングを終了",
-  "startup.global.silent": "ZCode を起動中",
+  "startup.global.silent": "ZCodium を起動中",
   "startup.global.upgrading": "ローカルデータをアップグレード中",
   "startup.global.initializing": "ローカルデータを初期化中",
   "startup.global.waiting": "データベースの準備を待っています",
   "startup.global.saving": "更新を保存中",
   "startup.global.finishing": "起動処理を完了中",
   "startup.global.servicesFailed":
-    "ローカルデータの準備はできましたが、アプリのサービスを起動できませんでした。診断情報をコピーしてから、ZCode を終了して再度開いてください。",
+    "ローカルデータの準備はできましたが、アプリのサービスを起動できませんでした。診断情報をコピーしてから、ZCodium を終了して再度開いてください。",
   "startup.global.starting": "ローカルデータを準備中",
   "startup.global.preparing_host_storage": "タスクのインデックスを準備中",
   "startup.global.preparing_session_storage": "チャット履歴を準備中",
-  "startup.global.starting_services": "ZCode を起動中",
+  "startup.global.starting_services": "ZCodium を起動中",
   "startup.global.ready": "ローカルデータの準備ができました",
   "startup.global.failed": "起動の準備に失敗しました",
   "startup.global.help":
-    "準備が完了すると ZCode が開きます。履歴が多い場合は時間がかかることがあります。アプリを起動したままにしてください。",
+    "準備が完了すると ZCodium が開きます。履歴が多い場合は時間がかかることがあります。アプリを起動したままにしてください。",
   "startup.global.diagnostic": "診断 ID",
   "startup.global.copy": "診断情報をコピー",
   "startup.global.exportLogs": "ログをエクスポート",
@@ -619,15 +619,15 @@ const jaJP: Record<string, string> = {
   "startup.global.error.open_failed":
     "データベースを開けませんでした。データディレクトリが存在しアクセス可能であることを確認してから再試行してください。",
   "startup.global.error.lock_timeout":
-    "データベースの書き込みロックの待機がタイムアウトしました。別の ZCode または CLI プロセスがデータを更新している可能性があります。完了してから再試行してください。",
+    "データベースの書き込みロックの待機がタイムアウトしました。別の ZCodium または CLI プロセスがデータを更新している可能性があります。完了してから再試行してください。",
   "startup.global.error.sql_failed":
     "準備が完了しませんでした。診断情報をコピーしてログを確認し、問題を解決してから手動で再試行してください。アプリは自動では再試行しません。",
   "startup.global.error.startup_status_timeout":
-    "起動ステータスを受信できませんでした。ZCode を終了して再度開いてください。再び失敗する場合は、診断情報をサポートに提供してください。",
+    "起動ステータスを受信できませんでした。ZCodium を終了して再度開いてください。再び失敗する場合は、診断情報をサポートに提供してください。",
   "startup.global.error.transport_closed":
-    "準備プロセスが終了したか、接続が切れました。ZCode を終了して再度開き、移行記録をもう一度確認してください。",
+    "準備プロセスが終了したか、接続が切れました。ZCodium を終了して再度開き、移行記録をもう一度確認してください。",
   "startup.global.error.unsupported_runtime":
-    "構成されているエージェントはストレージの準備に対応していません。同梱のエージェントに戻してから、ZCode を再度開いてください。",
+    "構成されているエージェントはストレージの準備に対応していません。同梱のエージェントに戻してから、ZCodium を再度開いてください。",
 
   "startup.database.checking": "履歴を確認中",
   "startup.database.waiting_for_lock": "別のウィンドウでのデータ準備を待っています",
@@ -684,7 +684,7 @@ const jaJP: Record<string, string> = {
   "offPeak.chatCreated.queuedAt": "待ち順 #{position}",
   "offPeak.chatCreated.open": "アイドル時間タスクへ移動",
   "settings.computerUse.disabledToast":
-    "Computer Use を無効にしました。既存の会話に反映するには ZCode の再起動が必要です。",
+    "Computer Use を無効にしました。既存の会話に反映するには ZCodium の再起動が必要です。",
   "settings.modelProvider.connectionUnavailableNotice": "現在のプランは利用できません。",
   "settings.modelProvider.switchConnection": "「{connection}」に切り替え",
   "settings.modelProvider.connectionSuggestionStale":
@@ -1233,7 +1233,7 @@ const jaJP: Record<string, string> = {
     "操作または一覧の更新に失敗しました。更新して残りのタスクを確認してください。",
   "taskList.noArchivedTasks": "アーカイブ済みのタスクはありません",
   "bots.title": "ボット",
-  "bots.description": "外部チャットや Webhook を ZCode ボットに接続します。",
+  "bots.description": "外部チャットや Webhook を ZCodium ボットに接続します。",
   "bots.listTitle": "ボット",
   "bots.addBot": "新しいボット",
   "bots.addBinding": "バインドを追加",
@@ -1291,9 +1291,9 @@ const jaJP: Record<string, string> = {
   "bots.setup.guide.weixin.create.1":
     "Weixin の QR サインインを開始し、Weixin で QR コードをスキャンしてから、スマートフォンで確認します。",
   "bots.setup.guide.weixin.create.2":
-    "ZCode は iLink から返された bot_token を自動で保存します。スキャン後、Weixin でボットに任意のメッセージを送信してチャットを有効化してください。",
+    "ZCodium は iLink から返された bot_token を自動で保存します。スキャン後、Weixin でボットに任意のメッセージを送信してチャットを有効化してください。",
   "bots.setup.guide.weixin.create.3":
-    "ZCode は内蔵の iLink クライアントを使用します: ロングポーリングに `/ilink/bot/getupdates`、返信に `/ilink/bot/sendmessage` を使います。",
+    "ZCodium は内蔵の iLink クライアントを使用します: ロングポーリングに `/ilink/bot/getupdates`、返信に `/ilink/bot/sendmessage` を使います。",
   "bots.setup.guide.weixin.bind.1": "バインドしたい Weixin の個別チャットを開きます。",
   "bots.setup.guide.weixin.bind.2": "{command}を送信します。",
   "bots.setup.guide.weixin.bind.3":
@@ -1310,13 +1310,13 @@ const jaJP: Record<string, string> = {
   "bots.setup.guide.feishu.bind.3":
     "バインドに成功したらここに戻り、ワークスペースと CLI のデフォルト設定を完了してください。",
   "bots.setup.guide.webhook.create.1":
-    "Webhook モードではサードパーティ製品側にネイティブボットは不要です。連携先は ZCode にメッセージを POST するだけで済みます。",
+    "Webhook モードではサードパーティ製品側にネイティブボットは不要です。連携先は ZCodium にメッセージを POST するだけで済みます。",
   "bots.setup.guide.webhook.create.2":
     "まず共有シークレットを設定します。非同期の返信をプッシュしたい場合は、送信用 Webhook URL も追加してください。",
   "bots.setup.guide.webhook.create.3":
     "バインドや以降のコンテキストが同じ人物に紐づくよう、外部ユーザーごとに固定の userId を使ってください。",
   "bots.setup.guide.webhook.bind.1":
-    "ZCode の `/api/bots/webhook` エンドポイントにプライベートメッセージのコールバックを POST します。",
+    "ZCodium の `/api/bots/webhook` エンドポイントにプライベートメッセージのコールバックを POST します。",
   "bots.setup.guide.webhook.bind.2":
     'ペイロードには少なくともこの botId、固定の userId、`chatType: "private"` を含め、text を {command}に設定してください。',
   "bots.setup.guide.webhook.bind.3":
@@ -1379,6 +1379,7 @@ const jaJP: Record<string, string> = {
   "bots.channel.dingding": "DingTalk",
   "bots.channel.discord": "Discord",
   "bots.channel.wecom": "WeCom",
+  "bots.channel.astrbot": "AstrBot",
   "bots.channel.webhook": "Webhook",
   "bots.newBot.title": "新しいボット",
   "bots.newBot.chooseChannel": "チャネルを選択",
@@ -1395,6 +1396,7 @@ const jaJP: Record<string, string> = {
   "bots.newBot.providerDescription.lark":
     "スキャンしてアプリを作成し、メッセージでバインドします。",
   "bots.newBot.providerDescription.dingding": "DingTalk ボット連携は対応予定です。",
+  "bots.newBot.providerDescription.astrbot": "ローカルプラグイン経由で AstrBot に接続します。",
   "bots.newBot.providerDescription.webhook":
     "自社システムからのコールバックを受信し、必要に応じて返信をプッシュします。",
   "bots.newBot.providerDescription.discord": "Discord ボット連携は対応予定です。",
@@ -1450,6 +1452,9 @@ const jaJP: Record<string, string> = {
   "bots.botTokenDescription.feishu": "スキャンしてアプリの認証情報を取得します。",
   "bots.botTokenDescription.lark": "スキャンしてアプリの認証情報を取得します。",
   "bots.botTokenDescription.weixin": "認証情報はスキャン後に保存されます。",
+  "bots.botTokenDescription.astrbot": "ローカルの AstrBot プラグインを設定し、連携コードで接続してください。",
+  "bots.botTokenDescription.discord": "Discord のボットチャンネルはまだ利用できません。",
+  "bots.botTokenDescription.wecom": "WeCom のボットチャンネルはまだ利用できません。",
   "bots.botTokenDescription.webhook": "この Webhook ボットの接続に使用します。",
   "bots.telegramBotFatherQrAlt": "Telegram BotFather の QR コード",
   "bots.telegramBotFatherScanHint":
@@ -1461,7 +1466,7 @@ const jaJP: Record<string, string> = {
   "bots.runtime.telegramLongPollingStarting": "Telegram のロングポーリングを開始しています。",
   "bots.runtime.telegramLongPollingStopped": "Telegram のロングポーリングは停止しています。",
   "bots.runtime.telegramLongPollingHandledElsewhere":
-    "Telegram のロングポーリングは別の ZCode ウィンドウで処理されています。",
+    "Telegram のロングポーリングは別の ZCodium ウィンドウで処理されています。",
   "bots.runtime.telegramTokenMissing": "Telegram ボットの認証情報がありません。",
   "bots.runtime.telegramPollingFailedRetrying":
     "Telegram のポーリングに失敗しました。再試行しています。",
@@ -1553,14 +1558,14 @@ const jaJP: Record<string, string> = {
   "bots.deleteFailed": "ボットを削除できませんでした: {error}",
 
   // Welcome / Login
-  "welcome.title": "ZCode へようこそ",
+  "welcome.title": "ZCodium へようこそ",
   "welcome.username": "ユーザー名",
   "welcome.password": "パスワード",
   "welcome.login": "サインイン",
   "welcome.loggingIn": "サインイン中...",
   "welcome.loginFailed": "サインインに失敗しました",
-  "login.title": "ZCode へようこそ",
-  "login.description": "アカウントを接続して ZCode を使い始めましょう",
+  "login.title": "ZCodium へようこそ",
+  "login.description": "アカウントを接続して ZCodium を使い始めましょう",
   "login.oauth.activeProviderHint":
     "現在のプロバイダー: {provider}。再度サインインすると現在の ID が置き換えられます。",
   "login.oauth.loadingProviders": "アカウントプロバイダーを読み込み中...",
@@ -2459,7 +2464,7 @@ const jaJP: Record<string, string> = {
   "titleBar.menu.view.actualSize": "実際のサイズ",
   "titleBar.menu.view.zoomIn": "拡大",
   "titleBar.menu.view.zoomOut": "縮小",
-  "titleBar.menu.help.about": "ZCode について",
+  "titleBar.menu.help.about": "ZCodium について",
   "titleBar.menu.help.checkForUpdates": "アップデートを確認",
   "titleBar.menu.help.feedback": "フィードバック",
   "sidebar.menu.community": "コミュニティ",
@@ -2840,6 +2845,9 @@ const jaJP: Record<string, string> = {
   "webRemoteControl.triggerStatus.connecting": "スマートフォンを接続中",
   "webRemoteControl.triggerStatus.connected": "スマートフォン接続済み",
   "webRemoteControl.triggerStatus.error": "リモート操作に失敗しました",
+  "webRemoteControl.relayAuthFailed.title": "セルフホスト中継の認証に失敗しました",
+  "webRemoteControl.relayAuthFailed.description":
+    "デスクトップと中継のサイトおよびデバイスキーが一致していることを確認し、遠隔操作を開き直してください。",
   "webRemoteControl.authRequired.title": "サインインが必要です",
   "webRemoteControl.authRequired.description":
     "スマートフォンからこのコンピューターを操作するにはサインインしてください。両方のデバイスで同じアカウントを使用してください。",
@@ -3778,19 +3786,20 @@ const jaJP: Record<string, string> = {
   "settings.taskAutoArchiveDays.option.30": "30 日後にアーカイブ",
   "settings.dataBaseDir": "データの保存先",
   "settings.dataBaseDirDescription":
-    "アプリデータのルートディレクトリ（デフォルトはユーザーのホームディレクトリ）。既存のデータは新しい場所にコピーされます。.zcode/v2 のサフィックスは変更できません。",
+    "アプリデータを保存する親フォルダーを選択します（既定はホームフォルダー）。データは固定の .zcodium/v2 サブフォルダーに保存されます。保存時にアプリデータをコピーしますが、CLI のセッションデータベースはコピーされません。変更は再起動後に反映されます。",
   "settings.dataBaseDirPlaceholder": "デフォルト: ユーザーのホームディレクトリ",
   "settings.dataBaseDirBrowse": "フォルダを選択",
   "settings.dataBaseDirSave": "保存",
   "settings.dataBaseDirCopying": "データをコピー中です。アプリを閉じないでください...",
   "settings.dataBaseDirCopyFailed": "データのコピーに失敗しました。パスは変更されていません。",
   "settings.dataBaseDirForbiddenInstallDir":
-    "Windows では、データディレクトリを ZCode のインストールフォルダにすることはできません。アプリのインストール先以外のフォルダを選択してください。",
+    "Windows では、データディレクトリを ZCodium のインストールフォルダにすることはできません。アプリのインストール先以外のフォルダを選択してください。",
   "settings.dataBaseDirRestartRequired":
     "データを保存しました。反映するにはアプリを再起動してください。",
   "settings.locale.system": "システムのデフォルト",
   "settings.locale.zh-CN": "中文简体",
   "settings.locale.en-US": "English",
+  "sidebar.settings.preferences": "環境設定",
   "sidebar.settings.systemDefault": "システムのデフォルト",
   "sidebar.settings.locale.en-US": "English",
   "sidebar.settings.locale.zh-CN": "中文简体",
@@ -4237,6 +4246,10 @@ const jaJP: Record<string, string> = {
   "settings.plugins.toggle.failed": "{plugin}を更新できませんでした。もう一度お試しください。",
   "settings.modelProviderDescription":
     "カスタムモデルプロバイダーを管理します。構成すると、チャット中に選択できるようになります。",
+  "settings.modelProvider.connectionsTitle": "モデル接続",
+  "settings.modelProvider.loadFailed": "モデル接続を読み込めませんでした。",
+  "settings.modelProvider.refreshFailed": "モデル接続を更新できませんでした。",
+  "settings.modelProvider.deleteFailed": "このモデル接続を削除できませんでした。",
   "settings.modelProvider.add": "プロバイダーを追加",
   "settings.modelProvider.createCustomProvider": "カスタムプロバイダー",
   "settings.modelProvider.templateCreateFailed":
@@ -4942,6 +4955,7 @@ const jaJP: Record<string, string> = {
     "コンテキストウィンドウには正の整数を指定してください",
   "settings.modelProvider.modelMetadata.invalid.maxOutputTokens":
     "最大出力トークン数には正の整数を指定してください",
+  "settings.modelProvider.modelMetadata.invalid.inputFormat": "テキスト入力タイプは必須です",
   "settings.modelProvider.modelMetadata.invalid.inputModalities": "テキスト入力タイプは必須です",
   "settings.modelProvider.newProviderName": "新しいプロバイダー",
   "settings.modelProvider.modelsPlaceholder": "1 行に 1 つのモデル名",
@@ -5172,6 +5186,7 @@ const jaJP: Record<string, string> = {
   "settings.usage.currentStreak": "現在の連続日数",
   "settings.usage.longestStreak": "最長の連続日数",
   "settings.usage.cacheHitRate": "キャッシュヒット率",
+  "requestRecords.cacheRate": "キャッシュ率",
   "settings.usage.creditsTotal": "クレジット合計",
   "settings.usage.averageDailyCredits": "1 日あたりの平均クレジット",
   "settings.usage.peakHour": "ピーク時間帯",
@@ -6374,6 +6389,7 @@ const jaJP: Record<string, string> = {
   "chat.goalVerification.cancelled": "ゴールの検証が中断されました",
   "chat.goalVerification.openSummary": "概要を展開",
   "chat.goalBanner.label": "ゴール",
+  "chat.configReadRetryStatus": "リクエスト設定の取得を再試行中… {attempt}/{maxRetries}",
   "chat.apiRetryStatus": "再接続中... {attempt}/{maxRetries}",
   "chat.target.title": "ゴール",
   "chat.target.status.active": "進行中",
@@ -8713,7 +8729,7 @@ const jaJP: Record<string, string> = {
   "remoteSync.device.status.online": "接続済み",
   "remoteSync.empty.title": "接続済みのデバイスはありません",
   "remoteSync.empty.description":
-    "SSH、WSL、Docker のデバイスを接続すると、このデバイスの構成をその ~/.zcode ディレクトリにプッシュできます。",
+    "SSH、WSL、Docker のデバイスを接続すると、このデバイスの構成をそのユーザー設定ディレクトリにプッシュできます。",
   "remoteSync.empty.connect": "リモートデバイスを接続",
   "remoteSync.device.neverSynced": "まだ同期されていません",
   "remoteSync.device.lastSynced.today": "今日 {time}に同期",
@@ -8778,7 +8794,7 @@ const jaJP: Record<string, string> = {
   "remoteSync.blocked.compatDirectory":
     "リモートの項目は ~/.agents 互換ディレクトリにあるため上書きできません",
   "remoteSync.blocked.externalDirectory":
-    "リモートにある同名のプラグインは ~/.zcode/plugins の外（開発用のチェックアウトなど）にあるため更新できません",
+    "リモートにある同名のプラグインは リモートのユーザープラグインディレクトリの外（開発用のチェックアウトなど）にあるため更新できません",
   "remoteSync.blocked.targetCompatConfig":
     "リモートデバイスは ~/.agents 互換構成を使用しています。プッシュするとその構成が無効になります",
   "remoteSync.blocked.sourceRemoved": "ソースが削除されたため同期できません",

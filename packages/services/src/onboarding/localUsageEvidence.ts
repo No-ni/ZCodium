@@ -17,9 +17,9 @@ import { DatabaseSync } from "node:sqlite";
  *    解析规则，无法确定按"未知"跳过）：
  *    - env ZCODE_SESSION_DB_PATH / ZCODE_SESSION_DB（双别名并存时按 env 键序取
  *      后者，与 CLI env adapter 的赋值顺序一致）；
- *    - ~/.zcode/cli/config.json 的 storage.sessionDbPath（CLI createConfig 默认
+ *    - ~/.zcodium/cli/config.json 的 storage.sessionDbPath（CLI createConfig 默认
  *      位置在 home，不随 App dataBaseDir 迁移）；
- *    - 默认 ~/.zcode/cli/db/db.sqlite（homedir 展开）。
+ *    - 默认 {dataBaseDir}/.zcodium/cli/db/db.sqlite（未指定数据根才用 home）。
  *    值为相对路径时按未知跳过本证据源（CLI 按各工作区 cwd 解析，host 无法镜像）；
  *    project 级配置覆盖同样视为未知（已知限制，spec §4）。
  *    只读查询 session 表至少一行。
@@ -29,8 +29,6 @@ import { DatabaseSync } from "node:sqlite";
  * 刚建库不代表有会话）、cli/sessions 目录（是工作流文件输出）。"读不了"（非 ENOENT）
  * 一律上抛由 UI 保守判不弹——读不了 ≠ 没有。
  */
-
-const DEFAULT_SESSION_DB_PATH = "~/.zcode/cli/db/db.sqlite";
 
 /** 目录非空。仅 ENOENT 视为"无证据"；其他异常上抛，由 UI 侧保守判不弹。 */
 async function hasDirEntry(dir: string): Promise<boolean> {
@@ -68,7 +66,9 @@ export interface ResolveAgentSessionDbPathOptions {
   env?: NodeJS.ProcessEnv;
   /** 默认 os.homedir()。 */
   homedirPath?: string;
-  /** 默认 ~/.zcode/cli/config.json（CLI createConfig 的默认 user config 位置）。 */
+  /** 装配层传实际注入 Agent 的数据基目录，只用于默认会话库。 */
+  dataBaseDir?: string;
+  /** 默认 ~/.zcodium/cli/config.json（CLI createConfig 的默认 user config 位置）。 */
   userConfigPath?: string;
   readConfigFile?: (path: string) => Promise<string>;
 }
@@ -84,20 +84,25 @@ export async function resolveAgentSessionDbPath(
 ): Promise<string | null> {
   const env = options.env ?? process.env;
   const home = options.homedirPath ?? homedir();
+  const dataBaseDir = options.dataBaseDir ?? (env.ZCODE_DATA_BASE_DIR?.trim() || home);
+  const defaultSessionDbPath = resolveMirroredSessionDbPath(
+    join(dataBaseDir, ".zcodium", "cli", "db", "db.sqlite"),
+    home,
+  );
   const readConfigFile = options.readConfigFile ?? ((path) => readFile(path, "utf-8"));
 
   const fromEnv = pickEnvSessionDbPath(env);
   if (fromEnv) return resolveMirroredSessionDbPath(fromEnv, home);
 
-  // CLI createConfig 的默认 user config 位置在 home（~/.zcode/cli/config.json），
+  // CLI createConfig 的默认 user config 位置在 home（~/.zcodium/cli/config.json），
   // 与 App dataBaseDir 无关（评审三轮 CR-01 第 1 条，zcode-protocol-entrypoint 实证）。
-  const userConfigPath = options.userConfigPath ?? join(home, ".zcode", "cli", "config.json");
+  const userConfigPath = options.userConfigPath ?? join(home, ".zcodium", "cli", "config.json");
   let raw: string;
   try {
     raw = await readConfigFile(userConfigPath);
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code === "ENOENT") {
-      return resolveMirroredSessionDbPath(DEFAULT_SESSION_DB_PATH, home);
+      return defaultSessionDbPath;
     }
     throw cause;
   }
@@ -108,7 +113,7 @@ export async function resolveAgentSessionDbPath(
     if (mirrored === null) return null;
     return mirrored;
   }
-  return resolveMirroredSessionDbPath(DEFAULT_SESSION_DB_PATH, home);
+  return defaultSessionDbPath;
 }
 
 /**
@@ -146,7 +151,7 @@ export interface CreateHasExistingLocalTaskOptions {
   listIndexTasks: () => Promise<unknown[]>;
   /** agent 会话库行查询（组合 resolveAgentSessionDbPath + hasAnyAgentSessionRow）；惰性调用。 */
   hasAgentSessionRow: () => Promise<boolean>;
-  /** 旧版任务快照目录（{dataBaseDir}/.zcode/v2/sessions，含 .deleted.json）；惰性解析。 */
+  /** 旧版任务快照目录（{dataBaseDir}/.zcodium/v2/sessions，含 .deleted.json）；惰性解析。 */
   resolveLegacyTaskSessionsDir: () => string;
 }
 

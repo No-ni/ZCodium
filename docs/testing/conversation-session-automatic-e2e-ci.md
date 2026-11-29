@@ -272,7 +272,7 @@ Windows 上会阻塞 CLI 8–15 秒，首发用例的“输入框清空”等待
 
 - `onPrepare` 构建完成后，用 E2E 实际启动的 `apps/zcode-cli/packages/cli/dist/zcode.cjs` 在
   `.e2e-cache/<runId>/official-plugin-cache-home` 执行一次 `plugin list`，生成模板缓存。
-- `resetE2EHome` 在写入各 spec fixture 之前，把模板的 `.zcode/cli/plugins/cache/zcode-plugins-official`
+- `resetE2EHome` 在写入各 spec fixture 之前，把模板的 `.zcodium/cli/plugins/cache/zcode-plugins-official`
   拷入新 HOME。CLI 的 seed marker 校验命中后不再重写，只刷新 runtime manifest 与 marketplace。
 - 正式包（`E2E_PACKAGED_APP_BINARY_PATH`）使用随包 CLI，不预热；模板缺失时 HOME 照常冷 seed。
 

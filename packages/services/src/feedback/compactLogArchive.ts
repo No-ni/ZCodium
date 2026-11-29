@@ -25,8 +25,8 @@ export async function prepareCompactLogArchive(options?: {
   return createFeedbackDiagnosticArchive({
     sources: [
       {
-        directory: join(homedir(), ".zcode", "cli", CLI_MEMORY_DIAGNOSTIC_DIRECTORY),
-        archivePrefix: ".zcode/cli/memory-diagnostics",
+        directory: join(homedir(), ".zcodium", "cli", CLI_MEMORY_DIAGNOSTIC_DIRECTORY),
+        archivePrefix: ".zcodium/cli/memory-diagnostics",
         contentPolicy: "cli-memory",
         onlyCurrentDay: false,
       },

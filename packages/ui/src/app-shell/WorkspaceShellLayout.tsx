@@ -435,6 +435,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   handleOpenTerminalTab,
   handleToggleGit,
   handleOpenGitReview,
+  handleOpenRequestRecords,
   handleToggleSidePane,
   handleOpenBrowserUrl,
   handleOpenCodeViewer,
@@ -2482,6 +2483,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                 onRefreshGit={handleRefreshGit}
                 onToggleTerminal={handleToggleTerminal}
                 onToggleBrowser={handleToggleBrowser}
+                onOpenRequestRecords={handleOpenRequestRecords}
                 onToggleSidePane={handleToggleSidePane}
                 toggleSidePaneShortcutLabel={toggleSidePaneShortcutLabel}
                 onReloadSession={handleReloadSession}
@@ -2892,6 +2894,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                             onRefreshGit={handleRefreshGit}
                             onToggleTerminal={handleToggleTerminal}
                             onToggleBrowser={handleToggleBrowser}
+                            onOpenRequestRecords={handleOpenRequestRecords}
                             onToggleSidePane={handleToggleSidePane}
                             toggleSidePaneShortcutLabel={toggleSidePaneShortcutLabel}
                             onReloadSession={handleReloadSession}

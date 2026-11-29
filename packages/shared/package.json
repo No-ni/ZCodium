@@ -40,6 +40,8 @@
     "./conversation-telemetry/providerTelemetryIdentity": "./src/conversation-telemetry/providerTelemetryIdentity.ts",
     "./preinstalled-tools": "./src/preinstalled-tools/contract.ts",
     "./preinstalled-tools/node": "./src/preinstalled-tools/node.ts",
+    "./model-request-records": "./src/model-request-records/contract.ts",
+    "./model-request-records/node": "./src/model-request-records/node.ts",
     "./credential-security": "./src/credential-security/module.ts"
   },
   "scripts": {

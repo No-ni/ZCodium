@@ -548,7 +548,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       (messageEnabled
         ? createNodeSessionMailboxAdapter({
             rootDir: resolvePath(
-              (options.env ?? process.env).ZCODE_MAILBOX_ROOT ?? "~/.zcode/mailbox",
+              (options.env ?? process.env).ZCODE_MAILBOX_ROOT ?? "~/.zcodium/mailbox",
             ),
           })
         : undefined);
@@ -1074,6 +1074,14 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       providerRuntimeHeadersPort: options.providerRuntimeHeadersPort,
       readReplyLanguage: options.readReplyLanguage,
       resolveEffectiveModelSelection: options.resolveEffectiveModelSelection,
+      resolveModelImagePolicy: options.resolveModelImagePolicy,
+      resolveSummaryModelSelection: async (purpose) => {
+        const selection = await options.resolveSummaryModelSelection?.(purpose);
+        if (!selection) return undefined;
+        const provider = options.providerRegistry?.getProvider(selection.providerId);
+        const model = options.providerRegistry?.getModel(selection.providerId, selection.modelId);
+        return model && provider?.config.access?.type === "api-key" ? selection : undefined;
+      },
       isRemoteWorkspace: () =>
         isRemoteWorkspaceIdentity(runtimeConfig.memory?.workspaceIdentity ?? ""),
       permissionBroker: options.permissionBroker,

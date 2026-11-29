@@ -690,7 +690,7 @@ bounded drain 等待取消收口
 project session 归属由 SessionStore 的 workspace identity 判断。model-io writer 与 Dream 使用
 同一个从 `storage.dir` 派生的 `modelIoDir`（development 为 `debug`，其他环境为 `rollout`）；
 Dream 只引用已选 durable sessions 对应的现有 transcript/model-io，不建设第二套 transcript DB，
-也不 fallback 扫描固定的 `~/.zcode/cli/debug|rollout`。当前 `modelIoDir` 仍是 ZCode 产品级目录，
+也不 fallback 扫描固定的 `~/.zcodium/cli/debug|rollout`。当前 `modelIoDir` 仍是 ZCode 产品级目录，
 因此在 project transcript 隔离方案确定前不得把 handler 接回自动 turn 链路。
 
 ### 7.2 Lock 与运行

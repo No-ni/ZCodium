@@ -1,3 +1,4 @@
+import { resolveE2EStorageRoot } from "./e2e-runtime-paths.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -85,8 +86,7 @@ export async function createPluginRuntimeEnvFixture(
 
 async function primeDefaultPluginMarketplacesForE2E(homeDir: string): Promise<void> {
   const path = join(
-    homeDir,
-    ".zcode",
+    resolveE2EStorageRoot(homeDir),
     "cli",
     "plugins",
     "known_marketplaces.json",

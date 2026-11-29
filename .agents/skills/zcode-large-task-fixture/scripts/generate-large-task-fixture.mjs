@@ -1,20 +1,23 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { spawnSync } from "node:child_process";
 
 const args = parseArgs(process.argv.slice(2));
-const zcodeRoot = join(homedir(), ".zcode");
-const cliDbPath = join(zcodeRoot, "cli", "db", "db.sqlite");
-const taskIndexPath = join(zcodeRoot, "v2", "tasks-index.sqlite");
-
 if (args.help) {
   printHelp();
   process.exit(0);
 }
+
+// 修复原因：不能保留旧品牌默认根，也不能把可写 DB 工具静默重定向到真实用户数据。
+const dataBaseDir = resolveFixtureDataBaseDir(args.dataBaseDir);
+const zcodeRoot = join(dataBaseDir, ".zcodium");
+const cliDbPath = join(zcodeRoot, "cli", "db", "db.sqlite");
+const taskIndexPath = join(zcodeRoot, "v2", "tasks-index.sqlite");
+assertDatabases();
 
 if (args.verify) {
   verifyTask(String(args.verify));
@@ -45,6 +48,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") out.help = true;
+    else if (arg === "--data-base-dir") out.dataBaseDir = argv[++i];
     else if (arg === "--workspace") out.workspace = argv[++i];
     else if (arg === "--turns") out.turns = argv[++i];
     else if (arg === "--title") out.title = argv[++i];
@@ -59,16 +63,16 @@ function parseArgs(argv) {
 function printHelp() {
   console.log(`Usage:
   generate:
-    node generate-large-task-fixture.mjs --workspace "$PWD" --turns 3000
+    node generate-large-task-fixture.mjs --data-base-dir <worktree/.e2e-home-name> --workspace "$PWD" --turns 3000
   verify:
-    node generate-large-task-fixture.mjs --verify <sessionId>
+    node generate-large-task-fixture.mjs --data-base-dir <worktree/.e2e-home-name> --verify <sessionId>
   delete:
-    node generate-large-task-fixture.mjs --delete <sessionId>
+    node generate-large-task-fixture.mjs --data-base-dir <worktree/.e2e-home-name> --delete <sessionId>
 `);
 }
 
 function generateTask({ workspacePath, turnCount, title, backup }) {
-  assertDatabases();
+  const manifestDir = getFixtureOutputDir("perf-task-manifests");
   const backupDir = backup ? backupDatabases() : null;
   const now = Date.now();
   const stamp = new Date(now).toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
@@ -80,7 +84,7 @@ function generateTask({ workspacePath, turnCount, title, backup }) {
   const modelId = "deepseek-v4-flash";
   const model = `${providerId}/${modelId}`;
   const baseTime = now - 1000 * 60 * 60 * 24;
-  const manifestPath = join(zcodeRoot, "perf-task-manifests", `${sessionId}.json`);
+  const manifestPath = join(manifestDir, `${sessionId}.json`);
   let partCount = 0;
 
   const cli = openDb(cliDbPath);
@@ -119,8 +123,7 @@ function generateTask({ workspacePath, turnCount, title, backup }) {
   }
 
   const manifest = { sessionId, traceId, title, workspacePath, workspaceKey, workspaceHash, cliDbPath, taskIndexPath, manifestPath, generatedAt: new Date(now).toISOString(), turnCount, messageCount: turnCount * 2, partCount, todoCount: 60, modelUsageCount: turnCount, backupDir };
-  mkdirSync(dirname(manifestPath), { recursive: true });
-  writeFileSync(manifestPath, `${json(manifest)}\n`);
+  writeFileSync(manifestPath, `${json(manifest)}\n`, { flag: "wx" });
   return manifest;
 }
 
@@ -217,8 +220,8 @@ function toolInput(tool, n, workspacePath) {
 
 function verifyTask(sessionId) {
   assertSafeFixtureId(sessionId);
-  const idx = openDb(taskIndexPath);
-  const cli = openDb(cliDbPath);
+  const idx = new DatabaseSync(taskIndexPath, { readOnly: true });
+  const cli = new DatabaseSync(cliDbPath, { readOnly: true });
   try {
     const task = idx.prepare("select task_id,title,workspace_path,provider,mode,task_status,pinned,archived,deleted,length(searchable_text) searchable_len,length(meta_json) meta_len from tasks where task_id = ?").get(sessionId);
     const counts = {
@@ -307,16 +310,55 @@ function deleteTask(sessionId) {
   console.log(JSON.stringify({ deleted: sessionId, backupDir }, null, 2));
 }
 
+function resolveFixtureDataBaseDir(value) {
+  if (!value?.trim()) throw new Error("--data-base-dir is required for an isolated fixture profile.");
+  const checkout = realpathSync(fileURLToPath(new URL("../../../../", import.meta.url)));
+  const candidate = resolve(value);
+  const fromCheckout = relative(checkout, candidate);
+  if (
+    !fromCheckout ||
+    isAbsolute(fromCheckout) ||
+    fromCheckout.split(sep)[0] === ".." ||
+    !/^\.e2e-home(?:-|$)/u.test(basename(candidate))
+  ) {
+    throw new Error("--data-base-dir must be an isolated .e2e-home profile inside this checkout.");
+  }
+  for (let path = candidate; relative(checkout, path); path = dirname(path)) {
+    assertPlainEntry(path, "directory");
+  }
+  return candidate;
+}
+
+function assertPlainEntry(path, type, optional = false) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info) {
+    if (optional) return false;
+    throw new Error("The isolated fixture profile and both databases must already exist.");
+  }
+  const valid = type === "directory" ? info.isDirectory() : info.isFile() && info.nlink === 1;
+  if (!valid || info.isSymbolicLink()) throw new Error("Fixture paths must not contain linked entries.");
+  return true;
+}
+
 function assertDatabases() {
   for (const path of [cliDbPath, taskIndexPath]) {
-    if (!existsSync(path)) throw new Error(`Missing SQLite database: ${path}`);
+    for (let directory = dirname(path); directory !== dataBaseDir; directory = dirname(directory)) {
+      assertPlainEntry(directory, "directory");
+    }
+    assertPlainEntry(path, "file");
+    for (const suffix of ["-wal", "-shm", "-journal"]) assertPlainEntry(path + suffix, "file", true);
   }
+}
+
+function getFixtureOutputDir(name) {
+  const directory = join(zcodeRoot, name);
+  if (!assertPlainEntry(directory, "directory", true)) mkdirSync(directory);
+  return directory;
 }
 
 function backupDatabases() {
   const stamp = new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
-  const backupDir = join(zcodeRoot, "perf-task-backups", stamp);
-  mkdirSync(backupDir, { recursive: true });
+  const backupDir = mkdtempSync(join(getFixtureOutputDir("perf-task-backups"), stamp + "-"));
   sqliteBackup(taskIndexPath, join(backupDir, "tasks-index.sqlite"));
   sqliteBackup(cliDbPath, join(backupDir, "cli-db.sqlite"));
   return backupDir;

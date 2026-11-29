@@ -1,7 +1,6 @@
 import { normalizeRemoteConnectionError } from "@zcode/shared";
 /* eslint-disable max-lines -- 远程连接、OAuth 回调、遥测和通知 IPC 共用窗口级上下文，集中注册避免跨文件状态漂移。 */
 import { app, BrowserWindow, ipcMain, shell, type WebContents } from "electron";
-import armsRum from "@arms/rum-electron";
 import {
   armsCustomEventPayloadSchema,
   buildRemoteWorkspaceConnectResultTelemetry,
@@ -35,7 +34,6 @@ import {
   enableSharedFinalArmsCustomEventE2EController,
 } from "./desktopArmsCustomEvent.js";
 import {
-  configureRemoteUsageArmsTelemetry,
   reportRemoteConnectResultToArms,
   type RemoteConnectionStats,
 } from "./desktopRemoteUsageArmsTelemetry.js";
@@ -282,15 +280,6 @@ export function registerRemoteIpcHandlers(options: {
     ? enableSharedFinalArmsCustomEventE2EController()
     : null;
 
-  configureRemoteUsageArmsTelemetry({
-    armsCustomContext: options.armsCustomContext,
-    getRemoteConnectionStats: options.getRemoteConnectionStats,
-    sendCustom: (payload) =>
-      armsRum.sendCustom(payload as Parameters<typeof armsRum.sendCustom>[0]),
-    e2eController: finalArmsCustomEventE2E,
-    logger: options.logger,
-  });
-
   function reportRemoteConnectResultToArmsSafely(
     params: Parameters<typeof reportRemoteConnectResultToArms>[0],
   ): void {
@@ -456,8 +445,7 @@ export function registerRemoteIpcHandlers(options: {
         e2eController: finalArmsCustomEventE2E,
         // FinalArmsCustomEventPayload 是 SDK RumCustomEvent 的收窄子集；SDK 额外要求
         // BaseObject 索引签名，但这里不会动态追加未声明字段。
-        sendCustom: (payload) =>
-          armsRum.sendCustom(payload as Parameters<typeof armsRum.sendCustom>[0]),
+        sendCustom: (payload) => void payload,
       });
     } catch (error) {
       options.logger.warn(

@@ -69,8 +69,8 @@ C1 的实验记录（Playwright 1.59.1 + macOS 本机 Chrome，2026-11-17）：
 --no-browser-state
 ```
 
-默认文件：`<home>/.zcode/cli/browser-state.json`。`<home>` 和 `os.homedir()` 规则相同：Windows 取
-`USERPROFILE`，其他平台取 `HOME`，为空时回退 `os.homedir()`。这样默认文件和 `~/.zcode/cli/db/db.sqlite`
+默认文件：`<home>/.zcodium/cli/browser-state.json`。`<home>` 和 `os.homedir()` 规则相同：Windows 取
+`USERPROFILE`，其他平台取 `HOME`，为空时回退 `os.homedir()`。这样默认文件和 `~/.zcodium/cli/db/db.sqlite`
 等 CLI 文件位置一致；Windows 上 Git Bash 等环境设置的 `HOME` 不会改变默认位置。
 
 示例：

@@ -74,6 +74,9 @@ export async function downloadPreinstalledTool(options: {
       try {
         const response = await network.fetch(url, {
           signal,
+          // 资源例外只批准清单地址；不能经 CDN 跳转打开新的出网目标。
+          redirect: "error",
+          credentials: "omit",
           headers: { "accept-encoding": "identity" },
         });
         if (!response.ok || !response.body) {
@@ -125,7 +128,6 @@ export async function downloadPreinstalledTool(options: {
           resourceId: manifest.resourceId,
           candidate: candidate + 1,
           errorKind: kind,
-          error: failure.message,
           causeCode: findCauseCode(error),
         });
         await rm(archive, { force: true });

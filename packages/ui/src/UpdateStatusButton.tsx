@@ -119,7 +119,14 @@ export function UpdateStatusButton({
             { version: displayVersion },
           )
       : dialogPhase === "downloaded"
-        ? intl.formatMessage({ id: "updateReady.tooltip" }, { version: displayVersion })
+        ? intl.formatMessage(
+            {
+              id: updateStatusViewModel.githubRelease
+                ? "updateDialog.githubReadyTooltip"
+                : "updateReady.tooltip",
+            },
+            { version: displayVersion },
+          )
         : intl.formatMessage({ id: "updateAvailable.tooltip" }, { version: displayVersion });
 
   const readyButton = (
@@ -159,13 +166,14 @@ export function UpdateStatusButton({
     </Button>
   );
 
-  const updateButton = visibleUpdateReleaseNotes ? (
+  const updateButton = visibleUpdateReleaseNotes?.markdown ? (
     <UpdateReleaseNotesTooltip
       locale={locale}
       onOpenExternalUrl={handleOpenReleaseNotesExternalUrl}
       releaseDateLabel={restoredReleaseDate}
       releaseNotesMarkdown={visibleUpdateReleaseNotes.markdown}
       releaseNotesTitle={releaseNotesTitle}
+      github={updateReleaseNotesPayload?.source === "github"}
     >
       {readyButton}
     </UpdateReleaseNotesTooltip>

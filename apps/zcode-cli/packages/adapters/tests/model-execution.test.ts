@@ -146,7 +146,7 @@ describe("AI SDK Provider execution", () => {
     }
   });
 
-  it("preserves separate Memory selector user messages in the final Anthropic body", async () => {
+  it("preserves separate Memory selector user messages and the native cache marker in the Anthropic body", async () => {
     const requestBodies: Record<string, unknown>[] = [];
     const server = http.createServer(async (request, response) => {
       let body = "";
@@ -209,7 +209,11 @@ describe("AI SDK Provider execution", () => {
         },
         {
           role: "user",
-          content: [{ type: "text", text: "Select memories relevant to:\nproject policy" }],
+          content: [{
+            type: "text",
+            text: "Select memories relevant to:\nproject policy",
+            cache_control: { type: "ephemeral" },
+          }],
         },
       ]);
       expect(requestBodies[0]?.output_config).toEqual({

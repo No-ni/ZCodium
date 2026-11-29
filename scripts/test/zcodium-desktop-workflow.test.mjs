@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { parse } from "yaml";
+import { isLocalInstructionPath } from "../local-agent-instructions.mjs";
+import {
+  assetLayout,
+  parseReleaseToolchain,
+  validateReleaseOrder,
+  validateReleaseRequest,
+} from "../zcodium/desktop-release.mjs";
+
+const read = (file) => readFile(new URL("../../" + file, import.meta.url), "utf8");
+
+async function workflow() {
+  return parse(await read(".github/workflows/desktop.yml"));
+}
+
+test("release workflow is owner-dispatched only and publishes no GitHub Release", async () => {
+  const value = await workflow();
+  assert.deepEqual(Object.keys(value.on), ["workflow_dispatch"]);
+  assert.deepEqual(Object.keys(value.on.workflow_dispatch.inputs), ["version", "source_sha"]);
+  assert.deepEqual(value.permissions, { contents: "read" });
+  const guard = value.jobs.prepare.steps[0].run;
+  assert.match(guard, /GITHUB_ACTOR.*REPOSITORY_OWNER/u);
+  assert.match(guard, /TRIGGERING_ACTOR.*REPOSITORY_OWNER/u);
+  assert.match(guard, /GITHUB_REF.*DEFAULT_BRANCH/u);
+  assert.match(guard, /REF_PROTECTED.*true/u);
+  assert.match(guard, /RELEASE_SOURCE_SHA.*GITHUB_SHA/u);
+  const source = await read(".github/workflows/desktop.yml");
+  assert.doesNotMatch(source, /contents:\s*write|gh release|git (?:push|tag)|\\\$\{\{/u);
+  const bundle = await read("packages/desktop/scripts/bundle.mjs");
+  assert.match(bundle, /"--publish",\s*"never"/u);
+});
+
+test("packaging follows source checks, is Windows/macOS only, and secrets are limited to signing or notarization", async () => {
+  const { jobs } = await workflow();
+  assert.deepEqual(jobs.package.needs, ["prepare", "checks"]);
+  const targets = jobs.package.strategy.matrix.include.map(
+    (entry) => entry.platform + "-" + entry.arch,
+  );
+  assert.deepEqual(targets.sort(), ["mac-arm64", "mac-x64", "win-arm64", "win-x64"]);
+  assert.equal(jobs.checks.env.ELECTRON_SKIP_BINARY_DOWNLOAD, "1");
+  for (const [job, jobSpec] of Object.entries(jobs)) {
+    for (const step of jobSpec.steps) {
+      if (step.uses?.startsWith("actions/checkout@")) {
+        assert.equal(step.with.ref, "$" + "{{ github.sha }}");
+        assert.equal(step.with["persist-credentials"], false);
+      }
+      const vars = Object.values(step.env ?? {}).join("\n");
+      if (vars.includes("secrets.")) {
+        assert.equal(job, "package");
+        assert.match(step.name, /(?:sign|Notarize)/u);
+        assert.match(step.if, /matrix\.platform/u);
+      }
+    }
+  }
+  const names = jobs.package.steps.map((step) => step.name ?? step.uses);
+  assert(
+    names.findIndex((n) => n?.startsWith("Notarize")) <
+      names.findIndex((n) => n?.startsWith("Collect")),
+  );
+  assert.match(jobs.package.environment.name, /desktop-release-windows.*desktop-release-macos/u);
+});
+
+test("only a separate, checkout-free job can attest; public actions use full commit pins", async () => {
+  const { jobs } = await workflow();
+  assert.equal(jobs.attest.needs, "package");
+  assert.deepEqual(jobs.attest.permissions, {
+    contents: "read",
+    "id-token": "write",
+    attestations: "write",
+  });
+  assert(
+    jobs.attest.steps.every((step) => !step.run && !step.uses.startsWith("actions/checkout@")),
+  );
+  const action = parse(await read(".github/actions/setup-workspace/action.yml"));
+  const steps = [...Object.values(jobs).flatMap((job) => job.steps), ...action.runs.steps];
+  for (const { uses, run } of steps) {
+    if (uses && !uses.startsWith("./")) assert.match(uses, /^[^@]+@[0-9a-f]{40}$/u);
+    assert(!run?.includes("$" + "{{ inputs."));
+  }
+  assert(action.runs.steps.some((step) => step.run?.includes("pnpm install --frozen-lockfile")));
+});
+
+test("the release gate binds the version to committed metadata, commit, stable release order and tool pins", async () => {
+  const pkg = JSON.parse(await read("package.json"));
+  const lock = JSON.parse(await read("package-lock.json"));
+  const selected = {
+    requestedVersion: pkg.version,
+    sourceSha: "a".repeat(40),
+    actualSha: "a".repeat(40),
+    pkg,
+    npmLock: lock,
+    tracked: ["packages/some/surface.ts"],
+  };
+  validateReleaseRequest(selected);
+  assert.throws(
+    () => validateReleaseRequest({ ...selected, sourceSha: "b".repeat(40) }),
+    /commit/u,
+  );
+  assert.throws(
+    () => validateReleaseRequest({ ...selected, requestedVersion: pkg.version + "-beta.1" }),
+    /version/u,
+  );
+  assert.throws(
+    () => validateReleaseRequest({ ...selected, npmLock: { ...lock, version: "0.0.1" } }),
+    /version/u,
+  );
+  assert.throws(
+    () => validateReleaseRequest({ ...selected, tracked: ["packages/ui/AGENTS.md"] }),
+    /instructions/u,
+  );
+  assert(isLocalInstructionPath("docs\\subagents.MD"));
+  assert(!isLocalInstructionPath("packages/shared/src/userInstructions.ts"));
+  const stable = (tag_name, flags = {}) => ({
+    tag_name,
+    draft: false,
+    prerelease: false,
+    ...flags,
+  });
+  validateReleaseOrder("4.1.0", [
+    stable("v4.0.9"),
+    stable("v9.0.0", { draft: true }),
+    stable("v9.0.0-beta.1", { prerelease: true }),
+  ]);
+  for (const tag of ["v4.1.0", "v4.10.0", "v5.0.0"])
+    assert.throws(() => validateReleaseOrder("4.1.0", [stable(tag)]), /not-newer/u);
+  const mise = await read("mise.toml");
+  assert.equal("pnpm@" + parseReleaseToolchain(mise, pkg).pnpmVersion, pkg.packageManager);
+  assert.throws(
+    () => parseReleaseToolchain(mise, { ...pkg, packageManager: "pnpm@0.0.1" }),
+    /toolchain/u,
+  );
+  for (const [platform, arch, ext] of [
+    ["win", "x64", "exe"],
+    ["mac", "arm64", "dmg"],
+  ]) {
+    const asset = assetLayout(pkg.version, platform, arch);
+    assert.equal(
+      asset.installer,
+      "ZCodium-" + pkg.version + "-" + platform + "-" + arch + "." + ext,
+    );
+    assert.equal(asset.manifest, asset.installer.replace(/\.[^.]+$/u, ".update.json"));
+  }
+  assert.throws(() => assetLayout("4.1.0", "linux", "x64"), /unsupported/u);
+  assert.throws(() => assetLayout("../4.1.0", "win", "x64"), /unsupported/u);
+});

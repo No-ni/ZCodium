@@ -10,6 +10,7 @@ import type { ModelConnectivityResult } from "@zcode/shared";
 import {
   isApiKeyAccess,
   type ProviderApiType,
+  type ProviderRequestCompression,
   type SavePersonalModelDraftInput,
 } from "@zcode/provider";
 import { logger } from "@/logger.js";
@@ -146,6 +147,7 @@ export function InlineEditableProviderCard({
   onDeletePersonalModel,
   onDelete,
   onTestModel,
+  onFetchModels,
   onReorderModelIds,
   readOnlyEndpoints,
   presetApiKeyUrl,
@@ -172,6 +174,7 @@ export function InlineEditableProviderCard({
   ) => Promise<unknown>;
   onDeletePersonalModel?: (providerId: string, modelId: string) => Promise<unknown>;
   onDelete?: () => void | Promise<void>;
+  onFetchModels?: (providerId: string) => Promise<import("@zcode/services").ProviderModelCatalogResult>;
   onTestModel?: (providerId: string, modelId: string) => Promise<ModelConnectivityResult>;
   onReorderModelIds?: (modelIds: string[]) => Promise<void>;
   readOnlyEndpoints?: boolean;
@@ -189,6 +192,12 @@ export function InlineEditableProviderCard({
   const [nameValue, setNameValue] = useState(getProviderFormLabel(provider));
   const [apiFormat, setApiFormat] = useState<ProviderApiType>(
     provider.config.api?.type ?? "anthropic-messages",
+  );
+  const [requestCompression, setRequestCompression] = useState<ProviderRequestCompression>(
+    provider.config.api?.requestCompression ?? "auto",
+  );
+  const [responsesStateful, setResponsesStateful] = useState(
+    provider.config.api?.responsesStateful ?? true,
   );
   const [baseUrlValue, setBaseUrlValue] = useState(provider.config.api?.baseUrl ?? "");
   const [apiKeyValue, setApiKeyValue] = useState(getProviderFormApiKey(provider));
@@ -231,6 +240,8 @@ export function InlineEditableProviderCard({
   const draftRef = useRef<ProviderDraftValues>({
     nameValue: getProviderFormLabel(provider),
     apiFormat: provider.config.api?.type ?? "anthropic-messages",
+    requestCompression: provider.config.api?.requestCompression ?? "auto",
+    responsesStateful: provider.config.api?.responsesStateful ?? true,
     baseUrlValue: provider.config.api?.baseUrl ?? "",
     apiKeyValue: getProviderFormApiKey(provider),
   });
@@ -261,6 +272,12 @@ export function InlineEditableProviderCard({
     };
     syncField("nameValue", resolvedLabel, setNameValue);
     syncField("apiFormat", resolvedApiFormat, setApiFormat);
+    syncField(
+      "requestCompression",
+      provider.config.api?.requestCompression ?? "auto",
+      setRequestCompression,
+    );
+    syncField("responsesStateful", provider.config.api?.responsesStateful ?? true, setResponsesStateful);
     syncField("baseUrlValue", resolvedBaseUrl, setBaseUrlValue);
     syncField("apiKeyValue", resolvedApiKey, setApiKeyValue);
   }, [provider]);
@@ -584,6 +601,16 @@ export function InlineEditableProviderCard({
     [commitPendingDraft, markDraftDirty],
   );
 
+  const handleRequestCompressionChange = useCallback(
+    (value: ProviderRequestCompression) => {
+      markDraftDirty("requestCompression");
+      draftRef.current.requestCompression = value;
+      setRequestCompression(value);
+      void commitPendingDraft("request-compression-change").catch(() => undefined);
+    },
+    [commitPendingDraft, markDraftDirty],
+  );
+
   const handleApiKeyBlur = useCallback(() => {
     void commitPendingDraft("api-key-blur").catch(() => undefined);
   }, [commitPendingDraft]);
@@ -705,6 +732,13 @@ export function InlineEditableProviderCard({
     [onSetPersonalModelEnabled, provider.providerId, runSaveOperation],
   );
 
+  const fetchModels = useCallback(async () => {
+    if (!onFetchModels) throw new Error("Catalog unavailable");
+    // 同一草稿保存所有者；未落盘的端点或 Key 不得用于目录读取。
+    await commitPendingDraft("model-catalog");
+    return onFetchModels(provider.providerId);
+  }, [commitPendingDraft, onFetchModels, provider.providerId]);
+
   const handleAddModel = useCallback(
     async (model: ProviderSettingsFormModel) => {
       if (!onAddPersonalModel) throw new Error("当前设置入口未装配 Personal Model 添加能力");
@@ -813,6 +847,15 @@ export function InlineEditableProviderCard({
             provider={provider}
             readOnly={readOnlyEndpoints}
             apiFormat={apiFormat}
+            requestCompression={requestCompression}
+            responsesStateful={responsesStateful}
+            onResponsesStatefulChange={(value) => {
+              markDraftDirty("responsesStateful");
+              draftRef.current.responsesStateful = value;
+              setResponsesStateful(value);
+              void commitPendingDraft("responses-stateful-change").catch(() => undefined);
+            }}
+            onRequestCompressionChange={handleRequestCompressionChange}
             baseUrlValue={baseUrlValue}
             onApiFormatChange={handleApiFormatChange}
             onBaseUrlChange={handleBaseUrlValueChange}
@@ -851,6 +894,7 @@ export function InlineEditableProviderCard({
           onModelEnabledChange={handleModelEnabledChange}
           onDeleteModel={handleDeleteModel}
           onAddModel={handleAddModel}
+          onFetchModels={onFetchModels ? fetchModels : undefined}
           onReorderModelIds={onReorderModelIds ? handleReorderModelIds : undefined}
           settingsRevision={settingsRevision ?? 0}
         />

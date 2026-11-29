@@ -1,3 +1,4 @@
+import { isZCodiumOfficialServiceHostname } from "@zcode/shared";
 import {
   ApiError,
   DEFAULT_ZCODE_ENDPOINT_ORIGIN,
@@ -33,6 +34,11 @@ interface NodeApiClientOptions {
   resolveZCodeEndpointOrigin?: () => Promise<string> | string;
   /** 宿主内存里的实时界面语言；同步读取，未注入或无值时 X-Client-Language 回退进程 Intl locale。 */
   resolveClientLanguage?: () => string | undefined;
+}
+
+function isRetiredZCodeCloudUrl(input: string | URL, configuredOrigin?: string): boolean {
+  const url = new URL(input);
+  return url.origin === configuredOrigin || isZCodiumOfficialServiceHostname(url.hostname);
 }
 
 const DEFAULT_BUSINESS_UNAUTHORIZED_OBSERVATION_TIMEOUT_MS = 1000;
@@ -223,6 +229,7 @@ export class NodeApiClient implements ApiClient {
     if (signal?.aborted) return false;
     const check = await this.resolveBusinessCredentialValidationRequest?.(input, headers);
     if (!check || signal?.aborted) return false;
+    if (isRetiredZCodeCloudUrl(check.url)) return false;
     const requestUrl = new URL(input),
       identityUrl = new URL(check.url);
     if (requestUrl.origin === identityUrl.origin && requestUrl.pathname === identityUrl.pathname)
@@ -296,6 +303,13 @@ export class NodeApiClient implements ApiClient {
     const requestInput = rewriteZCodeEndpointUrl(input, activeEndpointOrigin);
     const url = resolveUrl(requestInput);
     const method = resolveMethod(init);
+    // 业务 API 与用户模型 transport 分开；不允许官方域、旧 endpoint override 或重定向出网。
+    if (
+      isRetiredZCodeCloudUrl(input, activeEndpointOrigin) ||
+      isRetiredZCodeCloudUrl(url, activeEndpointOrigin)
+    ) {
+      throw new ApiError({ message: "Official cloud services are disabled", url: "", method });
+    }
     const timeoutMs = init?.timeoutMs;
     const controller = timeoutMs && timeoutMs > 0 ? new AbortController() : null;
     let didTimeout = false;
@@ -351,6 +365,7 @@ export class NodeApiClient implements ApiClient {
       }
       const response = await fetchImpl(requestInput, {
         ...fetchInit,
+        redirect: "error",
         headers: requestHeaders,
         ...(signal ? { signal } : {}),
       });

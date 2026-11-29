@@ -98,7 +98,7 @@ SEA config 必须显式写入：
 - `assets`: OpenTUI runtime assets, bundled official plugin assets and the
   bundled skill pack. Official plugins are stored as raw files in the SEA blob,
   then extracted on startup into
-  `~/.zcode/cli/plugins/cache/zcode-plugins-official/<plugin>/<version>/`.
+  `~/.zcodium/cli/plugins/cache/zcode-plugins-official/<plugin>/<version>/`.
   They must not be imported into the ZCode main bundle. Seeded official plugin
   manifests are rewritten to use the hidden `__zcode-plugin-host` entrypoint so
   the cached MCP server runs on the SEA-embedded Node.js runtime. Third-party
@@ -106,7 +106,7 @@ SEA config 必须显式写入：
   The bundled skill pack (`packages/bundled-skills/skills/**`, collected by
   `scripts/sea-bundled-skill-assets.mjs` under the `zcode-bundled-skills/`
   prefix) is not a plugin: its manifest hash names the extraction directory
-  `~/.zcode/cli/bundled-skills/<hash>/`, every required file must be present or
+  `~/.zcodium/cli/bundled-skills/<hash>/`, every required file must be present or
   the build aborts, and a runtime hash mismatch refuses the pack.
 - `useCodeCache`: `false`。
 - `useSnapshot`: `false`。

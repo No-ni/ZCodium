@@ -187,6 +187,59 @@ modules:
   - id: zcode-cli
     roots: [apps/zcode-cli]
     managed: false
+  - id: openai-responses-continuation
+    roots:
+      - apps/zcode-cli/packages/core/src/runtime/responses-continuation
+    managed: true
+    requires: [zcode-cli]
+    publicEntrypoints:
+      - apps/zcode-cli/packages/core/src/runtime/responses-continuation/index.ts
+    layers: {app: .}
+    owner: model-provider
+  - id: zcodium-github-release-check
+    roots: [packages/desktop/src/main/github-release-check]
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/desktop/src/main/github-release-check/index.ts
+      - packages/desktop/src/main/github-release-check/provider.ts
+    layers: {adapters: .}
+    owner: desktop
+  - id: model-request-compression
+    roots:
+      - apps/zcode-cli/packages/adapters/src/model/request-compression
+    managed: true
+    requires:
+      - zcode-cli
+    publicEntrypoints:
+      - apps/zcode-cli/packages/adapters/src/model/request-compression/index.ts
+      - apps/zcode-cli/packages/adapters/src/model/request-compression/contract.ts
+    layers:
+      adapters: .
+    owner: model-provider
+  - id: model-request-records-contract
+    roots: [packages/shared/src/model-request-records]
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/shared/src/model-request-records/contract.ts
+      - packages/shared/src/model-request-records/node.ts
+    layers: {adapters: .}
+    owner: model-provider
+  - id: model-request-recording
+    roots: [apps/zcode-cli/packages/adapters/src/model/request-recording]
+    managed: true
+    requires: [model-request-compression, model-request-records-contract]
+    publicEntrypoints: [apps/zcode-cli/packages/adapters/src/model/request-recording/index.ts]
+    layers: {adapters: .}
+    owner: model-provider
+  - id: conversation-request-records-ui
+    roots: [packages/ui/src/model-request-records]
+    managed: true
+    requires: [ui, model-request-records-contract]
+    publicEntrypoints: [packages/ui/src/model-request-records/RequestRecordsPane.tsx]
+    layers: {ui: .}
+    owner: conversation
   # sqlite-migrations：由 architecture:adopt 登记
   # Agent runtime 退出诊断：desktop 稳定性上报与 Host 退出提示共用的纯函数判定。
   - id: agent-crash-diagnostic
@@ -515,6 +568,7 @@ modules:
   - id: project-workflow
     roots:
       - packages/ui/src/project-workflow
+      - packages/ui/src/components/workflow-timeline/workflowRunSave.ts
     managed: true
     requires:
       - shared
@@ -525,6 +579,7 @@ modules:
       - packages/ui/src/project-workflow/useWorkflowRunSave.ts
       - packages/ui/src/project-workflow/WorkflowRunSaveControls.tsx
       - packages/ui/src/project-workflow/WorkflowRunPaneSaveSlots.tsx
+      - packages/ui/src/components/workflow-timeline/workflowRunSave.ts
     layers:
       app: .
     owner: conversation
@@ -624,6 +679,27 @@ modules:
       - app
       - adapters
       - ui
+  - id: astrbot-wire
+    roots: [packages/shared/src/bots]
+    managed: true
+    requires: []
+    publicEntrypoints: [packages/shared/src/bots/contract.ts]
+    layers: {contract: contract.ts, adapters: .}
+    owner: bots
+  - id: astrbot-provider
+    roots: [packages/services/src/bots/astrbot]
+    managed: true
+    requires: [shared, services, astrbot-wire]
+    publicEntrypoints: [packages/services/src/bots/astrbot/contract.ts, packages/services/src/bots/astrbot/astrbotProvider.ts]
+    layers: {contract: contract.ts, adapters: .}
+    owner: bots
+  - id: desktop-astrbot-bridge
+    roots: [packages/desktop/src/host/astrbot]
+    managed: true
+    requires: [shared, astrbot-wire]
+    publicEntrypoints: [packages/desktop/src/host/astrbot/contract.ts, packages/desktop/src/host/astrbot/bridgeServer.ts]
+    layers: {contract: contract.ts, adapters: .}
+    owner: bots
   # mobile-ui：由 architecture:adopt 登记
   - id: mobile-ui
     roots:
@@ -1920,6 +1996,18 @@ modules:
       ui: .
     layerOrder: [contract, adapters, ui]
     owner: desktop
+  - id: advanced-configuration
+    roots:
+      - packages/ui/src/advanced-configuration
+    managed: true
+    requires: [shared, ui, provider]
+    publicEntrypoints:
+      - packages/ui/src/advanced-configuration/index.ts
+      - packages/ui/src/advanced-configuration/contract.ts
+    layers:
+      ui: .
+    owner: settings
+
   # settings-search：由 architecture:adopt 登记
   - id: settings-search
     roots:
@@ -2291,6 +2379,10 @@ exceptions:
       - packages/services/src/onboarding/
       - packages/ui/src/onboarding/
     reason: onboarding 目录（记录持久化服务与触发 hook）是已合入 staging 的存量功能模块，本轮修复在其既有边界内收紧老用户判定与兜底；模块 adopt 登记需单独的边界梳理，不在本缺陷修复内展开。
+  - id: github-update-existing-menu-edit
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/lib/desktopUpdateMenu.ts]
+    reason: 既有桌面菜单投影只增加 GitHub 来源可见性和 DMG 文案，不持有更新状态；不扩展到未受管 UI 目录。
   - id: settings-search-existing-row-edit
     rule: unmanaged-new-file
     paths: [packages/ui/src/settings/ProactiveSuggestionsSetting.tsx]
@@ -2426,6 +2518,17 @@ exceptions:
       - packages/shared/src/conversation-telemetry/conversationTelemetryEngine.ts
       - packages/shared/src/conversation-telemetry/messageTelemetry.ts
     reason: Preserve the two original file-length annotations while relocating the existing implementation.
+  - id: fork-official-icons-existing-catalog-edit
+    rule: unmanaged-new-file
+    paths:
+      - packages/ui/src/v4/officeSuggestedPrompts.ts
+    reason: Existing UI seed catalog edited only to remove official CDN images; prompt text and rendering ownership unchanged.
+  - id: desktop-v4-removed-telemetry-existing-edit
+    rule: unmanaged-new-file
+    paths:
+      - packages/desktop/src/main/databaseStartupRelay.ts
+      - packages/desktop/src/main/desktopZCodeDataSizeTelemetry.ts
+    reason: Existing upstream modules edited only to disconnect the external telemetry sender; runtime module adoption is separate.
   - id: host-service-telemetry-existing-file
     rule: unmanaged-new-file
     paths: [packages/desktop/src/host/hostServiceResourceTelemetry.ts]
@@ -2616,3 +2719,18 @@ exceptions:
     paths:
       - apps/zcode-cli/packages/cli/src/browser-state-option.ts
     reason: --browser-state 与 --no-browser-state 的参数校验与来源解析（docs/browser-use/2026-11-17-cli-browser-state-spec.md §4），只被已有 unmanaged 的 CLI 入口 run.ts 调用。不新增模块边界或状态 owner；接管整个 zcode-cli 不在本次范围内。
+  - id: zcodium-provider-compression-existing-schema
+    rule: unmanaged-new-file
+    paths: [packages/provider/src/config/provider-data-schema.ts]
+    reason: 已准入的 v4 渠道 schema 只增加可选压缩字段，延续相同配置所有者与公开入口；不接管整个 provider 模块。
+  - id: zcodium-v4-phase-pills-react-jsx-type
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/app-shell/WorkflowRunPhasePills.tsx]
+    reason: 官方 v4 已有文件补 React JSX 类型导入以通过类型检查；不改变运行时行为、所有者或模块接口。
+  - id: zcodium-custom-provider-model-catalog-files
+    rule: unmanaged-new-file
+    paths:
+      - packages/services/src/model-provider/providerModelCatalog.ts
+      - packages/ui/src/settings/model-provider-section/ProviderModelCatalogDialog.tsx
+      - packages/ui/src/settings/model-provider-section/providerModelCatalogSelection.ts
+    reason: 模型目录沿用 provider-settings RPC 和原模型写入，由 Host 注入网络端口、UI 维护临时选择；见 docs/specs/zcodium/provider-and-settings.md。

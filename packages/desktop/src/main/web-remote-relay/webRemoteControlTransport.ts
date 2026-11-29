@@ -117,7 +117,11 @@ export class WebRemoteControlDeviceTransport {
       const url = new URL(this.options.relayWsUrl);
       url.searchParams.set("token", token);
       url.searchParams.set("mid", this.options.deviceMid);
-      const socket = new WebSocket(url, { perMessageDeflate: true });
+      const socket = new WebSocket(url, {
+        perMessageDeflate: true,
+        agent: this.options.webSocketAgent,
+        followRedirects: false,
+      });
       this.socket = socket;
       this.handshakeTimer = setTimeout(
         () => this.scheduleReconnect(),

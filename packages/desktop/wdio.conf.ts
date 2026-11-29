@@ -147,7 +147,7 @@ import { prepareAccessToken401Fixture } from "./test/e2e/helpers/access-token-40
 import { prepareVoiceInputFixture } from "./test/e2e/helpers/asr-mock-server.js";
 import { prepareOfficialMcpAuthRoutingFixture } from "#e2e/helpers/mcp-official-auth-routing-fixture";
 import { prepareMcpFailureGuidanceFixture } from "#e2e/helpers/mcp-failure-guidance-fixture";
-import { createE2EReplayFixtureVariables } from "./test/e2e/helpers/e2e-runtime-paths.js";
+import { createE2EReplayFixtureVariables, resolveE2EStorageRoot } from "./test/e2e/helpers/e2e-runtime-paths.js";
 import { stageE2EAppOutput } from "./test/e2e/helpers/e2e-app-output-stage.js";
 import {
   ensureSharedSnapshot,
@@ -287,8 +287,7 @@ const E2E_HOME_DIR = resolve(
 const E2E_PACKAGED_APP_BINARY_PATH = process.env.ZCODE_E2E_PACKAGED_APP_PATH?.trim()
   ? resolve(process.env.ZCODE_E2E_PACKAGED_APP_PATH)
   : null;
-// 目录隔离已回滚：所有 Desktop E2E 继续使用历史 ~/.zcode 布局。
-const E2E_STORAGE_ROOT = resolve(E2E_HOME_DIR, ".zcode");
+const E2E_STORAGE_ROOT = resolveE2EStorageRoot(E2E_HOME_DIR);
 const E2E_APP_CONFIG_DIR = resolve(E2E_STORAGE_ROOT, "v2");
 const E2E_APP_SETTINGS_FILE = resolve(E2E_APP_CONFIG_DIR, "setting.json");
 const E2E_APP_CREDENTIALS_FILE = resolve(E2E_APP_CONFIG_DIR, "credentials.json");
@@ -3848,6 +3847,14 @@ function seedE2EStartupState(specs: string[] = []) {
     JSON.stringify(
       {
         providerFamilyDomain: shouldUseBigmodelAuth ? "bigmodel" : "zai",
+        // 保留既有自动准备／冷重启夹具；空清单与内置 CDN 用例留空，验证缺省偏好。
+        ...(specs.some((spec) =>
+          /conversation-session-preinstalled-tools-(?!(?:builtin-cdn|empty-catalog)\.test)[a-z-]+\.test\.ts$/.test(
+            spec,
+          ),
+        )
+          ? { preinstalledToolsAutoInstall: true }
+          : {}),
         providerFamilyDomainMigrated: true,
         providerFamilyDomainUpdatedAt: now,
         ...(defaultPlusDormantWorkspacesFixture
@@ -5479,7 +5486,7 @@ export const config: WebdriverIO.Config = {
     if (specs.some((spec) => spec.includes(PLUGIN_NO_GIT_GITHUB_ARCHIVE_SPEC))) {
       _config.connectionRetryTimeout = Math.max(_config.connectionRetryTimeout ?? 0, 300_000);
     }
-    // Bugfix: 现有 e2e 会读写 ~/.zcode/v2；如果多个 spec 复用真实 HOME，
+    // Bugfix: 现有 e2e 会读写隔离 HOME 下的 .zcodium/v2；如果多个 spec 复用真实 HOME，
     // 上一个 spec 的凭据、最近项目和 localStorage 会串到下一个 spec，
     // 既污染开发者本机数据，也让“首次启动”类断言变得随机。
     // 这里为 e2e 单独准备隔离 HOME，并在每个 session 启动前重置，保证每个 spec 都从干净环境开始。

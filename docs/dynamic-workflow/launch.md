@@ -1198,7 +1198,7 @@ path-traversal defense.
 | Scope | Directory | Visible from |
 |---|---|---|
 | `project` | `<cwd>/.zcode/workflows/` | this project |
-| `global` | `~/.zcode/workflows/` (the agent process's home directory) | every project on this machine |
+| `global` | `~/.zcodium/workflows/` (the agent process's home directory) | every project on this machine |
 
 Lookups run over the roots in that order and the first hit wins: a project workflow hides
 a global one of the same name. A lookup or listing may instead be directed at one scope;
@@ -1377,7 +1377,7 @@ The two directions are different operations, because a project workflow usually 
 its repository and a global one by definition does not.
 
 - **Global to project** is a file move: `workflows/move` (see "Data path") renames
-  `~/.zcode/workflows/<name>.dwf.ts` into the project's directory, falling back to copy and
+  `~/.zcodium/workflows/<name>.dwf.ts` into the project's directory, falling back to copy and
   unlink across devices, byte for byte. It never overwrites; an existing target is rejected
   with `target_exists`. Overwriting is something only `SaveWorkflow` does, through its
   window.

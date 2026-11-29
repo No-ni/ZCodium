@@ -2,6 +2,8 @@ import type { SettingsSectionId } from "@/lib/settingsNavigation.js";
 
 export interface SettingsSearchAvailability {
   desktop: boolean;
+  manifestUpdates?: boolean;
+  githubUpdates?: boolean;
   macDesktop: boolean;
   windowsHost: boolean;
   tray: boolean;
@@ -82,13 +84,19 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "settings.receivePreviewUpdates",
     section: "general",
     description: "settings.receivePreviewUpdatesDescription",
-    visibility: "desktop",
+    visibility: "manifestUpdates",
   },
   {
     id: "settings.autoDownloadAndInstallUpdates",
     section: "general",
     description: "settings.autoDownloadAndInstallUpdatesDescription",
-    visibility: "desktop",
+    visibility: "manifestUpdates",
+  },
+  {
+    id: "settings.githubAutoDownloadUpdates",
+    section: "general",
+    description: "settings.githubAutoDownloadUpdatesDescription",
+    visibility: "githubUpdates",
   },
   {
     id: "settings.notification",

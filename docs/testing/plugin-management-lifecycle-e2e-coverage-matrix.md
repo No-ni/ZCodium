@@ -188,6 +188,14 @@ PLM-LC-018/019/020：`plugins/marketplace/plugin-localization-creator.test.ts`�
 入口：`packages/ui/test/browser/manual-review/pending/plugin-store-mode-order.test.mjs`。
 此用例属于浏览器展示验证，不作为 Electron 安装生命周期或正式 CI 准入证据。
 
+## ZC4-MARKET-01：官方目录恢复
+
+现网候选只验证公开市场刷新、远端插件卡片及无安装副作用，不依赖历史示例插件。ZIP 安装/更新走受控夹具；无凭据、拒绝重定向、错误摘要、同名内置优先和保留最后成功目录由适配器回归覆盖。
+
+## ZC4-ASSET-01：内置官方插件图标
+
+验收本地图标优先，已登记 PNG 在内置列表、详情及现有引用统一展示；断网、非 PNG 或跳转时回退占位。未登记官方插件及个人同名插件不会被分配新增的 CDN 图标；主进程拦截验收见 [官方只读资源](../specs/zcodium/network-and-storage.md#官方只读资源)。
+
 ## PLUGIN-CREATOR-ICON
 
 官方创建器本地图标贯穿商店、`@` 候选、Composer 标签与 Session 消息投影。

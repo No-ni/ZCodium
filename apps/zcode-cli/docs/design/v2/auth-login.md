@@ -64,16 +64,16 @@ See [the recovery contract](../../../../../docs/ui/login-page.md#凭据容器损
 Sensitive login state is stored in:
 
 ```text
-~/.zcode/v2/credentials.json
+~/.zcodium/v2/credentials.json
 ```
 
 The file path resolves in this order:
 
 1. Explicit file path passed by the caller.
-2. Explicit data base dir passed by the caller, as `<dir>/.zcode/v2/credentials.json`.
+2. Explicit data base dir passed by the caller, as `<dir>/.zcodium/v2/credentials.json`.
 3. `ZCODE_CREDENTIALS_FILE`, an absolute file path.
-4. `ZCODE_DATA_BASE_DIR`, as `<dir>/.zcode/v2/credentials.json`.
-5. `os.homedir()`, as `~/.zcode/v2/credentials.json`.
+4. `ZCODE_DATA_BASE_DIR`, as `<dir>/.zcodium/v2/credentials.json`.
+5. `os.homedir()`, as `~/.zcodium/v2/credentials.json`.
 
 `ZCODE_CREDENTIALS_FILE` is process wiring, not a user setting. Only a Source Server
 Core sets it, when the Server uses its own credential store because the host's

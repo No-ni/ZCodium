@@ -94,6 +94,7 @@ export {
   ZCODE_ARMS_RUM_ENDPOINT,
   ZCODE_TELEMETRY_REPORT_ENDPOINT,
   ZCODE_AUTO_UPDATE_ENABLED,
+  ZCODIUM_UPDATE_ORIGIN,
   mapZCodeEnvToArmsRumEnv,
   normalizeZCodeEnv,
   normalizeZCodeProductFlavor,
@@ -295,6 +296,7 @@ export type {
   WindowControlsOverlayReadyPayload,
   ZCodeStdioTapDevState,
 } from "./platform.js";
+export type { GitHubUpdatePresentation } from "./update.js";
 export type {
   CuaAccessibilitySettingsResult,
   CuaPermissionKind,
@@ -423,3 +425,5 @@ export {
 export * from "./request-security-edition/verification-policy.js";
 
 export * from "./conversation-share-tool-presentation.js";
+
+export * from "./bots/contract.js";

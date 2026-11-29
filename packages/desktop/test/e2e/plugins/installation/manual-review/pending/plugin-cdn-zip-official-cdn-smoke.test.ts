@@ -1,98 +1,53 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import type { ZCodePluginInfo } from "@zcode/shared";
-import { clearAppData, getE2EAppDataPaths } from "#e2e/helpers/desktop-app";
+import { ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID } from "@zcode/shared";
 import {
   capturePluginManualReview,
   clickPluginControl,
-  getPluginList,
   getPluginOverview,
-  installPluginThroughUi,
   openPluginCard,
   openPluginSettings,
   requirePluginManualReview,
-  waitForPluginCard,
 } from "#e2e/helpers/plugin-management-lifecycle";
 
-const OFFICIAL_CDN_MARKETPLACE_ID = "zcode-plugins-official";
-const OFFICIAL_CDN_PLUGIN_NAME = "example-plugin";
-const OFFICIAL_CDN_PLUGIN_ID = `${OFFICIAL_CDN_PLUGIN_NAME}@${OFFICIAL_CDN_MARKETPLACE_ID}`;
 const OFFICIAL_CDN_SMOKE_TIMEOUT_MS = 240000;
 
-describe("PLM-LC-007b Desktop real official CDN ZIP smoke", () => {
-  after(async () => {
-    await browser.electron.restoreAllMocks();
-    await clearAppData();
-  });
-
-  it("通过真实 Public 刷新和详情安装 official CDN plugin", async function () {
+// 生产目录独立变更，旧 example-plugin 已不在目录中，不挑任意生产插件做安装测试。
+describe("PLM-LC-007b Desktop real official CDN catalogue smoke", () => {
+  it("刷新公开市场并浏览新增插件，不改变已安装插件", async function () {
     this.timeout(OFFICIAL_CDN_SMOKE_TIMEOUT_MS);
     requirePluginManualReview();
 
+    const before = await getPluginOverview();
+    const known = new Set(before.availablePlugins.map((plugin) => plugin.id));
     await openPluginSettings();
     await clickPluginControl("plugin-store-refresh");
-    await waitForPluginCard(OFFICIAL_CDN_PLUGIN_ID, 180000);
-    const before = await getPluginOverview();
-    const available = before.availablePlugins.find(
-      (plugin) => plugin.id === OFFICIAL_CDN_PLUGIN_ID,
-    );
-    expect(before.marketplaces.some((item) => item.id === OFFICIAL_CDN_MARKETPLACE_ID)).toBe(true);
-    expect(available).toMatchObject({
-      installed: false,
-      marketplace: OFFICIAL_CDN_MARKETPLACE_ID,
-      name: OFFICIAL_CDN_PLUGIN_NAME,
-    });
-    if (!available?.version) throw new Error("Official CDN example-plugin has no version");
 
-    await openPluginCard(OFFICIAL_CDN_PLUGIN_ID);
+    let remotePluginId: string | undefined;
+    await browser.waitUntil(
+      async () => {
+        const overview = await getPluginOverview();
+        for (const plugin of overview.availablePlugins) {
+          if (
+            plugin.marketplace !== ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID ||
+            plugin.installed ||
+            known.has(plugin.id)
+          )
+            continue;
+          const card = await $(`[data-testid="plugin-store-card"][data-plugin-id="${plugin.id}"]`);
+          if (await card.isDisplayed()) {
+            remotePluginId = plugin.id;
+            return true;
+          }
+        }
+        return false;
+      },
+      { timeout: 180000, timeoutMsg: "没有找到从现网目录加载的可见插件卡片" },
+    );
+    if (!remotePluginId) throw new Error("Official marketplace has no visible remote entry");
+    await openPluginCard(remotePluginId);
     await capturePluginManualReview("PLM-LC-007b", "real-official-cdn-detail");
-    await installPluginThroughUi(OFFICIAL_CDN_PLUGIN_ID);
-
-    const cacheRoot = join(
-      getE2EAppDataPaths().homeDir,
-      ".zcode",
-      "cli",
-      "plugins",
-      "cache",
-      OFFICIAL_CDN_MARKETPLACE_ID,
-      OFFICIAL_CDN_PLUGIN_NAME,
-      available.version,
+    const after = await getPluginOverview();
+    expect(after.installedPlugins.map((plugin) => plugin.id).sort()).toEqual(
+      before.installedPlugins.map((plugin) => plugin.id).sort(),
     );
-    expect(existsSync(join(cacheRoot, ".claude-plugin", "plugin.json"))).toBe(true);
-    const installedState = JSON.parse(
-      readFileSync(
-        join(getE2EAppDataPaths().homeDir, ".zcode", "cli", "plugins", "installed_plugins.json"),
-        "utf-8",
-      ),
-    ) as {
-      plugins?: Array<{
-        id?: string;
-        source?: { sha256?: string; type?: string };
-        version?: string;
-      }>;
-    };
-    expect(
-      installedState.plugins?.find((plugin) => plugin.id === OFFICIAL_CDN_PLUGIN_ID),
-    ).toMatchObject({
-      source: { type: "zip" },
-      version: available.version,
-    });
-
-    const plugin = (await getPluginList()).plugins.find(
-      (item) => item.id === OFFICIAL_CDN_PLUGIN_ID,
-    );
-    expect(plugin).toMatchObject({
-      enabled: true,
-      rootPath: cacheRoot,
-      version: available.version,
-    });
-    expect(componentNames(plugin, "skill")).toContain("example-skill");
-    expect(componentNames(plugin, "command")).toContain("hello");
   });
 });
-
-function componentNames(plugin: ZCodePluginInfo | undefined, kind: "command" | "skill"): string[] {
-  return (
-    plugin?.components?.find((group) => group.kind === kind)?.items.map((item) => item.name) ?? []
-  );
-}

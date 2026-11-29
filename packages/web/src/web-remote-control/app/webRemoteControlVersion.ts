@@ -4,6 +4,7 @@ interface WebRemoteControlVersionGuardOptions {
   /** 只读取响应；依赖当前连接的副作用由 onAccepted 同步提交。 */
   requestBootstrap(): Promise<WebRemoteControlWindowBootstrapResult>;
   onAccepted?(result: WebRemoteControlWindowBootstrapResult): void;
+  allowVersionNavigation?: boolean;
   getUrl(): string;
   isPageReady(): boolean;
   navigate(url: string): void;
@@ -47,7 +48,7 @@ export function createWebRemoteControlVersionGuard(options: WebRemoteControlVers
           // 重连可能让旧响应晚于新连接返回，不能用旧桌面的版本导航或初始化业务。
           if (disposed || requestGeneration !== generation) return undefined;
           const version = result.desktopAppVersion?.trim();
-          if (version) {
+          if (version && options.allowVersionNavigation !== false) {
             const url = new URL(options.getUrl());
             if (
               url.pathname.replace(/\/+$/, "") === "/remote/v4" &&

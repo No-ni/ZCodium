@@ -114,7 +114,7 @@ ZCode CLI/TUI/headless prompt 应自动读取 project-level config，使仓库�
 
 The first shipped slice should keep the existing global config path unchanged:
 
-- user config: `~/.zcode/cli/config.json`
+- user config: `~/.zcodium/cli/config.json`
 - explicit project config path: existing `projectConfigPath` option, mostly for tests/embedding
 
 Add automatic project discovery for local CLI/TUI/headless sessions:
@@ -127,7 +127,7 @@ Add automatic project discovery for local CLI/TUI/headless sessions:
 Candidate project files, per directory, in increasing precedence:
 
 1. `<dir>/zcode.json`
-2. `<dir>/.zcode/config.json`
+2. `<dir>/.zcodium/config.json`
 
 JSONC support is desirable because users expect comments in config files, but ZCode's current config adapter is JSON-only. Treat `zcode.jsonc` / `.zcode/config.jsonc` as Phase 2 unless the same implementation slice adds a JSONC parser and schema diagnostics.
 
@@ -136,7 +136,7 @@ JSONC support is desirable because users expect comments in config files, but ZC
 Effective config order should be:
 
 1. system defaults
-2. user config `~/.zcode/cli/config.json`
+2. user config `~/.zcodium/cli/config.json`
 3. discovered project config files, root-to-cwd
 4. explicit project config path, if provided by embedding/tests
 5. `ZCODE_*` environment config
@@ -148,7 +148,7 @@ Security-sensitive project MCP behavior needs stricter handling than a plain dee
 
 - If `features.mcp` is disabled by env or CLI/session override, project config cannot re-enable it.
 - Project-origin MCP servers must carry source metadata internally: config path, scope, and config base directory.
-- Relative `cwd` for project-origin MCP servers resolves relative to the project config base directory, not the shell's current directory. For `<dir>/zcode.json`, base is `<dir>`; for `<dir>/.zcode/config.json`, base is `<dir>`.
+- Relative `cwd` for project-origin MCP servers resolves relative to the project config base directory, not the shell's current directory. For `<dir>/zcode.json`, base is `<dir>`; for `<dir>/.zcodium/config.json`, base is `<dir>`.
 - Same-name `mcp.servers` entries deep-merge by source order. A project can disable an inherited server with `enabled: false` when the full server type is known. A later slice may add tombstones such as `"server": false` or `{ "enabled": false }` without repeating `type`.
 
 ### Trust And Side Effects

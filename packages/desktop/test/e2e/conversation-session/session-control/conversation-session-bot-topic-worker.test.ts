@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
+import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { createBotWorkerIntegration } from "#e2e/helpers/bot-worker-integration";
 import { installBotPlatformFixture } from "#e2e/helpers/bot-platform-fixture";
 import { startConversationModelProviderReplayServer } from "#e2e/helpers/model-provider-replay";
@@ -338,7 +339,7 @@ describe("BOT-E2E-TP-04/05 real topic worker", () => {
       expect(host.reverseResources).toHaveLength(1);
       const taskId = host.bot.readState().bots[key]!.activeTaskId!;
       // Node SQLite 只提供同步查询；只读隔离 CLI 持久工具结果并立即关闭。
-      const database = new DatabaseSync(join(host.home, ".zcode/cli/db/db.sqlite"), {
+      const database = new DatabaseSync(join(resolveE2EStorageRoot(host.home), "cli/db/db.sqlite"), {
         readOnly: true,
       });
       let resource: { fileName: string; path: string; bytes: number };

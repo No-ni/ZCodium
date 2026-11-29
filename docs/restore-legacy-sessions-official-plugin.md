@@ -43,8 +43,8 @@ commands/restore-legacy-sessions.md
 - 默认源目录是 `~/.zcode/v2/sessions`。
 - 只有用户明确要求读取其它目录时，才传 `--legacy-dir <path>` 覆盖默认源。
 - 目的地保持为：
-  - `~/.zcode/v2/tasks-index.sqlite`
-  - `~/.zcode/cli/db/db.sqlite`
+  - `~/.zcodium/v2/tasks-index.sqlite`
+  - `~/.zcodium/cli/db/db.sqlite`
 - 恢复前必须创建时间戳备份。
 - 旧版会话恢复后的 provider 固定写 `glm`。
 - 不写 `migration_source`，也不写 `meta_json.migrationSource`。

@@ -61,7 +61,7 @@ export async function loadZCodeAgentProfiles(
   )) {
     if (directory === resolve(input.workingDirectory)) continue;
     roots.push({
-      path: join(directory, ".zcode", "agents"),
+      path: join(directory, ".zcodium", "agents"),
       source: "project",
       namespace: basename(directory),
     });

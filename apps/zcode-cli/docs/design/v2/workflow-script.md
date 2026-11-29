@@ -51,7 +51,7 @@ workflow names, descriptions, phases, and model hints before a run starts.
 Named user workflow scripts are stored by scope:
 
 - Project scope: `<workspace>/.zcode/workflows/<name>.workflow.js`
-- User scope: `~/.zcode/workflows/<name>.workflow.js`
+- User scope: `~/.zcodium/workflows/<name>.workflow.js`
 - Built-in scope: packaged definitions that are loaded only from an allowlist
 
 The default for authored scripts is project scope because scripts usually depend on the current
@@ -62,7 +62,7 @@ Lookup priority is:
 
 1. Explicit `scriptPath`
 2. Project `.zcode/workflows`
-3. User `~/.zcode/workflows`
+3. User `~/.zcodium/workflows`
 4. Built-in allowlist
 
 Every run records the resolved script path, script hash, source scope, and validated meta in SQLite.
@@ -247,7 +247,7 @@ Command rules:
 - The generated script must keep the `workflow.md` format and begin with `export const meta = {...}`.
 - The command prompt directs the agent to use project inspection tools before authoring when useful.
 - The default destination is project scope. `--user` changes the requested destination to
-  `~/.zcode/workflows`.
+  `~/.zcodium/workflows`.
 - `--name <name>` requests a concrete file/meta name; otherwise the agent chooses a concise
   kebab-case name from the task.
 - Existing files should not be overwritten unless `--overwrite` is present.
@@ -294,7 +294,7 @@ Input schema:
     },
     "name": {
       "type": "string",
-      "description": "Name of a predefined workflow resolved from built-ins, project .zcode/workflows, or user ~/.zcode/workflows."
+      "description": "Name of a predefined workflow resolved from built-ins, project .zcode/workflows, or user ~/.zcodium/workflows."
     },
     "args": {
       "description": "Optional input value exposed to the script as the global `args`."

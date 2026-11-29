@@ -24,6 +24,7 @@ import {
 } from "../../../scripts/spawn-command.mjs";
 import { resolveIntranetDepsBaseUrl } from "../../../scripts/intranetDefaults.mjs";
 import { stampMacosUpdateManifests } from "./macos-update-manifest.mjs";
+import { assertDesktopMobileRemoteControlBuild } from "./run-production-build.mjs";
 
 const desktopRoot = resolve(import.meta.dirname, "..");
 const workspaceRoot = resolve(desktopRoot, "../..");
@@ -235,6 +236,8 @@ export function createBundleProcessEnvs({ os, arch, electronMirror, electronBuil
 }
 
 export function shouldFallbackElectronBuilderBinariesMirror(output, mirror, env = process.env) {
+  // 公开发行使用工作流锁定的工具来源，缺资源时失败，不降级到其他镜像。
+  if (env.ZCODIUM_REQUIRE_RELEASE_SIGNING === "1") return false;
   const normalizedOutput = output.toLowerCase();
   const normalizedMirror = mirror.trim().replace(/\/+$/, "");
   const normalizedDefaultMirror = resolveDefaultElectronBuilderBinariesMirror(env).replace(
@@ -746,6 +749,8 @@ async function main() {
   const buildArgs = [
     "exec",
     "electron-builder",
+    "--publish",
+    "never",
     "--config",
     "electron-builder.config.js",
     osBuilderFlagMap[os],
@@ -766,6 +771,8 @@ async function main() {
     console.log(`[bundle] dry-run: ${pnpmCommand} ${buildArgs.join(" ")}`);
     process.exit(0);
   }
+
+  if (skipBuild) await assertDesktopMobileRemoteControlBuild(desktopRoot);
 
   if (!skipPrepare) {
     run(pnpmCommand, ["prepare:runtime-assets"], buildEnv);

@@ -1,5 +1,7 @@
 # Settings Usage Stats
 
+> 历史边界：下文记录早期使用统计实现；当前 ZCodium 个人用量入口与数据归属见[模型与设置](../specs/zcodium/provider-and-settings.md#偏好菜单与本机用量)。
+
 设置页新增 `Usage` 分区，用来展示本地 session 快照聚合出来的粗略使用统计。
 
 ## 数据来源
