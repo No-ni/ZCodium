@@ -59,6 +59,13 @@ corepack pnpm --dir apps/zcode-cli exec vitest run packages/adapters/tests/respo
 
 macOS 的本地签名诊断工具默认检查 `/Applications/ZCodium.app` 与 `~/.zcodium/computer-use` 下的独立 Helper；可显式指定路径。Helper bundle 仍用其组件名 `ZCode Computer Use.app`。诊断不安装或迁移数据。
 
+### 构建环境与架构
+
+- 只构建 Windows x64（`windows-2022`）和 Apple Silicon macOS arm64（`macos-15`）。不生成 Windows arm64、Intel macOS 或 Linux 安装包。Node 和 pnpm 使用上游 `mise.toml` 锁定的版本，通过 `pnpm install --frozen-lockfile` 安装依赖。
+- 上游 `v4.0.0` 的 Windows 原生工具使用 CMake 的 `Visual Studio 17 2022` 生成器。保留上游编译脚本，使用 VS 2022、MSVC v143 x64/x86、Windows SDK 10.0.26100 和支持该生成器的 CMake，不依赖会切换到 VS 2026 的 `windows-2025`。
+- 打包 job 在安装依赖前执行工具链检查；macOS 直接检查主机为 arm64。若另获准在本机验证 Windows，可在隔离工作树用 `pwsh -NoProfile -File scripts/zcodium/check-windows-build-tools.ps1 -Architecture x64` 执行同一预检，再按工作流的版本、环境和步骤编译打包。预检不等于打包成功；不运行安装器，不用本机产物作为 GitHub 发布附件。
+- 只手动启动获准的一次构建，失败先定位原因，不自动重试。
+
 ### 免证书试用构建
 
 与正式版分开。确认为「发版（免证书试用）」后，仍从受保护默认分支手动运行 Desktop Release Build，输入同样的版本和 SHA，另选 `release_mode=trial`（默认 `signed`）。试用 job 不读取签名 secret；Windows 输出未签名 NSIS exe，macOS 为应用做临时（ad-hoc）签名以检查包体完整性，输出未公证 DMG。两者都不具有系统认可的发布者身份，系统可能阻止安装；不改变系统拦截或要求用户绕过。仍须复核许可证材料，按实际平台验收安装，不能用来源证明替代系统签名。
@@ -67,7 +74,7 @@ macOS 的本地签名诊断工具默认检查 `/Applications/ZCodium.app` 与 `~
 
 ## GitHub 应用内更新资产
 
-1. 核对应用版本、所发 tag `vX.Y.Z` 和包体来自同一构建版本；每个要支持的目标单独准备正式 `ZCodium-X.Y.Z-win-{x64,arm64}.exe` 或 `ZCodium-X.Y.Z-mac-{x64,arm64}.dmg`。Windows 先完成 Authenticode 签名，再针对最终文件生成清单；不发布 Linux 包或 macOS 更新 ZIP。
+1. 核对应用版本、所发 tag `vX.Y.Z` 和包体来自同一构建版本；准备正式 `ZCodium-X.Y.Z-win-x64.exe` 和 `ZCodium-X.Y.Z-mac-arm64.dmg`。Windows 先完成 Authenticode 签名，再针对最终文件生成清单；不发布 Linux 包或 macOS 更新 ZIP。
 2. 清单与安装包一起作为同一 Release 的附件，命名去掉安装包扩展名再加 `.update.json`。内容为 `{ "version": "X.Y.Z", "platform": "win" | "mac", "arch": "x64" | "arm64", "name": "<安装包完整文件名>", "size": <字节数>, "sha512": "<SHA-512 Base64>" }`，摘要和大小取上传的最终文件，不取未签名/公证前的中间文件。
    在工作树内为最终安装包生成清单（例中版本、路径和架构换成当次产物）：
 

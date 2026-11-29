@@ -5,7 +5,7 @@
 ## 基线
 
 - ZCodium 源码版本为 `4.1.0`，基于已核验的 ZCode `v4.0.0`（`a4b444514`）。ZCodium 版本与上游基线独立。
-- 正式桌面只发布 Windows exe 与 macOS dmg。GitHub 构建仅手动触发，产物和更新清单不会由工作流自动发布。
+- 桌面发行目标为 Windows x64 exe 和 Apple Silicon（arm64）macOS dmg。GitHub 构建仅手动触发，产物和更新清单不会由工作流自动发布。
 
 ## 未完成事项
 

@@ -40,10 +40,26 @@ test("release workflow is owner-dispatched only and publishes no GitHub Release"
 test("packaging follows source checks, is Windows/macOS only, and secrets are limited to signing or notarization", async () => {
   const { jobs } = await workflow();
   assert.deepEqual(jobs.package.needs, ["prepare", "checks"]);
-  const targets = jobs.package.strategy.matrix.include.map(
-    (entry) => entry.platform + "-" + entry.arch,
+  assert.deepEqual(jobs.package.strategy.matrix.include, [
+    { platform: "win", arch: "x64", image: "windows-2022" },
+    { platform: "mac", arch: "arm64", image: "macos-15" },
+  ]);
+  const preflight = jobs.package.steps.findIndex((step) =>
+    step.run?.includes("check-windows-build-tools.ps1"),
   );
-  assert.deepEqual(targets.sort(), ["mac-arm64", "mac-x64", "win-arm64", "win-x64"]);
+  const setup = jobs.package.steps.findIndex((step) =>
+    step.uses === "./.github/actions/setup-workspace",
+  );
+  assert(preflight > 0 && preflight < setup);
+  assert.equal(jobs.package.steps[preflight].if, "matrix.platform == 'win'");
+  assert.equal(jobs.package.steps[preflight].shell, "pwsh");
+  assert.match(jobs.package.steps[preflight].run, /-Architecture \$env:ZCODE_TARGET_ARCH/u);
+  const macPreflight = jobs.package.steps.findIndex((step) =>
+    step.run?.includes("$(uname -m)"),
+  );
+  assert(macPreflight > 0 && macPreflight < setup);
+  assert.equal(jobs.package.steps[macPreflight].if, "matrix.platform == 'mac'");
+  assert.equal(jobs.package.steps[macPreflight].run, 'test "$(uname -m)" = arm64');
   assert.equal(jobs.checks.env.ELECTRON_SKIP_BINARY_DOWNLOAD, "1");
   for (const [job, jobSpec] of Object.entries(jobs)) {
     for (const step of jobSpec.steps) {

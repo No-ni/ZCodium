@@ -102,18 +102,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # 上游原生构建固定 VS 2022；windows-2025 已切到 VS 2026。
           - platform: win
             arch: x64
-            image: windows-2025
-          - platform: win
-            arch: arm64
-            image: windows-2025
+            image: windows-2022
           - platform: mac
             arch: arm64
             image: macos-15
-          - platform: mac
-            arch: x64
-            image: macos-15-intel
     runs-on: ${{ matrix.image }}
     timeout-minutes: 120
     environment:
@@ -129,6 +124,14 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Check the upstream Windows toolchain before installing dependencies
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: ./scripts/zcodium/check-windows-build-tools.ps1 -Architecture $env:ZCODE_TARGET_ARCH
+      - name: Check the Apple Silicon runner before installing dependencies
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: test "$(uname -m)" = arm64
       - uses: ./.github/actions/setup-workspace
         with:
           node-version: ${{ needs.prepare.outputs.node_version }}
