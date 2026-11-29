@@ -136,6 +136,8 @@ On POSIX only the exact key `PATH` is used.
   `bundled-agents/<platform>/glm/node-runtime/npm` (resources `glm/node-runtime/npm` in the app).
   The top-level `docs/` and `man/` directories are left out (`npm help` is not supported). License
   files of npm and of its bundled dependencies stay in the copied tree.
+  The extractor starts in the archive cache so tar can open the verified archive by a local
+  filename even on Windows runners where staging is on another drive.
 - Runtime lookup: `<dir>/node-runtime/npm` for the entry file directory, then for the bundle
   directory. There is no cwd candidate, so a workspace cannot inject its own npm.
 - A candidate is valid only when `bin/npm-cli.js` and `bin/npx-cli.js` exist.

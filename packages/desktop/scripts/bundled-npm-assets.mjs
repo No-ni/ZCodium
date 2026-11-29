@@ -8,7 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { downloadPrebuiltArchive } from "../../../scripts/prebuilt-binary-download.mjs";
 import { extractPrebuiltArchive } from "../../../scripts/prebuilt-binary-extract.mjs";
 
@@ -64,10 +64,16 @@ export async function stageBundledNpm({
   integrity = BUNDLED_NPM_INTEGRITY,
   version = BUNDLED_NPM_VERSION,
 }) {
-  const tarballPath = await ensureVerifiedTarball({ cacheDir, download, integrity, version });
+  const tarballPath = resolve(await ensureVerifiedTarball({ cacheDir, download, integrity, version }));
   const workDir = await mkdtemp(join(tmpdir(), "zcode-bundled-npm-"));
   try {
-    extract({ archiveExt: "tgz", archivePath: tarballPath, cwd: workDir, extractDir: workDir });
+    // Windows runner 的缓存与临时目录可能跨盘；从缓存目录读归档，避免 GNU tar 把盘符当作远程主机。
+    extract({
+      archiveExt: "tgz",
+      archivePath: tarballPath,
+      cwd: dirname(tarballPath),
+      extractDir: workDir,
+    });
     const packageRoot = join(workDir, NPM_TARBALL_PACKAGE_DIR);
     await assertNpmEntries(packageRoot);
     await patchNpmRunScriptWindowsHide(packageRoot);
