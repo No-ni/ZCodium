@@ -54,9 +54,16 @@ async function migrateExclusive(
   try {
     const taskJournal = options.journalTable === "tasks_schema_migration";
     const journal = identifier(options.journalTable ?? "schema_migration");
-    const appliedAt = identifier(
-      taskJournal ? "time_applied" : (options.appliedAtColumn ?? "applied_at"),
-    );
+    let timeColumn = taskJournal ? "time_applied" : (options.appliedAtColumn ?? "applied_at");
+    if (!taskJournal && options.appliedAtColumn === undefined) {
+      // 旧项目账本已存在时 CREATE IF NOT EXISTS 不会改列名；沿用旧列，避免在记账时回滚整个升级。
+      // 在写锁内识别，任一记账分支都使用同一列；新库及已有新列的库仍用 applied_at。
+      const columns = new Set(
+        db.prepare(`pragma table_info(${journal})`).all().map((row) => row.name),
+      );
+      if (columns.has("time_applied") && !columns.has("applied_at")) timeColumn = "time_applied";
+    }
+    const appliedAt = identifier(timeColumn);
     const versionDefinition = taskJournal ? "" : "app_version text,";
     const versionColumn = taskJournal ? "" : "app_version,";
     db.exec(

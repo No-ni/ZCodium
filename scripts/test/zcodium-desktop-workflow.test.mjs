@@ -40,6 +40,7 @@ test("release workflow is owner-dispatched only and publishes no GitHub Release"
 test("packaging reuses upstream commands on the approved targets without certificate credentials", async () => {
   const { jobs } = await workflow();
   assert.deepEqual(jobs.package.needs, ["prepare", "checks"]);
+  assert(jobs.checks.steps.some((step) => step.run === "pnpm db:schema:check"));
   assert.deepEqual(jobs.package.strategy.matrix.include, [
     { platform: "win", arch: "x64", image: "windows-2022" },
     { platform: "mac", arch: "arm64", image: "macos-15" },

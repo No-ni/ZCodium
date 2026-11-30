@@ -10,6 +10,8 @@ The index is not a replacement for ZCode Protocol session snapshots.
 
 ## 库级迁移（Todo109）
 
+旧版本项目迁移账本 `schema_migration` 可用 `time_applied`，新库默认 `applied_at`。启动时沿用已有列，兼容格式不改变新库的 schema 基线、迁移 ID、SQL、checksum 或任务事实。见[共用迁移合同](../../packages/shared/src/sqlite-migrations/CONTRACT.md)。
+
 `tasks-index.sqlite` 还容纳 Automation 与 Off-Peak 表。三个 Repo 在开放读写前
 复用 `runTasksDatabaseMigrations`；库级 `tasks_schema_migration` 对已登记迁移只读校验
 checksum；有待应用迁移时通过 `BEGIN IMMEDIATE` 串行复查并应用，失败回滚且不记成功。

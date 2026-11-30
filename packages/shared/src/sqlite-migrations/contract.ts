@@ -41,7 +41,7 @@ export interface MigrationOptions {
   backupDirectories: readonly string[];
   /** 首选卷失败后探测；默认枚举平台已挂载卷，测试可注入受控临时目录。 */
   fallbackBackupDirectories?: () => Promise<readonly string[]>;
-  /** 兼容现有 CLI schema_migration 列名，app 采用 applied_at。 */
+  /** 兼容既有 CLI 列名；未指定时识别旧 time_applied 账本，新建使用 applied_at。 */
   appliedAtColumn?: "time_applied" | "applied_at";
   now?: () => number;
   onBackupSkipped?: (backup: MigrationBackup) => void;

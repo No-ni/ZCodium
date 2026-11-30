@@ -83,6 +83,8 @@ jobs:
           pnpm-version: ${{ needs.prepare.outputs.pnpm_version }}
       - run: pnpm typecheck
       - run: pnpm lint
+      # 新库能建立不能证明旧库可升级；两个平台的正式打包前跑真实 SQLite 回归。
+      - run: pnpm db:schema:check
       - name: Verify workflows, update metadata and third-party notices
         run: |
           node --test scripts/test/zcodium-desktop-workflow.test.mjs scripts/test/zcodium-github-release-check.test.mjs scripts/third-party-notices.test.mjs
