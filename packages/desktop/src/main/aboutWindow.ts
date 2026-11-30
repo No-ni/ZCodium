@@ -5,6 +5,8 @@ interface CustomAboutDialogHtmlInput {
   optimizationLine: string;
   versionLabel: string;
   okButtonLabel: string;
+  githubProfileUrl: string;
+  iconDataUrl?: string;
 }
 
 function escapeHtml(value: string): string {
@@ -89,22 +91,10 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
       }
 
       .app-icon {
+        display: block;
         width: 52px;
         height: 52px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 12px;
-        background: linear-gradient(180deg, #000000 0%, #151718 100%);
-        color: #ffffff;
-        box-shadow: 0 10px 13px -3px rgb(0 0 0 / 0.2), 0 4px 5px -3px rgb(0 0 0 / 0.2);
-      }
-
-      .app-logo {
-        width: 30px;
-        height: auto;
-        display: block;
+        object-fit: contain;
       }
 
       .title {
@@ -116,10 +106,10 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
       }
 
       .meta {
-        margin-top: 28px;
+        margin-top: 22px;
         display: flex;
         flex-direction: column;
-        gap: 17px;
+        gap: 10px;
         font-size: 13px;
         line-height: 1.2;
         font-weight: 400;
@@ -127,6 +117,18 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
         color: #303033;
       }
 
+
+      .github-link {
+        align-self: flex-start;
+        color: inherit;
+        text-underline-offset: 2px;
+        -webkit-app-region: no-drag;
+      }
+
+      .github-link:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 3px;
+      }
 
       .ok-button {
         width: 100%;
@@ -170,27 +172,7 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
     <main class="about-window" aria-label="${escapeHtml(input.applicationName)} About Window">
       <section class="about-card" role="dialog" aria-modal="true" aria-labelledby="about-title">
         <div class="content">
-          <div class="app-icon" aria-hidden="true">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="118"
-              height="100"
-              fill="none"
-              viewBox="0 0 256 218"
-              class="app-logo"
-              focusable="false"
-            >
-              <path
-                fill="currentColor"
-                d="M134.4 0.130152L116.48 25.6022C113.665 29.5699 109.054 32.0019 104.064 32.0019H6.3999V0C6.3999 0.130149 134.4 0.130152 134.4 0.130152Z"
-              />
-              <path fill="currentColor" d="M256 0.130127L102.401 217.732H0L153.599 0.130127H256Z" />
-              <path
-                fill="currentColor"
-                d="M121.601 217.732L139.65 192.134C142.465 188.166 147.076 185.734 152.067 185.734H249.604V217.736H121.601V217.732Z"
-              />
-            </svg>
-          </div>
+          ${input.iconDataUrl ? `<img class="app-icon" src="${escapeHtml(input.iconDataUrl)}" alt="" />` : ""}
           <h1 id="about-title" class="title">
             ${escapeHtml(input.applicationName)}<br />
             ${escapeHtml(input.versionLabel)} ${escapeHtml(input.appVersion)}
@@ -198,6 +180,7 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
           <div class="meta">
             ${input.optimizationLine ? `<div>${escapeHtml(input.optimizationLine)}</div>` : ""}
             <div>${escapeHtml(input.copyright)}</div>
+            <a class="github-link" href="${escapeHtml(input.githubProfileUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(input.githubProfileUrl.replace(/^https:\/\//, ""))}</a>
           </div>
         </div>
         <div class="spacer"></div>
@@ -206,9 +189,10 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
     </main>
     <script>
       const closeWindow = () => window.close();
+      const githubLink = document.querySelector(".github-link");
       document.querySelector(".ok-button")?.addEventListener("click", closeWindow);
       window.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" || event.key === "Enter") {
+        if (event.key === "Escape" || (event.key === "Enter" && event.target !== githubLink)) {
           closeWindow();
         }
       });

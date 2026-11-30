@@ -167,10 +167,10 @@ test(
         other,
         log,
         start: (executable, mode) => startFixture(t, executable, [mode]),
-        run: async () => {
+        run: async (args = [target]) => {
           assert.deepEqual(await readdir(emptyPath), []);
           // CR03：原生 helper 以绝对路径启动；PATH 和 cwd 均指向空目录。
-          const running = launch(helper, [target], {
+          const running = launch(helper, args, {
             cwd: emptyPath,
             env: { ...baseEnvironment, PATH: emptyPath, TEMP: temp, TMP: temp },
           });
@@ -186,6 +186,26 @@ test(
       const result = await context.run();
       await expectExit(result, 0);
       expectStage(result, "stop-completed", 0);
+    });
+
+    await t.test("probe identifies the exact target without terminating it", async (t) => {
+      const context = await scenario(t);
+      const other = await context.start(context.other, "--normal");
+      await expectExit(await context.run(["--probe", context.target]), 0);
+      const target = await context.start(context.target, "--normal");
+      await expectExit(await context.run(["--probe", context.target]), 3);
+      await expectAlive(target);
+      await expectAlive(other);
+    });
+
+    await t.test("verify rejects same-size but different bytes and a missing destination", async (t) => {
+      const context = await scenario(t);
+      const check = ["--verify", context.target, context.other];
+      await expectExit(await context.run(check), 0);
+      await writeFile(context.target, "old");
+      await writeFile(context.other, "new");
+      await expectExit(await context.run(check), 2);
+      await expectExit(await context.run(["--verify", context.target, context.other + ".missing"]), 2);
     });
 
     await t.test("other-path same-name process denies terminate but permits query", async (t) => {

@@ -349,6 +349,10 @@ function buildApplicationMenuTemplate(options: {
           click: () => void options.executeDesktopCommand(DesktopCommandIds.OpenFeedback),
         },
         {
+          label: getLabel(desktopMenuMessageIds.helpProductRequest),
+          click: () => void options.executeDesktopCommand(DesktopCommandIds.OpenFeedback),
+        },
+        {
           label: getLabel(desktopMenuMessageIds.helpExportLogs),
           click: () => void options.executeDesktopCommand(DesktopCommandIds.ExportLogs),
         },

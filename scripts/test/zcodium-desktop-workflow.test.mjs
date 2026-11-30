@@ -161,3 +161,15 @@ test("the release gate binds the version to committed metadata, commit, stable r
   assert.throws(() => assetLayout(pkg.version, "mac", "x64"), /unsupported/u);
   assert.throws(() => assetLayout("../4.1.0", "win", "x64"), /unsupported/u);
 });
+
+// 源码门禁不能代替 hdiutil 和真机；防止更改发布脚本后跳过实际镜像校验。
+test("official DMG builds only the installer entry and verifies the mounted delivery", async () => {
+  const config = await read("packages/desktop/electron-builder.config.js");
+  assert.match(config, /contents: useMacInstallerDmg[\s\S]*?path: macInstallerPath/u);
+  const { jobs } = await workflow();
+  const step = jobs.package.steps.find((item) => item.name === "Package Apple Silicon DMG");
+  assert.match(step.run, /node scripts\/zcodium\/macos-installer\.mjs .*\.dmg/u);
+  const installer = await read("scripts/zcodium/macos-installer.mjs");
+  assert.match(installer, /"attach",\s*"-readonly"/u);
+  assert.match(installer, /sha256\(join\(payload, relative\)\).*sha256\(join\(original, relative\)\)/u);
+});

@@ -91,6 +91,29 @@ async function setTheme(theme: "zai-light" | "zai-dark") {
     actions.setTheme(value);
   }, theme);
 }
+async function assertFeedbackLinks(labels: readonly string[]) {
+  // 保留真实菜单与 IPC，仅拦截系统浏览器，不访问 GitHub 或创建 Issue。
+  const external = await browser.electron.mock("shell", "openExternal");
+  await external.mockResolvedValue(undefined);
+  try {
+    for (const [index, label] of labels.entries()) {
+      await $(`[role="menuitem"]=${label}`).click();
+      await $('[role="menu"]').waitForDisplayed({ reverse: true });
+      await browser.waitUntil(
+        async () => {
+          await external.update();
+          return external.mock.calls.length === index + 1;
+        },
+        { timeout: 10_000, timeoutMsg: `未打开反馈链接：${label}` },
+      );
+      expect(external.mock.calls[index]).toEqual(["https://github.com/No-ni/ZCodium/issues"]);
+      await expect($('[role="dialog"]')).not.toBeDisplayed();
+      await openMenu();
+    }
+  } finally {
+    await external.mockRestore();
+  }
+}
 async function assertLogExport(label: string, pendingLabel: string) {
   // 只拦截系统文件浏览器，保留菜单、preload、IPC 和主进程真实打包链路。
   const reveal = await browser.electron.mock("shell", "showItemInFolder");
@@ -128,16 +151,25 @@ async function assertAboutWindow() {
               decodeURIComponent(candidate.webContents.getURL()).includes('id="about-title"'),
           );
           if (!window?.isVisible()) return false;
-          const title = await window.webContents.executeJavaScript(
-            'document.querySelector("#about-title")?.textContent',
-          );
+          const result = await window.webContents.executeJavaScript(`(() => {
+            const logo = document.querySelector("img.app-icon");
+            return {
+              title: document.querySelector("#about-title")?.textContent,
+              loaded: logo?.complete && logo.naturalWidth > 0 && logo.src.startsWith("data:image/png;base64,"),
+              legacyLogo: Boolean(document.querySelector("svg.app-logo")),
+              githubProfile: document.querySelector(".github-link")?.getAttribute("href"),
+            };
+          })()`);
           return (
-            typeof title === "string" &&
-            title.includes("ZCode") &&
-            title.includes(electron.app.getVersion())
+            typeof result?.title === "string" &&
+            result.title.includes("ZCodium") &&
+            result.title.includes(electron.app.getVersion()) &&
+            result.loaded === true &&
+            result.legacyLogo === false &&
+            result.githubProfile === "https://github.com/No-ni"
           );
         }),
-      { timeout: 10_000, timeoutMsg: "关于窗口未显示应用名称和版本" },
+      { timeout: 10_000, timeoutMsg: "关于窗口未显示 ZCodium 名称、版本、品牌图标或维护者链接" },
     );
   } finally {
     await browser.electron.execute((electron) => {
@@ -195,14 +227,16 @@ describe(`问号菜单应用入口（${expectedFlavor}）`, () => {
       "Export logs",
       "Copy device MID",
       "Resource manager",
+      "Preinstalled tools",
       ...(production ? ["Check for updates"] : []),
-      "About ZCode",
+      "About ZCodium",
     ]);
     expect(await $$('[role="menu"] [role="separator"]')).toHaveLength(1);
     await browser.saveScreenshot(join(tmpdir(), "zcode-help-export-en-light.png"));
+    await assertFeedbackLinks(["Report an issue", "Request a feature"]);
     await assertLogExport("Export logs", "Exporting logs...");
     await openMenu();
-    await $('[role="menuitem"]*=About ZCode').click();
+    await $('[role="menuitem"]*=About ZCodium').click();
     await assertAboutWindow();
   });
 
@@ -308,14 +342,16 @@ describe(`问号菜单应用入口（${expectedFlavor}）`, () => {
       "导出日志",
       "复制设备 MID",
       "资源管理器",
+      "预装工具",
       ...(production ? ["检查更新"] : []),
-      "关于 ZCode",
+      "关于 ZCodium",
     ]);
     expect(await $$('[role="menu"] [role="separator"]')).toHaveLength(1);
     await browser.saveScreenshot(join(tmpdir(), "zcode-help-export-zh-dark.png"));
+    await assertFeedbackLinks(["问题上报", "给产品提需求"]);
     await assertLogExport("导出日志", "正在导出日志中");
     await openMenu();
-    await $('[role="menuitem"]*=关于 ZCode').click();
+    await $('[role="menuitem"]*=关于 ZCodium').click();
     await assertAboutWindow();
   });
 });

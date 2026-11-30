@@ -138,7 +138,8 @@ test("偏好设置直达本机用量且不接账号与套餐入口", () => {
 
 test("帮助菜单发起的产品外链只指向 fork", () => {
   const config = JSON.parse(read("config/default.json"));
-  for (const href of [config.feedback_url, ...Object.values(config.community_urls)]) {
+  assert.equal(config.feedback_url, "https://github.com/No-ni/ZCodium/issues");
+  for (const href of Object.values(config.community_urls)) {
     assert.match(href, /^https:\/\/github\.com\/No-ni\/ZCodium(?:\/|$)/);
   }
   const main = read("packages/desktop/src/main/desktopCommandHandlers.ts");

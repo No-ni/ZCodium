@@ -1,5 +1,6 @@
 import type { AboutPanelOptionsOptions, BrowserWindow, MessageBoxReturnValue } from "electron";
 import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { arch, hostname, platform, release, type, version as osVersion } from "node:os";
 import { join } from "node:path";
 import {
@@ -54,6 +55,7 @@ interface AboutSnapshotOptions {
 }
 
 const ABOUT_APPLICATION_NAME = "ZCodium Desktop App";
+const MAINTAINER_GITHUB_PROFILE_URL = "https://github.com/No-ni";
 // 自定义 About 内容本体是 256x280；原生窗口如果同尺寸会让内容贴满透明窗口边界。
 // 这里给 BrowserWindow 额外留出背景呼吸空间，避免正式 About 看起来比 demo 更局促。
 const ABOUT_WINDOW_WIDTH = 256;
@@ -237,7 +239,7 @@ export async function showAboutDialog(
   parentWindow?: BrowserWindow,
   locale: Locale = DEFAULT_LOCALE,
 ): Promise<MessageBoxReturnValue> {
-  const { app, BrowserWindow } = await import("electron");
+  const { app, BrowserWindow, nativeImage, shell } = await import("electron");
   const snapshot = createAboutSnapshot({
     appVersion: app.getVersion(),
     buildMetadata: readBuildMetadata(),
@@ -246,7 +248,11 @@ export async function showAboutDialog(
   // 之前只有 macOS 使用自绘 About，Windows/Linux 仍走原生 message box。
   // 问题原因：各平台原生消息框的排版、图标和按钮样式差异很大，无法复用 macOS 参考样式。
   // 这里统一使用自绘 modal，保证 About 的品牌展示和多语言文案在三端一致。
-  const iconPath = resolveAboutIconPath(app.isPackaged);
+  // 修复原因：原生窗口已用 ZCodium PNG，但 HTML 正文仍内联了上游 SVG。两处共用本地应用图标。
+  const iconBytes = await readFile(resolveAboutIconPath(app.isPackaged)).catch(() => null);
+  const image = iconBytes ? nativeImage.createFromBuffer(iconBytes) : null;
+  const icon = image && !image.isEmpty() ? image : undefined;
+  const iconDataUrl = icon?.resize({ width: 128, height: 128, quality: "best" }).toDataURL();
   const aboutWindow = new BrowserWindow({
     width: ABOUT_WINDOW_WIDTH,
     height: ABOUT_WINDOW_HEIGHT,
@@ -260,13 +266,21 @@ export async function showAboutDialog(
     fullscreenable: false,
     show: false,
     title: aboutMessages.aboutTitle,
-    icon: existsSync(iconPath) ? iconPath : undefined,
+    icon,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
+  // 只把固定的个人主页交给系统浏览器；关于窗口不承载任何远端页面。
+  aboutWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === MAINTAINER_GITHUB_PROFILE_URL) {
+      void shell.openExternal(MAINTAINER_GITHUB_PROFILE_URL).catch(() => undefined);
+    }
+    return { action: "deny" };
+  });
+  aboutWindow.webContents.on("will-navigate", (event) => event.preventDefault());
   aboutWindow.setMenuBarVisibility(false);
   aboutWindow.once("ready-to-show", () => {
     aboutWindow.show();
@@ -280,6 +294,8 @@ export async function showAboutDialog(
         optimizationLine: formatAboutOptimizationLine(snapshot, locale),
         versionLabel: aboutMessages.versionLabel,
         okButtonLabel: aboutMessages.okButtonLabel,
+        githubProfileUrl: MAINTAINER_GITHUB_PROFILE_URL,
+        iconDataUrl,
       }),
     )}`,
   );

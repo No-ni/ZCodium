@@ -43,6 +43,22 @@ export function patchNsisInstallSectionSource(source) {
     "SetDetailsPrint none",
   );
 
+  // 覆盖需在实际执行写入的 UAC 分支检测；移除按名称强退的上游默认入口。
+  const runningAnchor = [
+    "  !insertmacro CHECK_APP_RUNNING",
+    "!else",
+    "  ${ifNot} ${UAC_IsInnerInstance}",
+    "    !insertmacro CHECK_APP_RUNNING",
+    "  ${endif}",
+    "!endif",
+  ].join("\n");
+  patched = replaceRequired(
+    patched,
+    runningAnchor,
+    "!endif\n" + optionalMacro("customInstallProcessPreflight"),
+    "running app preflight",
+  );
+
   const cleanupStartAnchor =
     "!insertmacro uninstallOldVersion SHELL_CONTEXT\n!insertmacro handleUninstallResult SHELL_CONTEXT";
   patched = replaceRequired(
@@ -132,6 +148,77 @@ export function patchNsisInstallUtilSource(source) {
 export async function patchNsisInstallUtilFile(filePath) {
   const source = await readFile(filePath, "utf8");
   const patched = patchNsisInstallUtilSource(source);
+  if (patched === source) return { changed: false, originalSource: null };
+  await writeFile(filePath, patched, "utf8");
+  return { changed: true, originalSource: source };
+}
+
+const EXTRACT_PATCH_MARKER = "; zcodium-verified-extract-v1";
+
+export function patchNsisExtractSource(source) {
+  if (source.includes(EXTRACT_PATCH_MARKER)) return source;
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  let patched = source.replaceAll("\r\n", "\n");
+  patched = replaceRequired(
+    patched,
+    '  Nsis7z::Extract "${FILE}"\n  Pop $R0\n  SetOutPath $R0',
+    [
+      EXTRACT_PATCH_MARKER,
+      '  Nsis7z::Extract "${FILE}"',
+      "  Pop $R0",
+      "  SetOutPath $R0",
+      "  IfErrors AbortExtract7za",
+    ].join("\n"),
+    "staged NSIS extraction",
+  );
+  const copyAnchor = '    CopyFiles /SILENT "$PLUGINSDIR\\7z-out\\*" $OUTDIR';
+  // 复制失败可能留出数秒的重试窗口；每一次写入前复查，且保留上游的重试计数。
+  patched = replaceRequired(
+    patched,
+    copyAnchor,
+    [
+      "    Push $R1",
+      optionalMacro("customInstallStagedFilesReady"),
+      "    Pop $R1",
+      copyAnchor,
+    ].join("\n"),
+    "live-process check on every copy attempt",
+  );
+  const unsafeBegin = patched.indexOf("    # As an absolutely last resort");
+  const unsafeEnd = patched.indexOf("  RetryExtract7za:", unsafeBegin);
+  if (unsafeBegin < 0 || unsafeEnd < 0) throw new Error("NSIS 缺少直接解包兜底锚点");
+  // 锁定的模板重试失败后直接覆盖且忽略错误；只允许重试同一次暂存文件的复制。
+  patched =
+    patched.slice(0, unsafeBegin) +
+    [
+      "    Goto RetryExtract7za",
+      "",
+      "  AbortExtract7za:",
+      optionalMacro("customInstallExtractFailed"),
+      "    SetErrorLevel 2",
+      "    Quit",
+      "",
+    ].join("\n") +
+    "\n" +
+    patched.slice(unsafeEnd);
+  patched = replaceRequired(
+    patched,
+    'MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDRETRY IDCANCEL AbortExtract7za',
+    'MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDCANCEL AbortExtract7za',
+    "copy retry default",
+  );
+  patched = replaceRequired(
+    patched,
+    "  DoneExtract7za:\n",
+    "  DoneExtract7za:\n" + optionalMacro("customInstallVerifyExtractedFiles") + "\n",
+    "verify before install registration",
+  );
+  return eol === "\r\n" ? patched.replaceAll("\n", eol) : patched;
+}
+
+export async function patchNsisExtractFile(filePath) {
+  const source = await readFile(filePath, "utf8");
+  const patched = patchNsisExtractSource(source);
   if (patched === source) return { changed: false, originalSource: null };
   await writeFile(filePath, patched, "utf8");
   return { changed: true, originalSource: source };

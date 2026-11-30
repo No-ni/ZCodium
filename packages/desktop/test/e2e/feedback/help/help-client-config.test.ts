@@ -141,32 +141,12 @@ describe("帮助配置 client/configs", () => {
     await expectExternal(fixture.local.community_urls!["en-US"]!);
   });
 
-  it("HC-03: false 覆盖本地 true 并显示弹窗；新 endpoint 的 true 打开表单", async () => {
+  it("HC-03: 反馈命令只打开内置链接，不读取远端表单配置", async () => {
+    server.setConfig({ ...fixture.remote, feedback_use_external_form: true });
     await command("openFeedback");
-    await $('[role="dialog"]').waitForDisplayed({ timeout: 10000 });
-    await expect($('[role="dialog"]')).toHaveText(expect.stringContaining("Submit feedback"));
-    if (process.platform === "linux") {
-      const overlayTop = await browser.execute(() => {
-        const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]');
-        if (!overlay) throw new Error("反馈弹窗遮罩不存在");
-        return overlay.getBoundingClientRect().top;
-      });
-      expect(overlayTop).toBe(0);
-    }
-    await expect(external).not.toHaveBeenCalled();
-    await browser.keys("Escape");
-    const other = await startHelpConfigFixture({
-      ...fixture.remote,
-      feedback_use_external_form: true,
-    });
-    try {
-      await seedSettings({ zcodeEndpointOrigin: other.origin });
-      await command("openFeedback");
-      await expectExternal(fixture.remote.feedback_url!);
-      expect(other.requests).toHaveLength(1);
-    } finally {
-      await other.close();
-    }
+    await expectExternal(fixture.local.feedback_url!);
+    await expect($('[role="dialog"]')).not.toBeDisplayed();
+    expect(server.requests.filter((request) => !request.headers["x-request-id"])).toHaveLength(0);
   });
 
   for (const failure of ["http", "business", "json"] as const) {

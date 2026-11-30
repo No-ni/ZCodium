@@ -2,6 +2,14 @@
 #define _WIN32_WINNT 0x0601
 #include <windows.h>
 #include <tlhelp32.h>
+#include <commctrl.h>
+#include <cstdlib>
+
+#ifdef _MSC_VER
+#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#endif
+#include <array>
+#include <cstring>
 #include <cstdio>
 #include <cwchar>
 #include <string>
@@ -70,7 +78,9 @@ bool samePath(const std::wstring& left, const std::wstring& right) {
   return _wcsicmp(left.c_str(), right.c_str()) == 0;
 }
 
-int scan(const std::wstring& expected, bool terminate) {
+enum class ScanMode { probe, terminate, confirm };
+
+int scan(const std::wstring& expected, ScanMode mode) {
   Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
   if (snapshot.value == INVALID_HANDLE_VALUE) {
     report("enumerate-failed", 0, GetLastError());
@@ -106,7 +116,8 @@ int scan(const std::wstring& expected, bool terminate) {
       return 2;
     }
     if (!samePath(path, expected)) continue;
-    if (!terminate) {
+    if (mode == ScanMode::probe) return 3;
+    if (mode == ScanMode::confirm) {
       report("rescan-failed", pid);
       return 2;
     }
@@ -153,21 +164,76 @@ int scan(const std::wstring& expected, bool terminate) {
   }
   return 0;
 }
+// 同时保持两个只读句柄，防止其他进程在逐字节校验期间替换或修改目标。
+bool sameFile(const std::wstring& source, const std::wstring& installed) {
+  Handle left(CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                         FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+  Handle right(CreateFileW(installed.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                          FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+  if (left.value == INVALID_HANDLE_VALUE || right.value == INVALID_HANDLE_VALUE) return false;
+  LARGE_INTEGER a{}, b{};
+  if (!GetFileSizeEx(left.value, &a) || !GetFileSizeEx(right.value, &b) ||
+      a.QuadPart <= 0 || a.QuadPart != b.QuadPart) return false;
+  std::array<char, 64 * 1024> x{}, y{};
+  for (;;) {
+    DWORD n = 0, m = 0;
+    if (!ReadFile(left.value, x.data(), static_cast<DWORD>(x.size()), &n, nullptr) ||
+        !ReadFile(right.value, y.data(), static_cast<DWORD>(y.size()), &m, nullptr) ||
+        n != m || std::memcmp(x.data(), y.data(), n) != 0) return false;
+    if (n == 0) return true;
+  }
+}
+int confirmStop(bool zh, const wchar_t* parent) {
+  constexpr int force = 100;
+  const TASKDIALOG_BUTTON buttons[] = {
+      {force, zh ? L"强制退出并继续" : L"Force Quit and Continue"},
+      {IDCANCEL, zh ? L"取消安装" : L"Cancel Installation"},
+  };
+  TASKDIALOGCONFIG dialog{};
+  dialog.cbSize = sizeof(dialog);
+  wchar_t* end = nullptr;
+  const auto value = std::wcstoull(parent, &end, 0);
+  if (end != parent && *end == 0) {
+    const HWND window = reinterpret_cast<HWND>(static_cast<UINT_PTR>(value));
+    if (IsWindow(window)) dialog.hwndParent = window;
+  }
+  dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+  dialog.pszWindowTitle = zh ? L"安装 ZCodium" : L"ZCodium Setup";
+  dialog.pszMainIcon = TD_WARNING_ICON;
+  dialog.pszMainInstruction = zh ? L"安装需要退出 ZCodium" : L"Setup needs to close ZCodium";
+  dialog.pszContent = zh ? L"强制退出可能丢失未保存的工作。" : L"Force quitting may discard unsaved work.";
+  dialog.cButtons = ARRAYSIZE(buttons);
+  dialog.pButtons = buttons;
+  dialog.nDefaultButton = IDCANCEL;
+  int selected = IDCANCEL;
+  if (FAILED(TaskDialogIndirect(&dialog, &selected, nullptr, nullptr))) return 2;
+  return selected == force ? 0 : 3;
+}
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
-  if (argc != 2) {
+  if (argc == 4 && wcscmp(argv[1], L"--confirm") == 0) {
+    return confirmStop(wcscmp(argv[2], L"2052") == 0, argv[3]);
+  }
+  if (argc == 4 && wcscmp(argv[1], L"--verify") == 0) {
+    const bool ok = sameFile(argv[2], argv[3]);
+    report(ok ? "file-verified" : "file-verification-failed", 0);
+    return ok ? 0 : 2;
+  }
+  const bool probe = argc == 3 && wcscmp(argv[1], L"--probe") == 0;
+  if (argc != 2 && !probe) {
     report("arguments-failed", 0);
     return 2;
   }
   std::vector<wchar_t> buffer(32768);
-  DWORD length = GetFullPathNameW(argv[1], static_cast<DWORD>(buffer.size()), buffer.data(), nullptr);
+  DWORD length = GetFullPathNameW(argv[probe ? 2 : 1], static_cast<DWORD>(buffer.size()), buffer.data(), nullptr);
   if (length == 0 || length >= buffer.size()) {
     report("path-failed", 0, GetLastError());
     return 2;
   }
   const std::wstring expected(buffer.data(), length);
-  if (scan(expected, true) != 0 || scan(expected, false) != 0) return 2;
+  if (probe) return scan(expected, ScanMode::probe);
+  if (scan(expected, ScanMode::terminate) != 0 || scan(expected, ScanMode::confirm) != 0) return 2;
   report("stop-completed", 0);
   return 0;
 }

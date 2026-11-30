@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   PATCH_MARKER,
+  patchNsisExtractSource,
   patchNsisInstallUtilSource,
   patchNsisInstallSectionFile,
   patchNsisInstallSectionSource,
@@ -19,6 +20,13 @@ function createInstallSectionFixture(eol = "\r\n") {
     "  SetDetailsPrint none",
     "${endif}",
     "",
+    "!ifdef ONE_CLICK",
+    "  !insertmacro CHECK_APP_RUNNING",
+    "!else",
+    "  ${ifNot} ${UAC_IsInnerInstance}",
+    "    !insertmacro CHECK_APP_RUNNING",
+    "  ${endif}",
+    "!endif",
     "!insertmacro uninstallOldVersion SHELL_CONTEXT",
     "!insertmacro handleUninstallResult SHELL_CONTEXT",
     "",
@@ -92,6 +100,10 @@ describe("NSIS installSection template patch", () => {
     expect(patched).toContain("!insertmacro customInstallShortcutsStarted\r\n");
     expect(patched).toContain("!insertmacro customInstallShortcutsCompleted\r\n");
     expect(patched).not.toContain("SetDetailsPrint none");
+    expect(patched).not.toContain("!insertmacro CHECK_APP_RUNNING");
+    expect(patched.indexOf("!insertmacro customInstallProcessPreflight")).toBeLessThan(
+      patched.indexOf("!insertmacro uninstallOldVersion SHELL_CONTEXT"),
+    );
     expect(patchNsisInstallSectionSource(patched)).toBe(patched);
   });
 
@@ -116,7 +128,9 @@ describe("NSIS old uninstaller cleanup protection", () => {
     expect(patched.indexOf("!insertmacro customOldUninstallPrepare")).toBeLessThan(
       patched.indexOf("UninstallLoop:"),
     );
-    expect(patched).toContain("!ifmacrodef customOldUninstallPrepare\n  !insertmacro customOldUninstallPrepare\n!endif");
+    expect(patched).toContain(
+      "!ifmacrodef customOldUninstallPrepare\n  !insertmacro customOldUninstallPrepare\n!endif",
+    );
     expect(patched).not.toContain("ZCodeStopPreviousInstallProcesses");
     expect(patched.indexOf("!insertmacro customOldUninstallRetryFailed")).toBeGreaterThan(
       patched.indexOf("UninstallLoop:"),
@@ -128,4 +142,19 @@ describe("NSIS old uninstaller cleanup protection", () => {
     );
     expect(() => patchNsisInstallUtilSource("unknown template")).toThrow("缺少预期锚点");
   });
+});
+
+it("真正的 NSIS 解包模板不允许失败后直接覆盖，验证必须在登记前", async () => {
+  const require = createRequire(import.meta.url);
+  const root = dirname(require.resolve("app-builder-lib/package.json"));
+  const source = await readFile(join(root, "templates/nsis/include/extractAppPackage.nsh"), "utf8");
+  const patched = patchNsisExtractSource(source);
+  expect(patched.match(/Nsis7z::Extract/g)).toHaveLength(1);
+  expect(patched).toContain("/SD IDCANCEL IDCANCEL AbortExtract7za");
+  expect(patched).toMatch(
+    /AbortExtract7za:\s+!ifmacrodef customInstallExtractFailed[\s\S]*SetErrorLevel 2/,
+  );
+  expect(patched).toMatch(/DoneExtract7za:\s+!ifmacrodef customInstallVerifyExtractedFiles/);
+  expect(patchNsisExtractSource(patched)).toBe(patched);
+  expect(() => patchNsisExtractSource("unknown template")).toThrow("缺少预期锚点");
 });

@@ -318,26 +318,145 @@
   Var ZCodeCleanupManifest
   Var ZCodeCleanupManifestHasSelf
 
-  ; 修复原因：PowerShell 或 Add-Type 被禁用时不能阻断已退出应用的更新；随包 helper 按路径验证句柄。
-  !macro ZCodeStopPreviousInstallProcesses
+  Var ZCodeRetainedBackup
+
+  !macro ZCodeStageInstallHelper
     InitPluginsDir
-    SetOutPath "$PLUGINSDIR"
-    ; CR-01 修复原因：普通 NSIS 只有 APP_64/APP_ARM64（压缩包路径），没有 APP_DIR_*；
-    ; helper 来源由文件顶层的生成 define 提供，缺失在此明确失败，不得回退压缩包宏。
     !ifndef ZCODE_INSTALLER_PROCESS_HELPER
-      !error "Installer process helper requires ZCODE_INSTALLER_PROCESS_HELPER or generated define"
+      !error "Installer process helper requires ZCODE_INSTALLER_PROCESS_HELPER"
     !endif
-    File /oname=zcode-installer-process-helper.exe "${ZCODE_INSTALLER_PROCESS_HELPER}"
-    nsExec::ExecToStack /TIMEOUT=30000 `"$PLUGINSDIR\zcode-installer-process-helper.exe" "$installationDir\${APP_EXECUTABLE_FILENAME}"`
+    File /oname=$PLUGINSDIR\zcode-installer-process-helper.exe "${ZCODE_INSTALLER_PROCESS_HELPER}"
+  !macroend
+
+  !macro ZCodeProbeInstallPath DIR
+    ${If} "${DIR}" != ""
+      nsExec::ExecToStack /TIMEOUT=30000 `"$PLUGINSDIR\zcode-installer-process-helper.exe" --probe "${DIR}\${APP_EXECUTABLE_FILENAME}"`
+      Pop $R1
+      Pop $R2
+      ${If} $R1 == "3"
+        StrCpy $R5 "1"
+      ${ElseIf} $R1 != "0"
+        StrCpy $R5 "2"
+      ${EndIf}
+    ${EndIf}
+  !macroend
+
+  !macro ZCodeStopInstallPath DIR
+    ${If} "${DIR}" != ""
+      nsExec::ExecToStack /TIMEOUT=30000 `"$PLUGINSDIR\zcode-installer-process-helper.exe" "${DIR}\${APP_EXECUTABLE_FILENAME}"`
+      Pop $R1
+      Pop $R2
+      ${If} $R1 != "0"
+        Goto zcodePreflightFailed
+      ${EndIf}
+    ${EndIf}
+  !macroend
+
+  ; 目录和安装范围已确定。统一替代上游按名称结束进程的入口，包括实际写盘的 UAC 内层。
+  !macro customInstallProcessPreflight
+    !insertmacro ZCodeStageInstallHelper
+    !insertmacro ZCodeReadInstallPath $R3 SHELL_CONTEXT
+    StrCpy $R4 ""
+    ${If} $installMode == "all"
+      !insertmacro ZCodeReadInstallPath $R4 HKEY_CURRENT_USER
+    ${EndIf}
+    StrCpy $R5 "0"
+    !insertmacro ZCodeProbeInstallPath $INSTDIR
+    ${If} $R5 == "2"
+      Goto zcodePreflightFailed
+    ${EndIf}
+    !insertmacro ZCodeProbeInstallPath $R3
+    ${If} $R5 == "2"
+      Goto zcodePreflightFailed
+    ${EndIf}
+    !insertmacro ZCodeProbeInstallPath $R4
+    ${If} $R5 == "2"
+      Goto zcodePreflightFailed
+    ${EndIf}
+    StrCmp $R5 "0" zcodePreflightDone
+    IfSilent zcodePreflightFailed
+    nsExec::ExecToStack `"$PLUGINSDIR\zcode-installer-process-helper.exe" --confirm "$LANGUAGE" "$HWNDPARENT"`
     Pop $R1
     Pop $R2
-    StrCmp $R1 "0" zcodePreviousProcessesStopped
-    !insertmacro ZCodeReportInstallerStage "process-cleanup-failed exit-code=$R1 install-dir=$installationDir details=$R2"
-    !insertmacro ZCodeCleanupErrorMessage "无法验证或关闭旧版本进程，安装已停止。请关闭 ZCode 后重试。进程信息：$R2" "Cannot verify or close previous-version processes. Setup stopped. Close ZCode and retry. Process details: $R2"
+    StrCmp $R1 "0" zcodePreflightForce
+    StrCmp $R1 "3" 0 zcodePreflightFailed
+    !insertmacro ZCodeReportInstallerStage "process-cleanup-cancelled"
     SetErrorLevel 2
     Quit
-    zcodePreviousProcessesStopped:
-      !insertmacro ZCodeReportInstallerStage "process-cleanup-completed install-dir=$installationDir details=$R2"
+    zcodePreflightForce:
+    !insertmacro ZCodeStopInstallPath $INSTDIR
+    !insertmacro ZCodeStopInstallPath $R3
+    !insertmacro ZCodeStopInstallPath $R4
+    !insertmacro ZCodeReportInstallerStage "process-cleanup-completed"
+    Goto zcodePreflightDone
+    zcodePreflightFailed:
+    !insertmacro ZCodeReportInstallerStage "process-cleanup-failed"
+    !insertmacro ZCodeCleanupErrorMessage "无法确认 ZCodium 已退出，未开始覆盖安装。" "Could not confirm that ZCodium has exited. No application files were replaced."
+    SetErrorLevel 2
+    Quit
+    zcodePreflightDone:
+  !macroend
+
+  !macro ZCodeReadInstallPath OUT ROOT
+    ReadRegStr ${OUT} ${ROOT} "${INSTALL_REGISTRY_KEY}" InstallLocation
+    ${If} ${OUT} == ""
+      ReadRegStr $R1 ${ROOT} "${UNINSTALL_REGISTRY_KEY}" UninstallString
+      !ifdef UNINSTALL_REGISTRY_KEY_2
+        ${If} $R1 == ""
+          ReadRegStr $R1 ${ROOT} "${UNINSTALL_REGISTRY_KEY_2}" UninstallString
+        ${EndIf}
+      !endif
+      !insertmacro GetInQuotes $R2 "$R1"
+      ${GetParent} "$R2" ${OUT}
+    ${EndIf}
+  !macroend
+
+  !macro customInstallStagedFilesReady
+    ; 每次复制及重试都复查：若应用在预检后重新启动，不使用此前授权静默结束它。
+    StrCpy $R5 "0"
+    !insertmacro ZCodeProbeInstallPath $INSTDIR
+    StrCmp $R5 "0" 0 AbortExtract7za
+    IfFileExists "$PLUGINSDIR\7z-out\${APP_EXECUTABLE_FILENAME}" 0 AbortExtract7za
+    IfFileExists "$PLUGINSDIR\7z-out\resources\app.asar" 0 AbortExtract7za
+  !macroend
+
+  !macro customInstallVerifyExtractedFiles
+    nsExec::ExecToStack /TIMEOUT=120000 `"$PLUGINSDIR\zcode-installer-process-helper.exe" --verify "$PLUGINSDIR\7z-out\${APP_EXECUTABLE_FILENAME}" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"`
+    Pop $R1
+    Pop $R2
+    StrCmp $R1 "0" 0 AbortExtract7za
+    nsExec::ExecToStack /TIMEOUT=120000 `"$PLUGINSDIR\zcode-installer-process-helper.exe" --verify "$PLUGINSDIR\7z-out\resources\app.asar" "$INSTDIR\resources\app.asar"`
+    Pop $R1
+    Pop $R2
+    StrCmp $R1 "0" 0 AbortExtract7za
+    !insertmacro ZCodeReportInstallerStage "installed-files-verified"
+    ${If} $ZCodeRetainedBackup != ""
+      RMDir /r "$ZCodeRetainedBackup"
+      StrCpy $ZCodeRetainedBackup ""
+      ClearErrors
+    ${EndIf}
+  !macroend
+
+  !macro customInstallExtractFailed
+    !insertmacro ZCodeReportInstallerStage "installed-files-verification-failed"
+    ${If} $ZCodeRetainedBackup != ""
+    ${AndIf} ${FileExists} "$ZCodeRetainedBackup\${APP_EXECUTABLE_FILENAME}"
+    ${AndIf} ${FileExists} "$ZCodeRetainedBackup\resources\app.asar"
+      ; 复制重试可能是因旧版重新运行才中止，不能换个路径继续覆盖它。
+      StrCpy $R5 "0"
+      !insertmacro ZCodeProbeInstallPath $INSTDIR
+      ${If} $R5 == "0"
+        StrCpy $ZCodeCleanupSource "$INSTDIR"
+        StrCpy $ZCodeCleanupBackup $ZCodeRetainedBackup
+        StrCpy $ZCodeCleanupMode "restore-overwrite"
+        Call ZCodeCleanupSnapshot
+        ; 保留快照供人工恢复；新包可能新增旧清单不含的文件，不宣称已完整回滚。
+        !insertmacro ZCodeReportInstallerStage "previous-files-recovery failed=$ZCodeCleanupFailed"
+      ${Else}
+        !insertmacro ZCodeReportInstallerStage "previous-files-recovery-deferred"
+      ${EndIf}
+    ${EndIf}
+    !insertmacro ZCodeCleanupErrorMessage "未能验证新版本文件，安装已停止。不要启动 ZCodium，请关闭占用程序后重新安装。" "The installed files could not be verified. Do not launch ZCodium. Close any applications using its files and reinstall."
   !macroend
 
   ; 旧卸载器已删除的文件不会自行恢复。新安装器在调用旧代码前尽力保存受管文件，
@@ -353,7 +472,7 @@
     Push $R5
     StrCpy $R5 ""
     StrCpy $ZCodeCleanupFailed "0"
-    StrCmp $ZCodeCleanupMode "restore" zcodeSnapshotRead
+    StrCmp $ZCodeCleanupMode "backup" 0 zcodeSnapshotRead
     StrCpy $ZCodeCleanupBackup ""
     StrCpy $ZCodeCleanupManifestHasSelf "0"
     IfFileExists "$ZCodeCleanupSource\${ZCODE_INSTALL_MANIFEST_NAME}" 0 zcodeSnapshotDone
@@ -383,7 +502,7 @@
       IfErrors zcodeSnapshotClose
       StrCpy $R1 $R1 -2
       StrCmp $R1 "" zcodeSnapshotNext
-      StrCmp $ZCodeCleanupMode "restore" zcodeSnapshotValidateEntry
+      StrCmp $ZCodeCleanupMode "backup" 0 zcodeSnapshotValidateEntry
       StrCmp $R1 "${ZCODE_INSTALL_MANIFEST_NAME}" zcodeSnapshotSelfEntry
       FileWrite $R5 "$R1$\r$\n"
       IfErrors zcodeSnapshotFailedClose
@@ -406,7 +525,7 @@
       StrCmp $R1 "${ZCODE_INSTALL_MANIFEST_NAME}" zcodeSnapshotNext
       ; Windows NSIS 对已删除的目标返回空路径；恢复时校验仍存在的备份，不能跳过待补回文件。
       StrCpy $R3 "$ZCodeCleanupSource"
-      StrCmp $ZCodeCleanupMode "restore" 0 +2
+      StrCmp $ZCodeCleanupMode "backup" +2
         StrCpy $R3 "$ZCodeCleanupBackup"
       GetFullPathName $R2 "$R3\$R1"
       StrCmp $R2 "$R3\$R1" 0 zcodeSnapshotNext
@@ -423,7 +542,7 @@
       StrCpy $ZCodeCleanupFailed "1"
       Goto zcodeSnapshotClose
     zcodeSnapshotCopy:
-      StrCmp $ZCodeCleanupMode "restore" zcodeSnapshotRestore
+      StrCmp $ZCodeCleanupMode "backup" 0 zcodeSnapshotRestore
       IfFileExists "$ZCodeCleanupSource\$R1" 0 zcodeSnapshotNext
       ${GetParent} "$ZCodeCleanupBackup\$R1" $R2
       CreateDirectory "$R2"
@@ -432,6 +551,7 @@
       Goto zcodeSnapshotCopyResult
     zcodeSnapshotRestore:
       IfFileExists "$ZCodeCleanupBackup\$R1" 0 zcodeSnapshotNext
+      StrCmp $ZCodeCleanupMode "restore-overwrite" zcodeSnapshotRestoreOverwrite
       IfFileExists "$ZCodeCleanupSource\$R1" 0 zcodeSnapshotRestoreMissing
       ; 同名目录不能充当恢复后的文件，否则会误报已恢复主程序。
       System::Call 'kernel32::GetFileAttributesW(w "$ZCodeCleanupSource\$R1") i.R3'
@@ -444,15 +564,35 @@
       CreateDirectory "$R2"
       System::Call 'kernel32::CopyFileW(w "$ZCodeCleanupBackup\$R1", w "$ZCodeCleanupSource\$R1", i 1) i.R3 ?e'
       Pop $R4
+      Goto zcodeSnapshotCopyResult
+    zcodeSnapshotRestoreOverwrite:
+      ; 新的覆盖式恢复不能沿重解析点将写入扩散到安装目录之外。
+      StrCpy $R2 "$ZCodeCleanupSource\$R1"
+      zcodeSnapshotCheckRestorePath:
+      System::Call 'kernel32::GetFileAttributesW(w "$R2") i.R3'
+      StrCmp $R3 "-1" zcodeSnapshotRestoreParent
+      IntOp $R3 $R3 & 0x400
+      StrCmp $R3 "0" 0 zcodeSnapshotInvalidPath
+      zcodeSnapshotRestoreParent:
+      ${GetParent} "$R2" $R4
+      StrCmp $R4 "" zcodeSnapshotRestorePathChecked
+      StrCmp $R4 $R2 zcodeSnapshotRestorePathChecked
+      StrCpy $R2 $R4
+      Goto zcodeSnapshotCheckRestorePath
+      zcodeSnapshotRestorePathChecked:
+      ${GetParent} "$ZCodeCleanupSource\$R1" $R4
+      CreateDirectory "$R4"
+      System::Call 'kernel32::CopyFileW(w "$ZCodeCleanupBackup\$R1", w "$ZCodeCleanupSource\$R1", i 0) i.R3 ?e'
+      Pop $R4
     zcodeSnapshotCopyResult:
       ; System 的 ?e 在 CopyFileW 返回时保存 Win32 错误，避免插件后续调用覆盖 GetLastError。
       StrCmp $R3 "0" 0 zcodeSnapshotNext
       !insertmacro ZCodeReportInstallerStage "cleanup-$ZCodeCleanupMode-file-failed path=$R1 win32-error=$R4"
       StrCpy $ZCodeCleanupFailed "1"
-      StrCmp $ZCodeCleanupMode "restore" zcodeSnapshotNext
+      StrCmp $ZCodeCleanupMode "backup" 0 zcodeSnapshotNext
     zcodeSnapshotClose:
       FileClose $R0
-      StrCmp $ZCodeCleanupMode "restore" zcodeSnapshotRestoreManifest
+      StrCmp $ZCodeCleanupMode "backup" 0 zcodeSnapshotRestoreManifest
       FileClose $R5
       StrCpy $R5 ""
       StrCmp $ZCodeCleanupFailed "1" zcodeSnapshotDone
@@ -483,7 +623,15 @@
 
   !macro customOldUninstallPrepare
     StrCpy $ZCodeCleanupSource "$installationDir"
-    !insertmacro ZCodeStopPreviousInstallProcesses
+    !insertmacro ZCodeStageInstallHelper
+    StrCpy $R5 "0"
+    !insertmacro ZCodeProbeInstallPath $installationDir
+    ${If} $R5 != "0"
+      !insertmacro ZCodeReportInstallerStage "previous-app-reappeared"
+      !insertmacro ZCodeCleanupErrorMessage "旧版 ZCodium 仍在运行，安装已停止。" "The previous ZCodium is still running. Setup stopped."
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
     StrCpy $ZCodeCleanupMode "backup"
     Call ZCodeCleanupSnapshot
     ${If} $ZCodeCleanupFailed == "1"
@@ -534,6 +682,14 @@
       ${EndIf}
     ${EndIf}
     StrCmp $ZCodeCleanupBackup "" zcodeFinishOldUninstallDone
+    ; 修复原因：旧卸载成功不代表新版复制完整；同目录快照保留到落盘验证通过。
+    StrCmp $R0 "0" 0 zcodeFinishOldUninstallDeleteBackup
+    StrCmp $ZCodeCleanupSource $INSTDIR 0 zcodeFinishOldUninstallDeleteBackup
+    StrCmp $ZCodeRetainedBackup "" 0 zcodeFinishOldUninstallDeleteBackup
+    StrCpy $ZCodeRetainedBackup $ZCodeCleanupBackup
+    StrCpy $ZCodeCleanupBackup ""
+    Goto zcodeFinishOldUninstallDone
+    zcodeFinishOldUninstallDeleteBackup:
     ClearErrors
     RMDir /r "$ZCodeCleanupBackup"
     IfErrors zcodeFinishOldUninstallBackupDeleteFailed

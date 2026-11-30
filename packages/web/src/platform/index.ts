@@ -1,4 +1,5 @@
 import {
+  getFeedbackUrlFromConfig,
   mobilePluginDiscoveryTelemetrySchema,
   resolveLocaleFromLanguageTag,
   toZhOrEnLocale,
@@ -8,14 +9,11 @@ import {
   type WebRemoteControlStatus,
 } from "@zcode/shared";
 import { playTaskNotificationSound } from "@zcode/ui";
-import { resolveWebCommunityUrl, resolveWebHelpConfig } from "#src/communityUrl.js";
+import { resolveWebCommunityUrl } from "#src/communityUrl.js";
+import localDefaultAppConfig from "../../../../config/default.json" with { type: "json" };
 import type { WebRemoteControlPlatformProxy } from "#src/platform/contract.js";
 import { saveBrowserFile } from "#src/platform/saveBrowserFile.js";
 export type { WebRemoteControlPlatformProxy } from "#src/platform/contract.js";
-
-async function resolveFeedbackUrl(): Promise<string | undefined> {
-  return (await resolveWebHelpConfig()).feedback_url;
-}
 
 export function createWebPlatform(options?: {
   externalWebRemoteControlProxy?: WebRemoteControlPlatformProxy;
@@ -116,7 +114,8 @@ export function createWebPlatform(options?: {
       window.open(url, "_blank", "noopener,noreferrer");
     },
     openFeedback: async () => {
-      const feedbackUrl = await resolveFeedbackUrl();
+      // 不等待远端配置，保留点击手势，避免浏览器拦截新标签。
+      const feedbackUrl = getFeedbackUrlFromConfig(localDefaultAppConfig);
       if (!feedbackUrl) {
         return;
       }

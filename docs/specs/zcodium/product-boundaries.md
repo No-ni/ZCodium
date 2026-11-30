@@ -4,7 +4,7 @@
 
 | 定制 | 与官方的差异 | 细节 |
 | --- | --- | --- |
-| 品牌与桌面安装 | 使用 ZCodium 自有 Logo（空白会话使用珊瑚单色轮廓）、名称和帮助链接；正式、Preview、开发身份隔离。不改第三方标识与协议字段。仅产 Windows x64 exe、macOS Apple Silicon（arm64）dmg，不捆绑 Linux 安装包或远端运行资源。 | [桌面身份定义](../../../packages/desktop/scripts/desktop-product-identity.mjs)、[发行手册](upstream-and-release.md) |
+| 品牌与桌面安装 | 使用 ZCodium 自有 Logo（空白会话使用珊瑚单色轮廓）、名称和帮助链接；桌面「关于」显示维护者 GitHub 主页链接；「问题上报」和「给产品提需求」只打开本仓库的 GitHub Issues 列表；正式、Preview、开发身份隔离。不改第三方标识与协议字段。仅产 Windows x64 exe、macOS Apple Silicon（arm64）dmg，不捆绑 Linux 安装包或远端运行资源。Windows 和 macOS 覆盖安装均在安装器内确认强退并校验落盘程序；正式 DMG 内提供独立可双击的安装器。 | [桌面身份定义](../../../packages/desktop/scripts/desktop-product-identity.mjs)、[帮助菜单](../../ui/workspace-header-help-menu.md)、[发行手册](upstream-and-release.md) |
 | 自有版本与发行 | 应用版本独立于上游基线，正式桌面在本仓 GitHub Actions 按明确授权手动构建；Repo 推送、tag 和 PR 不触发打包，工作流不自动发布；不要求发行者签名证书或 Apple 公证。 | [发行手册](upstream-and-release.md#zcodium-版本号) |
 | 数据根与旧数据 | 默认业务数据写入 `.zcodium`，不回落到官方目录。不自动迁移旧会话、配置、凭据或 Bot 绑定；保留项目级 `.zcode` 发现兼容；指向本机数据的说明和工具文案跟随自有根。Windows 旧卸载器保护同时识别当前和旧品牌的数据目录。覆盖安装前由用户另行决定如何接续真实数据。 | [网络与数据根](network-and-storage.md) |
 | 隐私与官方云 | 不装配官方遥测、崩溃采集或后台采样、埋点，不自动上传数据。保留安全本地日志；OTLP 仅在显式启用并配置自建接收端时导出。不依赖官方账号、OAuth、公告、套餐额度、分享上传、MCP 凭证、同步、客户端配置、官方中继或更新源。用户配置的 Provider、Bot 和普通 MCP OAuth 不受此限制。 | [网络与数据根](network-and-storage.md) |

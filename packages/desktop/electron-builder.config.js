@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { HELPER_APP_NAME } from "@zcode/zcode-cua/broker/helperConstants";
 import { runCommand, runCommandAndReadStdout } from "../../scripts/spawn-command.mjs";
 import { loadBuiltinProviderConfig } from "../../scripts/builtin-provider-config.mjs";
+import { macInstallerName, stageMacInstaller } from "../../scripts/zcodium/macos-installer.mjs";
 import { noticesFileName, stageElectronNotices } from "../../scripts/third-party-notices.mjs";
 import { resolveNativeSearchReleasePlan } from "../../scripts/native-search-tools-config.mjs";
 import { getBuildMetadata } from "./scripts/build-metadata.mjs";
@@ -46,6 +47,7 @@ import {
 } from "./scripts/desktop-native-package-policy.mjs";
 import { replaceAppAsarFromStaging } from "./scripts/app-asar-repack.mjs";
 import {
+  patchNsisExtractFile,
   patchNsisInstallSectionFile,
   patchNsisInstallUtilFile,
   restoreNsisInstallSectionFileSync,
@@ -87,6 +89,9 @@ const runtimeModuleLookupRoots = [
   resolve(workspaceRoot, "node_modules", ".pnpm", "node_modules"),
 ];
 const desktopDistDir = process.env.ZCODE_DESKTOP_DIST_DIR || "dist";
+const useMacInstallerDmg = targetPlatform.os === "darwin" && targetPlatform.arch === "arm64" &&
+  process.env.ZCODIUM_GITHUB_MANUAL_RELEASE === "1" && desktopProductIdentity.flavor === "production";
+const macInstallerPath = resolve(desktopPackageRoot, desktopDistDir, macInstallerName);
 const bundledCuaHelperSource = resolve(
   desktopPackageRoot,
   "bundled-cua-helper",
@@ -722,6 +727,13 @@ export default {
         });
       });
     }
+    const extractPath = resolve(dirname(installUtilPath), "extractAppPackage.nsh");
+    const extractPatch = await patchNsisExtractFile(extractPath);
+    if (extractPatch.changed) {
+      process.once("exit", () => restoreNsisInstallSectionFileSync({
+        filePath: extractPath, originalSource: extractPatch.originalSource,
+      }));
+    }
     nsisInstallSectionPatched = true;
   },
   afterExtract: async (context) => {
@@ -803,6 +815,13 @@ export default {
     }
   },
   afterSign: async (context) => {
+    if (context.electronPlatformName === "darwin" && useMacInstallerDmg) {
+      await runTimedAsync("afterSign:stageMacInstaller", () => stageMacInstaller({
+        appPath: resolve(context.appOutDir, `${context.packager.appInfo.productFilename}.app`),
+        destination: macInstallerPath,
+        iconPath: resolve(desktopPackageRoot, "build", "icon_installer.icns"),
+      }));
+    }
     if (context.electronPlatformName === "win32") {
       assertSignedWindowsHelper(context, "tools/runtime-host/zcode-runtime-host.exe");
       assertSignedWindowsHelper(context, "tools/runtime-host/zcode-installer-process-helper.exe");
@@ -1027,19 +1046,19 @@ export default {
     // 丢失 Electron Framework 主二进制，安装后启动直接报 DYLD Library missing。
     // 显式放大 DMG 容量，避免拷贝截断导致的“Framework 目录存在但核心文件缺失”。
     size: "3200m",
-    // 使用自定义安装背景图。
-    background: "build/dmg_background.png",
+    // 非发行镜像仍使用拖拽背景；正式镜像只居中展示双击入口。
+    ...(useMacInstallerDmg
+      ? { backgroundColor: "#f8f8f8", window: { width: 480, height: 300 } }
+      : { background: "build/dmg_background.png" }),
     // 安装盘图标统一使用安装专用素材，避免复用应用图标导致安装识别度不足。
     icon: "build/icon_installer.icns",
-    contents: [
-      // dmg-builder@1.2.5 的 dmgbuild 会对每个 type:"file" 条目执行 ditto <path>，
-      // path 被当作真实源文件解析。.background.tiff / .VolumeIcon.icns 是 dmgbuild
-      // 在镜像内自行生成的隐藏文件，不是源文件；把它们列进 contents 在旧 dmgbuild
-      // 上被容忍，在新 dmgbuild 上直接 ditto 报 "Cannot get the real path"（2026-10-23
-      // CI x64 DMG 实况）。隐藏文件坐标交给 dmgbuild 默认摆放，不再显式列举。
-      { x: 130, y: 220 },
-      { x: 410, y: 220, type: "link", path: "/Applications" },
-    ],
+    contents: useMacInstallerDmg
+      // 内嵌负载使安装器不依赖挂载路径；正式镜像没有绕开验证的拖拽入口。
+      ? [{ x: 240, y: 140, path: macInstallerPath, type: "file" }]
+      : [
+          { x: 130, y: 220 },
+          { x: 410, y: 220, type: "link", path: "/Applications" },
+        ],
   },
   nsis: {
     oneClick: false,

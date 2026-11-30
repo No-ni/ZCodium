@@ -14,6 +14,7 @@
 
 | 要保留的定制 | 合并后重点核对 | 验收与模拟入口 |
 | --- | --- | --- |
+| [桌面品牌](product-boundaries.md) | 「关于」原生窗口图标和 HTML 内图标共用已登记的本地应用 PNG；校验实际图像，不能只看标题或系统图标；两项反馈菜单都打开自家仓库的 Issues 列表，不回退到旧表单。 | `ZC4-UI-01` · [帮助菜单](../../../packages/desktop/test/e2e/feedback/help/help-menu-about.test.ts)、[隔离 Electron 图标检查](../../../scripts/test/zcodium-about-icon-smoke.test.mjs) |
 | [渠道请求压缩](provider-and-settings.md#渠道请求压缩) | 渠道设置、保存和 Host 快照是否仍通到传输层；同时核对站点自动识别、显式覆盖与降级后的实际编码。 | `ZC4-COMPRESS-01` · [压缩和实际出站记录模拟](../../../apps/zcode-cli/packages/adapters/tests/request-recording.test.ts) |
 | [缓存与 Responses 续接](provider-and-settings.md#缓存与-responses-续接) | 从模型绑定到最终请求体核对协议原生字段，确认续接开关只按协议显示、任何模板缺省关闭且保留显式选择；分别回放有效 ID、缺失 ID、HTTP／SSE 拒绝及已有输出后不重放。 | `ZC4-RESPONSES-01` · [Responses 出站模拟](../../../apps/zcode-cli/packages/adapters/tests/openai-responses-encrypted-reasoning-wire.test.ts)、[Chat／Messages 缓存标记模拟](../../../apps/zcode-cli/packages/adapters/tests/request-recording.test.ts) |
 | [模型生成只走流式](provider-and-settings.md#模型生成请求只走流式) | 检查生成请求的实际出站标记、语义召回的原生 schema、断流和拒绝时不发非流式补包；主轮与后台辅助结果保持原投影。 | `ZC4-STREAM-01` · [出站模拟](../../../apps/zcode-cli/packages/adapters/tests/model-execution.test.ts)、[压缩流式回归](../../../apps/zcode-cli/packages/core/tests/compact-summary-model-request.test.ts) |
@@ -59,6 +60,15 @@ corepack pnpm --dir apps/zcode-cli exec vitest run packages/adapters/tests/respo
 6. 按[预装工具发包检查](acceptance.md#预装工具发包检查)和目标平台验收确认候选包；校验或来源证明不能替代验收。首次的两版真实升级/现网链路由维护者后续单独确认，不作为本次流程设计的已验证项。获准覆盖安装时不自动备份、迁移或清理用户数据。
 
 macOS 的本地签名诊断工具默认检查 `/Applications/ZCodium.app` 与 `~/.zcodium/computer-use` 下的独立 Helper；可显式指定路径。Helper bundle 仍用其组件名 `ZCode Computer Use.app`。诊断不安装或迁移数据。
+
+## 桌面覆盖安装
+
+GitHub 更新器仍只校验、下载和定位；用户手动打开 Windows EXE 或 macOS DMG 中的「安装 ZCodium」。不变更应用身份、签名／公证策略，不写入或清理用户数据。安装权由对应平台安装器独立持有，不能由下载状态推断安装成功。
+
+> 用户打开安装器 → 检查目标 → 确认退出 → 替换程序 → 验证落盘 → 完成／失败恢复
+
+- Windows 沿用上游 NSIS 流程：检查本次安装目录及要替换的注册安装的旧进程；发现占用仅提示「强制退出并继续 / 取消安装」，静默占用则返回失败。强退限定目标路径，确认退出后才清理旧版。每次复制（含重试）前复查目标进程，不沿用强退授权处理后来启动的实例。禁止无视复制错误直接解包；用解包暂存的同一批文件比对落盘 EXE 与 app.asar，通过后才登记、改快捷方式或启动。旧托管程序的完整备份在验证结束前保留；恢复前也必须确认目标已退出，否则保留备份、不写目标、不启动混装程序。
+- macOS 正式 arm64 DMG 由同一上游打包入口生成，包含一个独立的 AppKit 安装器及随包负载，不提供直接拖拽主程序的第二条路径。只接受无歧义的既有标准安装位置，首次安装到 /Applications；权限不足、不明副本或退出不成功则停止，不自动提权或另装副本。新包同卷暂存并验证；旧版仍运行时仅在用户确认后强退，再整包替换并验证。失败时还原旧包，不能还原时保留旧包供人工恢复。保留系统隔离与安全提示。发行工作流只读挂载实际 DMG，验证安装器、内嵌负载及与同次构建产物的一致性；挂载命令失败时也检查是否已挂载，未确认卸载前不递归清理挂载目录；不以包体校验代替真实覆盖验收。
 
 ## GitHub 应用内更新资产
 
