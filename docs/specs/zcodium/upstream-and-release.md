@@ -39,10 +39,24 @@ corepack pnpm --dir apps/zcode-cli exec vitest run packages/adapters/tests/respo
 - 根 `package.json` 持有应用版本；同步现有 npm 锁文件的根版本。正式 tag 固定为 `vX.Y.Z`，必须和应用、安装包及更新清单同号。新正式版严格高于已经发布的正式版，已公开的版本和附件不复用或替换。
 - Desktop / Source Server 最低兼容版本不是发行编号：本次显式保留原门槛 `4.0.0`，不把升号当协议升级，也不据此声称做过跨版本真机兼容验证。
 
+## 推送前本地构建预检
+
+发行候选先在获准工作树里验证，后推送和手动运行 GitHub 构建。先核对 `mise.toml` 的 Node/pnpm、冻结依赖、受影响类型/Lint/架构检查及实际 runner 的工具链；普通推送门禁和源码模拟不能替代原生打包预检。
+
+- Windows x64：使用与 `windows-2022` 对齐的 CMake、VS 2022/v143 和 Windows SDK，运行 `pwsh -NoProfile -File ./scripts/zcodium/test-windows-installer-preflight.ps1`。与 GitHub 使用同一入口。独立测试进程移除自己的 `SeDebugPrivilege` 后才运行原生夹具，以真实 `ERROR_ACCESS_DENIED` 验证权限失败，而不是依赖管理员/runner 的默认令牌或跳过该用例；不改安装器权限或宿主设置。
+- macOS arm64：在 Apple Silicon 上核对 macOS 15、选中的 Xcode/SDK 和 `xcrun swift --version`，用正式产物相同的 Swift 语言版本和目标跑源码类型检查，再跑现有 [DMG 校验模拟](acceptance.md#zc4-install-0102-隔离模拟)。二者都不能替代真实 DMG 检查。以下命令在工作树根执行，先确认 `.tmp` 不是软链接：
+
+  ```bash
+  mkdir -p .tmp/swift-installer-preflight
+  xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-macos12.0 \
+    -module-cache-path "$PWD/.tmp/swift-installer-preflight" scripts/zcodium/macos-installer.swift
+  ```
+- 已明确获准本机打包时，两平台沿用下方 GitHub 同一 `prepare:desktop-runtime` → `build:no-runtime-assets` → `bundle -- --os <win|mac> --arch <x64|arm64> --skip-prepare --skip-build` 入口，按目标平台验收实际产物；Apple Silicon 复用工作流的真实 DMG 校验。只向工作树内的隔离目录写入构建和测试数据，不安装到日常系统。缺目标宿主、工具链或本机打包授权时标明未完成，先补齐条件，不用线上重跑代替。线上基础设施故障也不等同于本地验证失败或通过。
+
 ## GitHub 手动构建
 
 ```text
-维护者明确授权构建 → 自家受保护默认分支 + 预期版本 / 完整提交 SHA → 手动运行
+本地同环境预检 → 维护者明确授权构建 → 自家受保护默认分支 + 预期版本 / 完整提交 SHA → 手动运行
      → 静态工程门禁 → GitHub Windows / macOS runner 构建 → 核对最终文件并生成摘要
      → 为最终资产生成 GitHub 来源证明 → 等维护者核对、打 tag 并发布 Release
 ```

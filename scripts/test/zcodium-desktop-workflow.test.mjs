@@ -58,7 +58,21 @@ test("packaging reuses upstream commands on the approved targets without certifi
     }
   }
   const names = jobs.package.steps.map((step) => step.name ?? step.uses);
-  assert(names.indexOf("Check the upstream Windows native toolchain") < names.indexOf("Prepare and compile only the desktop release"));
+  const windowsPreflight = jobs.package.steps.findIndex(
+    (step) => step.name === "Verify Windows installer process and file guards",
+  );
+  const prepareDesktop = names.indexOf("Prepare and compile only the desktop release");
+  assert(windowsPreflight >= 0 && windowsPreflight < prepareDesktop);
+  assert.equal(jobs.package.steps[windowsPreflight].if, "matrix.platform == 'win'");
+  assert.equal(
+    jobs.package.steps[windowsPreflight].run,
+    "pwsh -NoProfile -File ./scripts/zcodium/test-windows-installer-preflight.ps1",
+  );
+  const preflight = await read("scripts/zcodium/test-windows-installer-preflight.ps1");
+  const toolchain = preflight.indexOf("check-windows-build-tools.ps1");
+  const restrictToken = preflight.indexOf("::RemoveDebugPrivilege()");
+  const nativeTests = preflight.indexOf("node --test scripts/test/installer-process-helper.test.mjs");
+  assert(toolchain >= 0 && toolchain < restrictToken && restrictToken < nativeTests);
   assert(names.indexOf("Package Windows EXE") < names.findIndex((name) => name?.startsWith("Collect")));
   assert(names.indexOf("Package Apple Silicon DMG") < names.findIndex((name) => name?.startsWith("Collect")));
   assert.doesNotMatch(await read(".github/workflows/desktop.yml"), /notarytool|stapler|REQUIRE_RELEASE_SIGNING|CSC_LINK/u);

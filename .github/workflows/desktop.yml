@@ -119,19 +119,10 @@ jobs:
         with:
           node-version: ${{ needs.prepare.outputs.node_version }}
           pnpm-version: ${{ needs.prepare.outputs.pnpm_version }}
-      - name: Check the upstream Windows native toolchain
-        if: matrix.platform == 'win'
-        shell: pwsh
-        run: ./scripts/zcodium/check-windows-build-tools.ps1 -Architecture x64
       - name: Verify Windows installer process and file guards
         if: matrix.platform == 'win'
         shell: pwsh
-        run: |
-          $scratch = Join-Path $env:GITHUB_WORKSPACE '.installer-guard-tests'
-          New-Item -ItemType Directory -Path $scratch | Out-Null
-          $env:TEMP = $scratch
-          $env:TMP = $scratch
-          node --test scripts/test/installer-process-helper.test.mjs
+        run: pwsh -NoProfile -File ./scripts/zcodium/test-windows-installer-preflight.ps1
       - name: Check the Apple Silicon native toolchain
         if: matrix.platform == 'mac'
         shell: bash
