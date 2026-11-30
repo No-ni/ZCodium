@@ -14,7 +14,25 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
-import { macInstallerName, verifyMacInstallerImage } from "../zcodium/macos-installer.mjs";
+import { macInstallerName, swiftDiagnostic, verifyMacInstallerImage } from "../zcodium/macos-installer.mjs";
+
+test("Swift diagnostic preserves the compiler error, not the runner path or source excerpt", () => {
+  const stderr = [
+    "/Users/runner/work/private checkout/macos-installer.swift:174:15: error: cannot find 'fixture' in scope",
+    '    let token = "synthetic-secret-in-source-excerpt"',
+    "xcrun: error: invalid SDK /Applications/Xcode.app/Contents/Developer",
+    "note: see https://example.test/internal?credential=synthetic-secret",
+    "fatal error: failed to open '/Users/runner/private profile/test'",
+  ].join("\n");
+  assert.equal(swiftDiagnostic(stderr), [
+    "macos-installer.swift:174:15: error: cannot find 'fixture' in scope",
+    "error: invalid SDK <path>",
+    "note: see <path>",
+    "fatal error: failed to open '<path>'",
+  ].join("\n"));
+  assert.equal(swiftDiagnostic(), "");
+  assert.equal(swiftDiagnostic(Array(20).fill("error: " + "x".repeat(300)).join("\n")).split("\n").length, 8);
+});
 
 const workspace = resolve(import.meta.dirname, "../..");
 const keyFiles = [

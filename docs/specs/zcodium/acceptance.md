@@ -43,7 +43,7 @@ Windows 工作树已有 Electron 二进制时，在隔离临时目录环境下�
 
 ## ZC4-INSTALL-01/02 隔离模拟
 
-- Windows：准备本机已有的锁定版本 NSIS 编译器与 Unicode 插件目录，以及可用的 7-Zip 和 C# 夹具编译器。把它们的绝对位置分别设为 `NSIS_SIM_MAKENSIS`、`NSIS_SIM_PLUGINS`、`NSIS_SIM_7Z`、`NSIS_SIM_CSC`，再运行 `node --test scripts/test/zcodium-nsis-installer-simulation.test.mjs`。缺工具时跳过，不视为通过；不会运行产品安装器或写安装注册表。使用真实 NSIS 复制流程与真实文件锁；进程检测、授权和旧卸载器用替身。
+- Windows：准备本机已有的锁定版本 NSIS 编译器与 Unicode 插件目录，以及可用的 7-Zip 和 C# 夹具编译器。把它们的绝对位置分别设为 `NSIS_SIM_MAKENSIS`、`NSIS_SIM_PLUGINS`、`NSIS_SIM_7Z`、`NSIS_SIM_CSC`，再运行 `node --test scripts/test/zcodium-nsis-installer-simulation.test.mjs`。缺工具时跳过，不视为通过；不会运行产品安装器或写安装注册表。额外用锁定版 `makensis /WX` 编译上游进程检查 include 的安装和卸载分支；使用真实 NSIS 复制流程与真实文件锁，进程检测、授权和旧卸载器用替身。
 - macOS：运行 `node --test scripts/test/zcodium-macos-installer-simulation.test.mjs`。用替身模拟挂载、签名、架构和提取，仍执行生产校验代码的文件读取、摘要和清理逻辑；不运行 AppKit 安装器，不证明真机 DMG 或 Gatekeeper 行为。
 - 两份夹具仅在工作树的 `.tmp` 内创建数据。结果不能代替表中的真实覆盖验收。
 

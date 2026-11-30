@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { promisify } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import { execFile } from "node:child_process";
 
 const exec = promisify(execFile);
@@ -28,12 +28,72 @@ const keyFiles = [
   "Contents/Frameworks/Electron Framework.framework/Electron Framework",
 ];
 
+export function swiftDiagnostic(stderr) {
+  if (typeof stderr !== "string") return "";
+  // 只保留编译诊断首行，丢弃代码片段、调用命令及机器路径。
+  return stripVTControlCharacters(stderr)
+    .split(/\r?\n/u)
+    .flatMap((line) => {
+      const match = line.match(
+        /^(?:(?:.*[\\/])?(macos-installer\.swift):(\d+):(\d+):\s*|(?:swiftc|xcrun):\s*)?(error|fatal error|warning|note):\s*(.+)$/u,
+      );
+      if (!match) return [];
+      const [, file, row, column, level, message] = match;
+      const safe = message
+        .replace(/(['"])(?:[a-z][a-z0-9+.-]*:\/\/|[a-z]:[\\/]|\/)[^\r\n'"]*\1/giu, "$1<path>$1")
+        .replace(/(?:[a-z][a-z0-9+.-]*:\/\/|[a-z]:[\\/]|\/)[^\s'"`<>]+/giu, "<path>")
+        .replace(/\p{Cc}/gu, " ")
+        .slice(0, 220);
+      return [`${file ? `${file}:${row}:${column}: ` : ""}${level}: ${safe}`];
+    })
+    .slice(0, 8)
+    .join("\n");
+}
+
 async function command(tool, args) {
   try {
     return (await exec(tool, args, { encoding: "utf8" })).stdout.trim();
-  } catch {
+  } catch (error) {
+    if (tool === "/usr/bin/xcrun" && args[0] === "swiftc") {
+      const detail = swiftDiagnostic(error.stderr);
+      const status = Number.isInteger(error.code) ? ` (exit ${error.code})` : "";
+      throw new Error(`macOS installer Swift compilation failed${status}${detail ? `:\n${detail}` : ""}`);
+    }
     throw new Error(`macOS installer check failed: ${tool.split("/").pop()}`);
   }
+}
+
+async function compileMacInstaller(directory, output) {
+  await command("/usr/bin/xcrun", [
+    "swiftc",
+    "-parse-as-library",
+    "-swift-version",
+    "5",
+    "-target",
+    "arm64-apple-macos12.0",
+    "-O",
+    "-module-cache-path",
+    join(directory, "swift-cache"),
+    resolve(import.meta.dirname, "macos-installer.swift"),
+    "-o",
+    output,
+  ]);
+}
+
+async function preflightCompile() {
+  if (process.platform !== "darwin" || process.arch !== "arm64")
+    throw new Error("macOS installer preflight requires Apple Silicon and Xcode");
+  const root = await realpath(resolve(import.meta.dirname, "../.."));
+  const scratch = join(root, ".tmp");
+  await mkdir(scratch, { recursive: true });
+  if ((await realpath(scratch)) !== scratch) throw new Error("linked preflight directory");
+  const stage = await mkdtemp(join(scratch, "swift-installer-preflight-"));
+  try {
+    await compileMacInstaller(stage, join(stage, executableName));
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+  console.log("macOS arm64 installer compiled and linked");
 }
 
 async function requireWorkspaceOutput(path) {
@@ -123,19 +183,7 @@ export async function stageMacInstaller({ appPath, destination, iconPath }) {
       join(localization, "InfoPlist.strings"),
       'CFBundleDisplayName = "安装 ZCodium";\n',
     );
-    await command("/usr/bin/xcrun", [
-      "swiftc",
-      "-swift-version",
-      "5",
-      "-target",
-      "arm64-apple-macos12.0",
-      "-O",
-      "-module-cache-path",
-      join(stage, "swift-cache"),
-      resolve(import.meta.dirname, "macos-installer.swift"),
-      "-o",
-      binary,
-    ]);
+    await compileMacInstaller(stage, binary);
     await command("/usr/bin/codesign", ["--sign", "-", app]);
     await verifyCode(app, `Contents/MacOS/${executableName}`);
     // 这是 dist 内的固定输入，不覆盖 checkout 内的源码和已有真实应用目录。
@@ -226,7 +274,9 @@ export async function verifyMacInstallerImage(
   if (verificationError) throw verificationError;
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === "--preflight-compile") {
+  await preflightCompile();
+} else if (import.meta.main) {
   const [dmg, original] = process.argv.slice(2);
   if (process.platform !== "darwin" || !dmg || !original)
     throw new Error("expected macOS DMG and built application");

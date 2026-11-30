@@ -420,3 +420,9 @@
 - Actions `46449528344`（`95031f3cf`）的授权、源码及 Windows 工具链检查通过。Windows 原生程序已编译，打包前的权限夹具却在预期 `ERROR_ACCESS_DENIED` 时得到成功；另外三个日志故障组合因此未命中预期失败分支。macOS 任务被取消，API 没有返回已完成步骤，也没有可用日志；不能判定 DMG 已通过或确认取消原因。没有发布 Release。
 - 本机的隔离 Win32 探针用真实进程 DACL 复现：启用调试权限时两种限制均错误地得到终止／查询 `0/0`；经新测试令牌代码处理后，PowerShell → Node → 探针子进程分别得到 `5/0`、`5/5`，宿主令牌未变。CI 使用与本机相同的预检脚本；仅测试进程移除 `SeDebugPrivilege`，不跳过原生用例，也不改产品权限、编译器、锁文件或 runner。
 - 工作流、更新、三方声明及 DMG 校验模拟共 33 项通过；根类型检查、Lint（0 错误）、变更架构与文档检查通过。当前 Windows 宿主缺 CMake、VS 2022/v143 与受要求的 SDK 环境，原生预检在工具链检查阶段按预期停止；没有 Apple Silicon/Xcode 可执行 Swift 类型检查或验证 DMG。新规见[推送前本地构建预检](upstream-and-release.md#推送前本地构建预检)。当前修复只留在本地，未打包、推送或重跑。
+
+## 2026-12-01 4.1.4 桌面封装失败复盘
+
+- Actions `46467621394`（`2d7fcd2e1`）通过授权、源码检查、Windows 原生权限预检及两端应用编译；随后 Windows `makensis -WX` 因不再引用的安装侧 `_GetProcessInfo` 触发 6010，macOS 失败于 `afterSign` 的 `xcrun swiftc`。该次 Swift stderr 未外传，不能从现有日志断定具体编译错误；记录的环境为 Xcode 16.4 / Apple Swift 6.1.2。
+- Windows 使用 electron-builder 的安装侧扩展点，不编入旧进程检查，保留 `-WX`，卸载侧仍走上游。锁定 `makensis /WX` 在本机先复现 6010，再验证修复后的安装和卸载模板分支；十项既有隔离安装模拟、五项模板工程测试通过。未运行正式 EXE 封装。
+- macOS 将同一 Swift 编译及链接入口复用于封装前预检，不改 Xcode 或目标架构；显式主线程入口，失败只保留有界、脱敏的 Swift 诊断首行。工作流、DMG 模拟、GitHub 更新、三方声明、关于 Electron 案例共 38 项通过。根类型检查、Lint（0 错误）、变更架构和文档检查通过。本机不是 Apple Silicon，预检按设计拒绝启动，Swift 原生编译与实际 DMG 封装仍待目标宿主验证。没有提交、推送、触发构建或发布。

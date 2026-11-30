@@ -181,6 +181,9 @@ test("official DMG builds only the installer entry and verifies the mounted deli
   const config = await read("packages/desktop/electron-builder.config.js");
   assert.match(config, /contents: useMacInstallerDmg[\s\S]*?path: macInstallerPath/u);
   const { jobs } = await workflow();
+  const macPreflight = jobs.package.steps.findIndex((item) => item.name === "Check the Apple Silicon native toolchain");
+  assert(macPreflight >= 0 && macPreflight < jobs.package.steps.findIndex((item) => item.name === "Prepare and compile only the desktop release"));
+  assert.match(jobs.package.steps[macPreflight].run, /macos-installer\.mjs --preflight-compile/u);
   const step = jobs.package.steps.find((item) => item.name === "Package Apple Silicon DMG");
   assert.match(step.run, /node scripts\/zcodium\/macos-installer\.mjs .*\.dmg/u);
   const installer = await read("scripts/zcodium/macos-installer.mjs");

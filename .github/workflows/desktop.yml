@@ -130,6 +130,7 @@ jobs:
           test "$(uname -m)" = arm64
           xcode-select -p
           xcrun swift --version
+          node scripts/zcodium/macos-installer.mjs --preflight-compile
       - name: Prepare and compile only the desktop release
         shell: bash
         run: |

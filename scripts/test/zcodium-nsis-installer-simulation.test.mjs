@@ -139,6 +139,34 @@ test(
     const env = { ...process.env, TEMP: work, TMP: work, TMPDIR: work };
     const runTool = (exe, args, cwd = work) =>
       execFileSync(exe, args, { cwd, env, windowsHide: true, encoding: "utf8" });
+    await t.test("locked makensis /WX rejects the old install template but compiles both fixed branches", async () => {
+      const installer = await readFile(join(root, "packages/desktop/build/installer.nsh"), "utf8");
+      const hook = installer.match(/^!ifndef BUILD_UNINSTALLER\r?\n(?:.*\r?\n)*?^!endif\s*$/mu);
+      assert(hook?.[0].includes("!macro customCheckAppRunning"));
+      const include = join(root, "node_modules/app-builder-lib/templates/nsis/include");
+      const entry = join(work, "process-hook-check.nsi");
+      const out = join(work, "process-hook-check.exe");
+      const compile = async (header, section) => {
+        await writeFile(entry, [
+          "Unicode true", 'Name "ZCodium template check"', `OutFile "${out}"`,
+          "RequestExecutionLevel user", `!addincludedir "${include}"`, header,
+          '!include "allowOnlyOneInstallerInstance.nsh"', section,
+        ].join("\n"));
+        return spawnSync(env.NSIS_SIM_MAKENSIS, ["/WX", "/V3", "/INPUTCHARSET", "UTF8", entry],
+          { cwd: work, env, windowsHide: true, encoding: "utf8" });
+      };
+      const install = 'Section\nDetailPrint "fixture"\nSectionEnd';
+      const before = await compile("", install);
+      assert.notEqual(before.status, 0);
+      assert.match(before.stdout + before.stderr, /warning 6010: install function "_GetProcessInfo"/u);
+      const after = await compile(hook[0], install);
+      assert.equal(after.status, 0, after.stdout + after.stderr);
+      const uninstall = await compile(`!define BUILD_UNINSTALLER\n${hook[0]}`, [
+        "Section", 'WriteUninstaller "$TEMP\\unused-fixture.exe"', "SectionEnd",
+        'Section "Uninstall"', "${GetProcessInfo} 0 $pid $1 $2 $3 $4", "SectionEnd",
+      ].join("\n"));
+      assert.equal(uninstall.status, 0, uninstall.stdout + uninstall.stderr);
+    });
     const helperPath = join(work, "fixture-helper.exe");
     const helperSource = join(work, "fixture-helper.cs");
     await writeFile(helperSource, helper);

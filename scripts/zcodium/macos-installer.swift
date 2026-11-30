@@ -258,4 +258,8 @@ private func start() {
     app.run()
 }
 
-start()
+// 明确由 AppKit 主执行器启动，不依赖编译器对脚本顶层代码的隔离推断。
+@main
+private enum InstallerMain {
+    @MainActor static func main() { start() }
+}

@@ -1,6 +1,14 @@
 !include nsDialogs.nsh
 !include FileFunc.nsh
 
+!ifndef BUILD_UNINSTALLER
+  ; electron-builder 用这个宏控制是否编入旧 GetProcessInfo。实际安装检查只走
+  ; installSection.nsh 中的原生预检，避免 -WX 因未引用函数失败；卸载编译不改。
+  !macro customCheckAppRunning
+    !error "Installer must use customInstallProcessPreflight, not CHECK_APP_RUNNING"
+  !macroend
+!endif
+
 !ifndef ZCODE_INSTALLER_DEFAULT_LOG_PATH
   !define ZCODE_INSTALLER_DEFAULT_LOG_PATH "$TEMP\ZCode-installer.log"
 !endif
