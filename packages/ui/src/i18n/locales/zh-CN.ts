@@ -2693,7 +2693,7 @@ const zhCN: Record<string, string> = {
   "updateDialog.releaseNotesExpand": "查看",
   "updateDialog.releaseNotesCollapse": "收起",
   "updateDialog.githubReadyTooltip": "v{version} 已下载，点击查看",
-  "updateDialog.openDiskImage": "打开安装镜像",
+  "updateDialog.revealDownloadedFile": "显示已下载文件",
   "updateDialog.openReleasePage": "打开 GitHub 发布页",
   "updateDialog.githubAssetUnavailable": "此版本没有可用于当前设备的应用内更新包。",
   "updateDialog.githubActionFailed": "更新未能完成，请重试。",

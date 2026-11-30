@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
 import { isLocalInstructionPath } from "../local-agent-instructions.mjs";
 import {
   assetLayout,
   parseReleaseToolchain,
+  readTrackedLocalInstructionPaths,
   validateReleaseOrder,
   validateReleaseRequest,
 } from "../zcodium/desktop-release.mjs";
@@ -33,34 +37,42 @@ test("release workflow is owner-dispatched only and publishes no GitHub Release"
   assert.match(bundle, /"--publish",\s*"never"/u);
 });
 
-test("packaging follows source checks, is Windows/macOS only, and secrets are limited to signing or notarization", async () => {
+test("packaging reuses upstream commands on the approved targets without certificate credentials", async () => {
   const { jobs } = await workflow();
   assert.deepEqual(jobs.package.needs, ["prepare", "checks"]);
-  const targets = jobs.package.strategy.matrix.include.map(
-    (entry) => entry.platform + "-" + entry.arch,
-  );
-  assert.deepEqual(targets.sort(), ["mac-arm64", "win-x64"]);
+  assert.deepEqual(jobs.package.strategy.matrix.include, [
+    { platform: "win", arch: "x64", image: "windows-2022" },
+    { platform: "mac", arch: "arm64", image: "macos-15" },
+  ]);
   assert.equal(jobs.checks.env.ELECTRON_SKIP_BINARY_DOWNLOAD, "1");
-  for (const [job, jobSpec] of Object.entries(jobs)) {
-    for (const step of jobSpec.steps) {
+  assert.equal(jobs.package.environment, undefined);
+  assert.equal(jobs.package.env.ZCODIUM_GITHUB_MANUAL_RELEASE, "1");
+  for (const job of Object.values(jobs)) {
+    for (const step of job.steps) {
       if (step.uses?.startsWith("actions/checkout@")) {
         assert.equal(step.with.ref, "$" + "{{ github.sha }}");
         assert.equal(step.with["persist-credentials"], false);
       }
-      const vars = Object.values(step.env ?? {}).join("\n");
-      if (vars.includes("secrets.")) {
-        assert.equal(job, "package");
-        assert.match(step.name, /(?:sign|Notarize)/u);
-        assert.match(step.if, /matrix\.platform/u);
-      }
+      assert.doesNotMatch(Object.values(step.env ?? {}).join("\n"), /secrets\./u);
     }
   }
   const names = jobs.package.steps.map((step) => step.name ?? step.uses);
-  assert(
-    names.findIndex((n) => n?.startsWith("Notarize")) <
-      names.findIndex((n) => n?.startsWith("Collect")),
-  );
-  assert.match(jobs.package.environment.name, /desktop-release-windows.*desktop-release-macos/u);
+  assert(names.indexOf("Check the upstream Windows native toolchain") < names.indexOf("Prepare and compile only the desktop release"));
+  assert(names.indexOf("Package Windows EXE") < names.findIndex((name) => name?.startsWith("Collect")));
+  assert(names.indexOf("Package Apple Silicon DMG") < names.findIndex((name) => name?.startsWith("Collect")));
+  assert.doesNotMatch(await read(".github/workflows/desktop.yml"), /notarytool|stapler|REQUIRE_RELEASE_SIGNING|CSC_LINK/u);
+});
+
+test("release gate checks root and nested instruction paths without full repo enumeration", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "zcodium-instruction-scan-"));
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  await mkdir(join(dir, "nested"));
+  for (const path of ["AGENTS.md", "nested/sUbAgEnTs.MD", "public.md"]) {
+    await writeFile(join(dir, path), "fixture\n");
+  }
+  execFileSync("git", ["add", "-f", "--", "."], { cwd: dir });
+  assert.deepEqual(await readTrackedLocalInstructionPaths(dir), ["AGENTS.md", "nested/sUbAgEnTs.MD"]);
+  assert.deepEqual(await readTrackedLocalInstructionPaths(), []);
 });
 
 test("only a separate, checkout-free job can attest; public actions use full commit pins", async () => {

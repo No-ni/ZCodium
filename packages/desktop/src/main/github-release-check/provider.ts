@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { open } from "node:fs/promises";
+import { lstat, open, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import type { Session } from "electron";
 import type { CustomPublishOptions } from "builder-util-runtime";
@@ -105,26 +107,27 @@ export function configureGitHubUpdateProvider(
   updater.disableDifferentialDownload = true;
 }
 
-// MacUpdater 的重启安装只认 ZIP；此适配仍使用同一下载、缓存、哈希和取消机制，但只交付 DMG。
-export class GitHubDmgUpdater extends updaterPackage.AppUpdater {
-  constructor() {
+// 不使用 NSIS 或 Squirrel 安装器，只复用上游下载、缓存、进度和取消机制。
+export class GitHubManualFileUpdater extends updaterPackage.AppUpdater {
+  constructor(private readonly extension: "dmg" | "exe") {
     super(null);
   }
 
   override quitAndInstall(): never {
-    throw new Error("github-dmg-requires-user-open");
+    throw new Error("github-update-manual-file-only");
   }
 
   protected override async doDownloadUpdate(downloadOptions: DownloadUpdateOptions) {
     const { info, provider } = downloadOptions.updateInfoAndProvider;
     const [file] = provider.resolveFiles(info);
-    if (!file?.url.pathname.endsWith(".dmg")) throw new Error("github-update-dmg-missing");
+    if (!file?.url.pathname.endsWith("." + this.extension))
+      throw new Error("github-update-manual-asset-missing");
     // 执行器在锁定版本实例上可用，但未暴露在 npm 类型声明，复用其进度、校验与取消。
     const { httpExecutor } = this as unknown as {
       httpExecutor: Pick<ElectronHttpExecutor, "download">;
     };
     return this.executeDownload({
-      fileExtension: "dmg",
+      fileExtension: this.extension,
       fileInfo: file,
       downloadUpdateOptions: downloadOptions,
       task: async (destination, options) => {
@@ -138,20 +141,46 @@ export class GitHubDmgUpdater extends updaterPackage.AppUpdater {
   }
 }
 
+const execFileAsync = promisify(execFile);
+
+export async function retainGitHubDownloadSafetyMark(
+  path: string,
+  platform: "win32" | "darwin",
+): Promise<void> {
+  if (platform !== process.platform) throw new Error("github-update-file-platform-mismatch");
+  // Electron 的下载缓存不经过浏览器的安全标记。只补网络来源标记，从不移除或绕过系统检查。
+  if (platform === "win32") {
+    await writeFile(path + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+    return;
+  }
+  await execFileAsync("/usr/bin/xattr", [
+    "-w",
+    "com.apple.quarantine",
+    `0081;${Math.floor(Date.now() / 1000).toString(16)};ZCodium;`,
+    path,
+  ]);
+}
+
 export async function verifyGitHubUpdateFile(
   path: string,
   asset: GitHubUpdateAsset,
 ): Promise<boolean> {
   if (basename(path) !== asset.name) return false;
-  // 复用缓存/打开 DMG 前复查完整文件，不将上一次 release notes 视为文件仍完好的证据。
+  // 复用缓存或定位文件前复查完整文件，不将上一次 release notes 视为文件仍完好的证据。
   try {
+    if (!(await lstat(path)).isFile()) return false;
     const file = await open(path, "r");
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.size !== asset.size) return false;
       const hash = createHash("sha512");
-      for await (const chunk of file.createReadStream({ autoClose: false })) hash.update(chunk);
-      return hash.digest("base64") === asset.sha512;
+      let size = 0;
+      for await (const chunk of file.createReadStream({ autoClose: false })) {
+        size += chunk.length;
+        if (size > asset.size) return false;
+        hash.update(chunk);
+      }
+      return size === asset.size && hash.digest("base64") === asset.sha512;
     } finally {
       await file.close();
     }

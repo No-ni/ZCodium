@@ -2911,7 +2911,7 @@ const enUS: Record<string, string> = {
   "updateDialog.releaseNotesExpand": "Show",
   "updateDialog.releaseNotesCollapse": "Hide",
   "updateDialog.githubReadyTooltip": "v{version} downloaded. Click to view.",
-  "updateDialog.openDiskImage": "Open disk image",
+  "updateDialog.revealDownloadedFile": "Show downloaded file",
   "updateDialog.openReleasePage": "Open GitHub release",
   "updateDialog.githubAssetUnavailable": "This release has no in-app update package for this device.",
   "updateDialog.githubActionFailed": "The update could not be completed. Try again.",

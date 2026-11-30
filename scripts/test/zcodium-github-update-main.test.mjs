@@ -6,16 +6,18 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
-// 运行真实 Electron Main + electron-updater 的检查/事件；网络、下载和签名均为替身，不运行安装器。
+// 运行真实 Electron Main + electron-updater 的检查/事件；网络和下载使用替身，校验真实下载文件和系统隔离标记，不运行安装器。
 const smokeSource = String.raw`
 import assert from 'node:assert/strict';
-import { app } from 'electron';
+import { app, ipcMain, shell } from 'electron';
 import pkg from 'electron-updater';
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { initAutoUpdater, getAutoUpdaterState, downloadAvailableUpdate, cancelDownloadingUpdate, refreshAutoUpdaterReleaseChannel, applyGitHubAutoDownloadPreference } from './src/main/autoUpdater.ts';
+import { GitHubManualFileUpdater } from './src/main/github-release-check/provider.ts';
+import { PlatformChannels } from '@zcode/shared';
 (async () => {
 const mode = process.env.FIXTURE_MODE;
 const profile = join(FIXTURE_DIR, mode);
@@ -29,6 +31,12 @@ const file = join(profile,asset.name);
 let requests = [];
 let starts = 0;
 let installs = 0;
+let reveal;
+const revealed = [];
+const handle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (name, listener) => { if (name === PlatformChannels.QuitAndInstallUpdate) reveal = listener; handle(name, listener); };
+shell.showItemInFolder = (path) => { revealed.push(path); };
+shell.openPath = () => { assert.fail("must never open the downloaded file"); };
 let preference = mode === 'auto';
 const { autoUpdater } = pkg;
 await app.whenReady();
@@ -42,16 +50,16 @@ autoUpdater.netSession.fetch = async (url, init) => {
  assert.match(url,/update\.json$/);
  return Response.json(asset);
 };
-autoUpdater.quitAndInstall = () => { installs++; };
-autoUpdater.downloadUpdate = async (token) => {
+GitHubManualFileUpdater.prototype.quitAndInstall = () => { installs++; };
+GitHubManualFileUpdater.prototype.downloadUpdate = async function(token) {
  starts++;
- autoUpdater.emit('download-progress',{percent:50,transferred:4,total:8,bytesPerSecond:50});
+ this.emit('download-progress',{percent:50,transferred:4,total:8,bytesPerSecond:50});
  if (mode === 'manual' && starts === 1) {
   return new Promise((_, reject) => token.onCancel(() => reject(new Error('cancelled'))));
  }
  const bad = mode === 'manual' && starts === 2;
  await writeFile(file, bad ? 'BAD--PKG' : 'FAKE-PKG');
- autoUpdater.emit('update-downloaded',{version,downloadedFile:file});
+ this.emit('update-downloaded',{version,downloadedFile:file});
  return [file];
 };
 async function until(test) {
@@ -64,7 +72,7 @@ if (mode === 'manual') {
  await wait(50);
  const offer=getAutoUpdaterState();
  assert.equal(offer.releaseNotes.markdown,'## Changes');
- assert.equal(offer.githubRelease.delivery,'installer');
+ assert.equal(offer.githubRelease.delivery,'manual-file');
  assert.equal(offer.channel,'stable');
  assert.equal(starts,0);
  refreshAutoUpdaterReleaseChannel(true);
@@ -83,6 +91,14 @@ if (mode === 'manual') {
  assert.equal(downloadAvailableUpdate(),true);
 }
 await until(s=>s.kind==='update-downloaded');
+assert.equal(revealed.length,0);
+assert.match(await readFile(file+':Zone.Identifier','utf8'), /ZoneId=3/);
+assert.equal(typeof reveal,'function');
+await reveal();
+assert.deepEqual(revealed,[file]);
+await writeFile(file,'BAD--PKG');
+await assert.rejects(reveal());
+assert.deepEqual(revealed,[file]);
 assert.equal(installs,0);
 assert.equal(starts,mode==='auto'?1:3);
 assert.equal(requests.length,2);
@@ -96,7 +112,7 @@ const isolatedBase = resolve(root, ".zcodium-validation") + sep;
 const validation = process.env.ZCODIUM_VALIDATION_DIR;
 
 test(
-  "isolated Windows Main: stable startup offer, staged download, integrity retry and auto-download",
+  "isolated Windows Main: stable startup offer, staged download, integrity retry, auto-download and reveal only",
   {
     skip:
       process.platform !== "win32" || !validation

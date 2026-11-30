@@ -271,8 +271,8 @@ export function UpdateStatusDialog({
               >
                 {intl.formatMessage({
                   id:
-                    githubRelease?.delivery === "disk-image"
-                      ? "updateDialog.openDiskImage"
+                    githubRelease?.delivery === "manual-file"
+                      ? "updateDialog.revealDownloadedFile"
                       : "updateDialog.restartToUpdate",
                 })}
               </Button>

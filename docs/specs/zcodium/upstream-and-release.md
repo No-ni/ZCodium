@@ -42,28 +42,28 @@ corepack pnpm --dir apps/zcode-cli exec vitest run packages/adapters/tests/respo
 
 ```text
 维护者明确授权发版 → 自家受保护默认分支 + 预期版本 / 完整提交 SHA → 手动运行
-     → 静态工程门禁 → GitHub Windows / macOS runner 签名构建 → 核对最终文件并生成摘要
+     → 静态工程门禁 → GitHub Windows / macOS runner 构建 → 核对最终文件并生成摘要
      → 为最终资产生成 GitHub 来源证明 → 等维护者核对、打 tag 并发布 Release
 ```
 
 1. 仅在明确获准发版后操作。确认目标提交已存在于 `No-ni/ZCodium` 的受保护默认分支，GitHub Actions 已启用且其中包含 [Desktop Release Build](../../../.github/workflows/desktop.yml)。不合并旧维护线，不用本机产物代替公开构建。推送、PR、tag 和 Release 事件均不触发本工作流；必须由仓库所有者手动运行，输入应用版本及要构建的完整 SHA。
-2. 先在 GitHub Settings 中配置 `desktop-release-windows`、`desktop-release-macos` 两个仅允许受保护默认分支的 Environment；按仓库可用能力启用审批。证书、密码只放 Environment secrets。Windows 配置 `WINDOWS_CSC_LINK`（受信代码签名 PFX 的 Base64）、`WINDOWS_CSC_KEY_PASSWORD`，以及变量 `WINDOWS_SIGNER_THUMBPRINT`。macOS 配置 `MACOS_CSC_LINK`（Developer ID Application P12 的 Base64）、`MACOS_CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`，以及变量 `APPLE_SIGNING_IDENTITY`（完整 Developer ID Application 名称）和 `APPLE_TEAM_ID`。若 Windows 证书必须走硬件或云签名，先对接可信签名服务，不能退回无签名发布。
+2. 正式包不使用 Windows Authenticode、macOS Developer ID 或 Apple 公证，不配置签名 Environment 或凭据。Windows CI 用官方 `windows-2022` runner 对齐上游固定的 VS 2022/v143/Windows SDK 和 CMake，macOS 用官方 `macos-15` Apple Silicon runner。复用上游原生编译、封装入口与锁定 Node/pnpm；macOS 应用保留仅满足装载要求的 ad-hoc 签名，它不是发行者签名，不承诺绕过系统提示。
 3. 首次使用前核对 `THIRD-PARTY-NOTICES.md` 和 `third-party/inventory.json` 与公开源码及锁文件一致。在已准备好冻结依赖的授权工作区用 `node scripts/licenses.mjs notices` 刷新过期清单，另行审阅未闭合的许可记录；不为通过检查而恢复已移除的上报依赖或跳过清单门禁。确认这些前置条件就绪后，在 Actions 选 **Desktop Release Build → Run workflow**，或在明确获准后执行（在 PowerShell 中用实际值替换占位）：
 
    ```powershell
    gh workflow run desktop.yml --repo No-ni/ZCodium --ref <默认分支> -f version=<X.Y.Z> -f source_sha=<完整提交SHA>
    ```
 
-4. 门禁校验版本、新旧关系、提交、锁文件和本地指令文件边界；工程检查通过才构建矩阵。锁定工具、Actions 提交和依赖；只构建 Windows x64 签名 exe 和 macOS Apple Silicon（arm64）签名并公证的 DMG。工作流只上传 Actions Artifacts，另签发可公开验证的来源证明；不创建 tag，不写入或发布 GitHub Release。失败或尚未运行时不宣称包已可用。
-5. 获准提交正式 Release 时，核对通过的 run 对应版本和完整提交。只使用该 run 的目标平台产物、清单和 SHA-256，用 `gh attestation verify <文件> --repo No-ni/ZCodium` 验证安装包和清单；以[更新日志](../../../CHANGELOG.md)对应版本的条目为 Release 正文，发布前附上实际 run 链接和校验信息。tag 必须指向该构建提交，最后才公开为 Latest。来源证明可核对“这些字节由该仓库的哪个工作流构建”，不等于源码没有漏洞或已经过真机验收。
-6. 按[预装工具发包检查](acceptance.md#预装工具发包检查)和目标平台验收确认候选包；签名、校验或来源证明不能替代验收。首次的两版真实升级/现网链路由维护者后续单独确认，不作为本次流程设计的已验证项。获准覆盖安装时不自动备份、迁移或清理用户数据。
+4. 门禁校验版本、新旧关系、提交、锁文件和本地指令文件边界；工程检查通过才构建矩阵。锁定工具、Actions 提交和依赖；只构建 Windows x64 EXE 和 macOS Apple Silicon（arm64）DMG。工作流只上传 Actions Artifacts，另签发可公开验证的来源证明；不创建 tag，不写入或发布 GitHub Release。失败或尚未运行时不宣称包已可用。
+5. 获准提交正式 Release 时，核对通过的 run 对应版本和完整提交。只使用该 run 的目标平台产物、清单和 SHA-256，用 `gh attestation verify <文件> --repo No-ni/ZCodium` 验证安装包和清单；Release 标题为 `ZCodium X.Y.Z`，正文使用[更新日志](../../../CHANGELOG.md)对应版本条目；构建 SHA、运行号和校验信息由随包附件保留。tag 必须指向该构建提交，最后才公开为 Latest。来源证明可核对“这些字节由该仓库的哪个工作流构建”，不等于源码没有漏洞或已经过真机验收。
+6. 按[预装工具发包检查](acceptance.md#预装工具发包检查)和目标平台验收确认候选包；校验或来源证明不能替代验收。首次的两版真实升级/现网链路由维护者后续单独确认，不作为本次流程设计的已验证项。获准覆盖安装时不自动备份、迁移或清理用户数据。
 
 macOS 的本地签名诊断工具默认检查 `/Applications/ZCodium.app` 与 `~/.zcodium/computer-use` 下的独立 Helper；可显式指定路径。Helper bundle 仍用其组件名 `ZCode Computer Use.app`。诊断不安装或迁移数据。
 
 ## GitHub 应用内更新资产
 
-1. 核对应用版本、所发 tag `vX.Y.Z` 和包体来自同一构建版本；为 Windows x64 和 macOS Apple Silicon（arm64）分别准备正式资产 `ZCodium-X.Y.Z-win-x64.exe` 和 `ZCodium-X.Y.Z-mac-arm64.dmg`。Windows 先完成 Authenticode 签名，再针对最终文件生成清单；不发布 Linux 包或 macOS 更新 ZIP。
-2. 清单与安装包一起作为同一 Release 的附件，命名去掉安装包扩展名再加 `.update.json`。内容为 `{ "version": "X.Y.Z", "platform": "win" | "mac", "arch": "x64" | "arm64", "name": "<安装包完整文件名>", "size": <字节数>, "sha512": "<SHA-512 Base64>" }`，摘要和大小取上传的最终文件，不取未签名/公证前的中间文件。
+1. 核对应用版本、所发 tag `vX.Y.Z` 和包体来自同一构建版本；为 Windows x64 和 macOS Apple Silicon（arm64）分别准备正式资产 `ZCodium-X.Y.Z-win-x64.exe` 和 `ZCodium-X.Y.Z-mac-arm64.dmg`。清单针对最终包生成；不发布 Linux 包或 macOS 更新 ZIP。应用只校验并下载，安装由用户自行操作。
+2. 清单与安装包一起作为同一 Release 的附件，命名去掉安装包扩展名再加 `.update.json`。内容为 `{ "version": "X.Y.Z", "platform": "win" | "mac", "arch": "x64" | "arm64", "name": "<安装包完整文件名>", "size": <字节数>, "sha512": "<SHA-512 Base64>" }`，摘要和大小取上传的最终文件，不取构建中间文件。
    在工作树内为最终安装包生成清单（例中版本、路径和架构换成当次产物）：
 
    ```powershell

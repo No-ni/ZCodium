@@ -35,7 +35,7 @@ export function getUpdateMenuLabelId(state: UpdateStatePayload | null) {
     case "download-progress":
       return "desktopMenu.help.downloadingUpdateProgress";
     case "update-downloaded":
-      return state.githubRelease?.delivery === "disk-image"
+      return state.githubRelease?.delivery === "manual-file"
         ? "desktopMenu.help.updateAvailableVersion"
         : "desktopMenu.help.restartToUpdate";
     case "idle":
