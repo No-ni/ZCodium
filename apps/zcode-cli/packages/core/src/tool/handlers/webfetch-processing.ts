@@ -6,7 +6,7 @@ import {
   type WebFetchInput,
 } from "@zcode/contracts";
 import type { ToolExecutionContext } from "../types.js";
-import { auxiliaryModelOptions } from "../../model/auxiliary-model-options.js";
+import { auxiliaryModelOptions, runAuxiliaryModelRequest } from "../../model/auxiliary-model-options.js";
 import { MAX_MODEL_INPUT_CHARS, WEBFETCH_TOOL_NAME } from "./webfetch-constants.js";
 import { truncateContentForModel } from "./webfetch-content.js";
 import { webFetchError } from "./webfetch-errors.js";
@@ -63,7 +63,7 @@ export async function processFetchedContent(
         traceContext: traceFromContext(context),
       },
       () =>
-        model.generateText({
+        runAuxiliaryModelRequest(model, {
           messages,
           tools: [],
           options: {

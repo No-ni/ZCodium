@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { promisify } from "node:util";
 import { parse } from "yaml";
 import { isLocalInstructionPath } from "../local-agent-instructions.mjs";
 import {
   assetLayout,
   parseReleaseToolchain,
   validateReleaseOrder,
-  readTrackedLocalInstructionPaths,
   validateReleaseRequest,
 } from "../zcodium/desktop-release.mjs";
 
@@ -23,7 +19,7 @@ async function workflow() {
 test("release workflow is owner-dispatched only and publishes no GitHub Release", async () => {
   const value = await workflow();
   assert.deepEqual(Object.keys(value.on), ["workflow_dispatch"]);
-  assert.deepEqual(Object.keys(value.on.workflow_dispatch.inputs), ["release_mode", "version", "source_sha"]);
+  assert.deepEqual(Object.keys(value.on.workflow_dispatch.inputs), ["version", "source_sha"]);
   assert.deepEqual(value.permissions, { contents: "read" });
   const guard = value.jobs.prepare.steps[0].run;
   assert.match(guard, /GITHUB_ACTOR.*REPOSITORY_OWNER/u);
@@ -40,26 +36,10 @@ test("release workflow is owner-dispatched only and publishes no GitHub Release"
 test("packaging follows source checks, is Windows/macOS only, and secrets are limited to signing or notarization", async () => {
   const { jobs } = await workflow();
   assert.deepEqual(jobs.package.needs, ["prepare", "checks"]);
-  assert.deepEqual(jobs.package.strategy.matrix.include, [
-    { platform: "win", arch: "x64", image: "windows-2022" },
-    { platform: "mac", arch: "arm64", image: "macos-15" },
-  ]);
-  const preflight = jobs.package.steps.findIndex((step) =>
-    step.run?.includes("check-windows-build-tools.ps1"),
+  const targets = jobs.package.strategy.matrix.include.map(
+    (entry) => entry.platform + "-" + entry.arch,
   );
-  const setup = jobs.package.steps.findIndex((step) =>
-    step.uses === "./.github/actions/setup-workspace",
-  );
-  assert(preflight > 0 && preflight < setup);
-  assert.equal(jobs.package.steps[preflight].if, "matrix.platform == 'win'");
-  assert.equal(jobs.package.steps[preflight].shell, "pwsh");
-  assert.match(jobs.package.steps[preflight].run, /-Architecture \$env:ZCODE_TARGET_ARCH/u);
-  const macPreflight = jobs.package.steps.findIndex((step) =>
-    step.run?.includes("$(uname -m)"),
-  );
-  assert(macPreflight > 0 && macPreflight < setup);
-  assert.equal(jobs.package.steps[macPreflight].if, "matrix.platform == 'mac'");
-  assert.equal(jobs.package.steps[macPreflight].run, 'test "$(uname -m)" = arm64');
+  assert.deepEqual(targets.sort(), ["mac-arm64", "win-x64"]);
   assert.equal(jobs.checks.env.ELECTRON_SKIP_BINARY_DOWNLOAD, "1");
   for (const [job, jobSpec] of Object.entries(jobs)) {
     for (const step of jobSpec.steps) {
@@ -163,62 +143,8 @@ test("the release gate binds the version to committed metadata, commit, stable r
     );
     assert.equal(asset.manifest, asset.installer.replace(/\.[^.]+$/u, ".update.json"));
   }
-  assert.throws(() => assetLayout("4.1.0", "linux", "x64"), /unsupported/u);
+  assert.throws(() => assetLayout(pkg.version, "linux", "x64"), /unsupported/u);
+  assert.throws(() => assetLayout(pkg.version, "win", "arm64"), /unsupported/u);
+  assert.throws(() => assetLayout(pkg.version, "mac", "x64"), /unsupported/u);
   assert.throws(() => assetLayout("../4.1.0", "win", "x64"), /unsupported/u);
-});
-
-test("certificate-free trial is a manual, explicit mode and does not access signing credentials", async () => {
-  const { on, jobs } = await workflow();
-  const input = on.workflow_dispatch.inputs.release_mode;
-  assert.equal(input.default, "signed");
-  assert.deepEqual(input.options, ["signed", "trial"]);
-  const steps = jobs.package.steps;
-  const secretSteps = steps.filter((step) => Object.values(step.env ?? {}).some((v) => v.includes("secrets.")));
-  assert.equal(secretSteps.length, 3);
-  for (const step of secretSteps) assert.match(step.if, /release_mode == 'signed'/u);
-  const trialSteps = steps.filter((step) => step.if?.includes("release_mode == 'trial'"));
-  assert.equal(trialSteps.length, 2);
-  for (const step of trialSteps) {
-    assert.equal(step.env, undefined);
-    assert.doesNotMatch(step.run, /notarytool|quitAndInstall|--publish always/u);
-  }
-  assert.match(trialSteps[0].run, /NotSigned/u);
-  assert.match(trialSteps[1].run, /Signature=adhoc/u);
-  assert.equal(assetLayout("4.1.0", "win", "arm64", "trial").installer, "ZCodium-Trial-4.1.0-win-arm64.exe");
-  assert.throws(() => assetLayout("4.1.0", "win", "arm64", "unsigned"), /invalid-release-mode/u);
-  const record = (tag_name, prerelease) => ({ tag_name, prerelease, draft: false });
-  validateReleaseOrder("4.1.0", [record("v9.0.0", false), record("trial-v4.0.9", true)], "trial");
-  validateReleaseOrder("4.1.0", [record("trial-v4.1.0", true)]);
-  assert.throws(() => validateReleaseOrder("4.1.0", [record("trial-v4.1.0", true)], "trial"), /trial-versions/u);
-});
-
-test("release instruction scan tolerates the full-size checkout without reading its entire index", async () => {
-  const paths = await readTrackedLocalInstructionPaths();
-  assert.ok(paths.every(isLocalInstructionPath));
-});
-
-test("Git admission finds root and nested instruction files regardless of case", async (t) => {
-  const base = process.env.ZCODIUM_VALIDATION_DIR;
-  if (!base) {
-    t.skip("requires a workspace-local ZCODIUM_VALIDATION_DIR");
-    return;
-  }
-  const root = await realpath(resolve(import.meta.dirname, "../.."));
-  const fixtureBase = await realpath(base);
-  const child = relative(root, fixtureBase);
-  assert.ok(child && !child.startsWith("..") && !isAbsolute(child));
-  assert.equal(fixtureBase, resolve(base));
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"]) {
-    assert.ok(!process.env[key]);
-  }
-  const cwd = await mkdtemp(resolve(fixtureBase, "release-admission-"));
-  const git = (...args) => promisify(execFile)("git", args, { cwd });
-  await git("init", "--quiet");
-  await mkdir(resolve(cwd, "nested/deep"), { recursive: true });
-  const excluded = ["AGENTS.MD", "SUBAGENTS.md", "nested/AgEnTs.md", "nested/deep/sUbAgEnTs.Md"];
-  const ordinary = ["notes-about-agents.md", "nested/deep/SUBAGENTS.md.example"];
-  const files = [...excluded, ...ordinary];
-  for (const file of files) await writeFile(resolve(cwd, file), "synthetic fixture\n", { flag: "wx" });
-  await git("add", "--force", "--", ...files);
-  assert.deepEqual((await readTrackedLocalInstructionPaths(cwd)).sort(), excluded.sort());
 });

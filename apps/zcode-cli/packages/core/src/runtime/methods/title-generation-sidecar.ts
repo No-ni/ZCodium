@@ -17,10 +17,9 @@ import { createRefreshRuntimeHeadersBeforeModelAttempt } from "./model-runtime-h
 import { recordModelUsageFact } from "./usage-observability.js";
 import { createRuntimeModel, resolvePreferredSummaryModel } from "./runtime-model.js";
 import { cloneModelSelection } from "../model-selection.js";
-import { auxiliaryModelOptions } from "../../model/auxiliary-model-options.js";
+import { auxiliaryModelOptions, runAuxiliaryModelRequest } from "../../model/auxiliary-model-options.js";
 import { getOffPeakExecution } from "../off-peak/runtime.js";
 import { latestAnnouncedLanguage } from "./context-refresh.js";
-import { collectAuxiliaryModelStream } from "./reasoning-stream.js";
 
 export interface TitleModelContext {
   selection: ModelSelection | undefined;
@@ -82,16 +81,19 @@ ${DEFAULT_TITLE_LANGUAGE_RULE}
 - Do not use markdown, numbering, quotes, trailing punctuation, or explanations.
 - Return exactly one valid JSON object with no surrounding text: {"title":"..."}`;
 
+interface TitleCandidateOptions {
+  causation?: AgentTelemetryCausation;
+  initialLanguage?: Promise<string | undefined>;
+  messageID?: MessageId;
+  querySource: string;
+  traceContext: TraceContext;
+  modelContext?: TitleModelContext;
+}
+
 export async function generateTitleCandidate(
   this: AgentRuntimeInternal,
   input: string,
-  options: {
-    causation?: AgentTelemetryCausation;
-    messageID?: MessageId;
-    querySource: string;
-    traceContext: TraceContext;
-    modelContext?: TitleModelContext;
-  },
+  options: TitleCandidateOptions,
 ): Promise<{ modelSelection: ModelSelection; title: string; traceContext: TraceContext } | null> {
   const titleTelemetry = this.agentTelemetry.detached({
     causation: options.causation,
@@ -120,19 +122,16 @@ export async function generateTitleCandidate(
 async function generateTitleCandidateImpl(
   this: AgentRuntimeInternal,
   input: string,
-  options: {
-    causation?: AgentTelemetryCausation;
-    messageID?: MessageId;
-    querySource: string;
-    traceContext: TraceContext;
-    modelContext?: TitleModelContext;
-  },
+  options: TitleCandidateOptions,
 ): Promise<{ modelSelection: ModelSelection; title: string; traceContext: TraceContext } | null> {
   const context = options.modelContext ?? retainTitleModelContext(this);
   // 闲时执行的绑定是有权限范围的票据，不能带到另一个总结模型。
   const preferred = context.requestDependencies ? null : await resolvePreferredSummaryModel(this, "title");
   const requestedModelSelection = preferred?.selection ?? context.selection;
   if (!requestedModelSelection) return null;
+  const language = options.initialLanguage
+    ? await options.initialLanguage
+    : latestAnnouncedLanguage(this.messageHistory.borrowReadOnlyRuntimeEntries());
   this.shutdownSignal.throwIfAborted();
   const baseModel = preferred?.model ?? createRuntimeModel(this, {
     selection: requestedModelSelection,
@@ -150,10 +149,7 @@ async function generateTitleCandidateImpl(
     },
   });
   const events: SessionEvent[] = [];
-  const messages = buildTitleMessages(
-    input,
-    latestAnnouncedLanguage(this.messageHistory.borrowReadOnlyRuntimeEntries()),
-  );
+  const messages = buildTitleMessages(input, language);
   const modelRequestEvent = this.createEvent(
     SessionEventType.ModelRequest,
     {
@@ -195,10 +191,7 @@ async function generateTitleCandidateImpl(
   };
 
   const resultPromise = runWithModelInvocationContext(invocationContext, async () =>
-    collectAuxiliaryModelStream(
-      model.streamText({ abortSignal: titleAbortSignal, messages, tools: [] }),
-      titleAbortSignal,
-    ),
+    runAuxiliaryModelRequest(model, { abortSignal: titleAbortSignal, messages, tools: [] }),
   );
   const result = await resultPromise.catch(async (error: unknown) => {
     await recordModelUsageFact(this, {

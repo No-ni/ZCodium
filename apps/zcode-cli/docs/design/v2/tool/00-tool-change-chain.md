@@ -56,6 +56,7 @@ Agent 卡片的“执行失败”hover 仍只显示原文；只影响新产生�
 
 仅调整 `webfetch-processing.ts` 组装给辅助模型的普通 URL 提取文案，仍据网页内容简要回答。
 调用方问题、预批 URL 分支、截断、schema、权限、出网校验、Hook、事件、持久化和 UI 投影均不变。
+需要模型提取时遵循[模型生成流式契约](../../../../../../docs/specs/zcodium/provider-and-settings.md#模型生成请求只走流式)；WebFetch 只消费完整结果，不转发模型增量，预批 Markdown 直出仍不调用模型。
 回归入口为 core 的 `webfetch-tool.test.ts`；行为边界见
 [ZCodium 内置提示词定制](../../../../../../docs/specs/zcodium/prompt-text.md)。
 

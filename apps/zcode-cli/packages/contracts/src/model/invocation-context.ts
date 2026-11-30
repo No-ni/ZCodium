@@ -60,12 +60,16 @@ export function isModelRequestSessionFeature(value: unknown): value is ModelRequ
  * 它不属于业务 ModelRequest，也不允许普通调用方据此改变 Provider 或模型身份。
  * Runtime 只在统一模型调用边界设置，Adapter 在同一异步调用链内读取。
  */
+export type ModelResponsesRejection = "previous_response_not_found" | "session_cannot_continue";
+
 export interface ModelResponsesContinuation {
   readonly scope: string;
   readonly previousResponseId?: string;
   readonly isFallback?: boolean;
+  /** 会话已降级；本次即使配置允许保存，也必须发 store: false。 */
+  readonly stateless?: boolean;
   onResponseId(id: unknown): void;
-  onRejected(): void;
+  onRejected(reason: ModelResponsesRejection, canReplay: boolean): void;
 }
 
 export interface ModelInvocationContext {

@@ -1793,15 +1793,21 @@ nodes:
   - id: "capability.zcodium-model-wire-policy"
     kind: "capability"
     label: "ZCodium model request compression, cache keys and Responses continuation"
-    aliases: ["Zstd", "渠道亲和", "prompt_cache_key", "Responses 有状态", "首字时间"]
+    aliases: ["Zstd", "渠道亲和", "prompt_cache_key", "Responses 有状态", "保存响应以续接", "首字时间", "图片处理", "无新图淘汰"]
     docs: ["docs/specs/zcodium/provider-and-settings.md", "docs/specs/zcodium/image-request-policy.md", "docs/specs/zcodium/model-request-records.md"]
     codeSeeds:
       - file: "apps/zcode-cli/packages/core/src/runtime/responses-continuation/index.ts"
         symbol: "runWithResponsesContinuation"
       - file: "apps/zcode-cli/packages/adapters/src/model/model-execution.ts"
         symbol: "AiSdkModelExecution"
+      - file: "apps/zcode-cli/packages/core/src/runtime/helpers/media-budget.ts"
+        symbol: "projectRequestImages"
+      - file: "packages/ui/src/advanced-configuration/AdvancedConfigurationSection.tsx"
+        symbol: "AdvancedConfigurationSection"
       - file: "packages/ui/src/settings/model-provider-section/ProviderCardSections.tsx"
         symbol: "ProviderConnectionSection"
+      - file: "packages/ui/src/settings/model-provider-section/ProviderDraftSave.ts"
+        symbol: "resolvePendingProviderDraftSave"
 
   - id: "capability.zcodium-github-release-check"
     kind: "capability"

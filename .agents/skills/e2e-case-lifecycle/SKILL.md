@@ -162,7 +162,7 @@ into a separate preset or container only when it needs real capture, fault
 injection, performance/timing-sensitive replay, global-state pollution, or
 special network/file-system setup.
 
-For E2E code changes, run the following required code checks once for the final change. Documentation-only edits use the documentation checks in [AGENTS.md](../../../AGENTS.md):
+For E2E code changes, run the following required code checks once for the final change. Documentation-only edits use the documentation checks in the local root `AGENTS.md` (not tracked in ZCodium):
 
 ```bash
 pnpm --filter @zcode/desktop typecheck:e2e

@@ -45,13 +45,13 @@
 
 ### 场景示例
 
-**正向迁移**（`/Users/example` → `/Users/example/test`）：
-- `/Users/example/.zcodium/v2/` 下的所有文件（除 setting.json）复制到 `/Users/example/test/.zcodium/v2/`
+**正向迁移**（`/Users/a` → `/Users/a/test`）：
+- `/Users/a/.zcodium/v2/` 下的所有文件（除 setting.json）复制到 `/Users/a/test/.zcodium/v2/`
 - 目标目录如果不存在会自动创建
 
-**还原**（`/Users/example/test` → `/Users/example`）：
-- `/Users/example/test/.zcodium/v2/` 下的文件复制到 `/Users/example/.zcodium/v2/`
-- 但 `/Users/example/.zcodium/v2/` 里这段时间新产生的文件不会被覆盖
+**还原**（`/Users/a/test` → `/Users/a`）：
+- `/Users/a/test/.zcodium/v2/` 下的文件复制到 `/Users/a/.zcodium/v2/`
+- 但 `/Users/a/.zcodium/v2/` 里这段时间新产生的文件不会被覆盖
 - `setting.json` 始终不受影响
 
 ## Windows 安装目录保护

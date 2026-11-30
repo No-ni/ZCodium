@@ -6,9 +6,11 @@
 
 ## ZCodium 会话请求记录
 
-[ZC4-RESPONSES-01、ZC4-IMAGE-01、ZC4-COMPRESS-01、ZC4-GH-01](../specs/zcodium/acceptance.md)：候选。先回放仅含假响应的代码场景；真实 Electron、手机、网关及 GitHub 出网不属于本轮验证。
+[ZC4-RESPONSES-01、ZC4-IMAGE-01、ZC4-COMPRESS-01、ZC4-GH-01](../specs/zcodium/acceptance.md)：候选。Responses 验证各模板缺省关闭与显式设置保留；用替身覆盖纯文本或工具结果续接被拒、输出前无状态补发、输出后不重放、同一会话冷恢复仍无状态与新会话隔离、端点或凭据更新、Chat/Messages 往返、存储故障恢复与重定向限制；不记作 Electron/手机 E2E 通过。真实网关及 GitHub 出网不属于本轮回归。
 
-[ZC4-REQUESTS-01](../specs/zcodium/acceptance.md)：桌面 E2E 仍为候选。标题归属和客户端发送已有定向回归；缓存率已有模拟渠道与隔离浏览器证据，覆盖明确零与未上报区分、重发用量隔离、宽／窄栏显示与对齐。完整 Electron、手机远控（含连接换代与迟到结果）及真实 Provider 尚未验收。
+[ZC4-IMAGE-01](../specs/zcodium/acceptance.md) 图片处理：设置默认值、旧配置、自定义阈值与关闭，以及低于预算时的步数淘汰纳入候选，桌面和手机仍待端到端验收。
+
+[ZC4-REQUESTS-01](../specs/zcodium/acceptance.md)：桌面 E2E 仍为候选。标题归属和客户端发送已有[定向回归](../specs/zcodium/maintenance-history.md#2026-11-29-请求记录显示与标题归属回归)；缓存率已有[模拟渠道与隔离浏览器证据](../specs/zcodium/maintenance-history.md#2026-11-29-请求记录增加缓存率)，覆盖明确零与未上报区分、重发用量隔离、宽／窄栏显示与对齐；[列宽与请求体完整显示](../specs/zcodium/maintenance-history.md#2026-11-29-请求记录列宽与完整体积显示)已做隔离 Chromium 复核。完整 Electron、手机远控（含连接换代与迟到结果）及真实 Provider 尚未验收。
 
 
 ## 会话活动退出确认 SAC（2026-11-13）

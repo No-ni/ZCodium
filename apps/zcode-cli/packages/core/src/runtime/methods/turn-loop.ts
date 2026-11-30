@@ -68,7 +68,9 @@ import { recordPromptSnapshot } from "../helpers/prompt-snapshot.js";
 export async function runRegularTurnLoop(
   this: AgentRuntimeInternal,
   state: RegularTurnLoopState,
+  onInitialInputPrepared?: () => void,
 ): Promise<void> {
+  let initialInputPrepared = onInitialInputPrepared;
   while (true) {
     throwIfTurnAborted(state.turnAbortSignal);
     refreshOffPeakTurnAfterTakeover(this, state);
@@ -147,6 +149,10 @@ export async function runRegularTurnLoop(
         await collectInputAttachments(this, state, tools, collectionReason, fromUser);
       }
     }
+
+    // 此刻首批输入附件已提交到历史（或按原规则跳过）。只发布一次，不等模型结果。
+    initialInputPrepared?.();
+    initialInputPrepared = undefined;
 
     if (state.completedRealToolResultBatch && !outputTokenRecoveryActive) {
       state.completedRealToolResultBatch = false;

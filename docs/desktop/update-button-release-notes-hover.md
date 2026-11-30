@@ -1,5 +1,7 @@
 # Update Button Release Notes Hover
 
+> 下文描述上游 update feed 兼容路径。ZCodium 正式版默认使用 [GitHub 更新路径](../specs/zcodium/network-and-storage.md#自有更新)，直接展示 Release 正文，不请求多语言 sibling feed；hover 不额外联网。
+
 ## 背景
 
 桌面端自动更新下载完成后，左上角更新按钮只展示“可安装更新”的入口。发布链路已经把单版本 changelog 注入到 update feed 的 `releaseNotes` 中，但 renderer 当前不会在按钮 hover 时展示这份内容。

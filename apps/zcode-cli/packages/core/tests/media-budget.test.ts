@@ -1,10 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_MODEL_IMAGE_POLICY,
+  appSettingsPatchSchema,
+  appSettingsSchema,
   modelImagePolicySchema,
   zcodeSessionRuntimePreferencesResultSchema,
 } from "@zcode/shared";
-import { CoreErrorType, createSessionId, type ModelInputMessage } from "@zcode/contracts";
+import { CoreErrorType, createMessageId, createRootTraceContext, createSessionId, type ModelInputMessage } from "@zcode/contracts";
+import type { AgentRuntimeInternal } from "../src/runtime/internal.js";
+import type { RunModelTextRequestOptions } from "../src/runtime/types.js";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import {
   DEFAULT_MODEL_REQUEST_MEDIA_BUDGET_BYTES,
@@ -695,7 +699,7 @@ it("honors explicit absence of a genuine user without guessing from provider use
 });
 
 describe("ZCodium image request policy", () => {
-  const limits = { imageKb: 150, longestEdge: 1440, totalMb: 3, maxImages: 20, evictBatch: 15 };
+  const limits = { imageKb: 150, longestEdge: 1440, totalMb: 2, maxImages: 20, evictBatch: 19, evictAfterIdleSteps: 6 };
   const image = (id: string, length = 4) => ({
     role: "user" as const,
     content: [{ type: "image" as const, mediaType: "image/png", dataUrl: "data:image/png;base64," + "A".repeat(length), source: { id, kind: "resource" as const } }],
@@ -719,9 +723,21 @@ describe("ZCodium image request policy", () => {
     expect(zcodeSessionRuntimePreferencesResultSchema.parse(oldHost).modelImagePolicy).toBeUndefined();
     const payload = JSON.parse(JSON.stringify({ ...oldHost, modelImagePolicy: limits }));
     expect(zcodeSessionRuntimePreferencesResultSchema.parse(payload).modelImagePolicy).toEqual(limits);
+    const legacy = { imageKb: 120, longestEdge: 1080, totalMb: 3.5, maxImages: 24, evictBatch: 10 };
+    const stored = appSettingsSchema.parse({ modelImagePolicy: legacy });
+    expect(stored.modelImagePolicy).toEqual({ ...legacy, evictAfterIdleSteps: 6 });
+    expect(appSettingsPatchSchema.parse({ modelImagePolicy: legacy }).modelImagePolicy)
+      .toEqual({ ...legacy, evictAfterIdleSteps: 6 });
+    expect(zcodeSessionRuntimePreferencesResultSchema.parse({ ...oldHost, modelImagePolicy: legacy }).modelImagePolicy)
+      .toEqual({ ...legacy, evictAfterIdleSteps: 6 });
+    expect(appSettingsPatchSchema.parse({ modelImagePolicy: { ...legacy, evictAfterIdleSteps: 0 } }).modelImagePolicy)
+      .toEqual({ ...legacy, evictAfterIdleSteps: 0 });
+    for (const evictAfterIdleSteps of [-1, 1.5, 201]) {
+      expect(modelImagePolicySchema.safeParse({ ...limits, evictAfterIdleSteps }).success).toBe(false);
+    }
   });
 
-  it("evicts fifteen oldest images and keeps them out of later requests", async () => {
+  it("evicts nineteen oldest images on the twenty-first image and does not backfill", async () => {
     const state = new Map();
     const rows = Array.from({ length: 22 }, (_, i) => image(String(i)));
     const origins = rows.map((_, time) => ({ time }));
@@ -734,9 +750,95 @@ describe("ZCodium image request policy", () => {
       return images(request.messages).map((block) => block.source?.id);
     };
     expect(await run(20)).toHaveLength(20);
-    expect(await run(21)).toEqual(["15", "16", "17", "18", "19", "20"]);
-    expect(await run(22, 40)).toEqual(["15", "16", "17", "18", "19", "20", "21"]);
+    expect(await run(21)).toEqual(["19", "20"]);
+    expect(await run(22, 40)).toEqual(["19", "20", "21"]);
     expect(images(rows)).toHaveLength(22);
+  });
+
+  it("uses the default two MB cap independently of the twenty-image limit", async () => {
+    const rows = Array.from({ length: 14 }, (_, i) => image(String(i), 150_000));
+    const options = { policy: limits, imageProcessor: processor };
+    expect(images((await projectRequestImages(rows.slice(0, 13), options)).messages)).toHaveLength(13);
+    expect(images((await projectRequestImages(rows, options)).messages).map((item) => item.source?.id))
+      .toEqual(["13"]);
+  });
+
+  function idleRuntime(threshold = limits.evictAfterIdleSteps) {
+    const sessionId = createSessionId("runtime-image-idle");
+    let evictAfterIdleSteps = threshold;
+    const send = vi.fn(async (_request: { messages: ModelInputMessage[] }) => ({
+      text: "ok", finishReason: "stop" as const, usage: {},
+    }));
+    const model = createTestRuntimeModel({ generateText: send });
+    const runtime = createTestAgentRuntime(sessionId, { modelStreaming: "off" }, {
+      eventStore: createTestSessionEventStore(),
+      imageProcessorPort: processor,
+      resolveModelImagePolicy: async () => ({ ...limits, evictAfterIdleSteps }),
+      modelFactory: () => model,
+    }) as unknown as AgentRuntimeInternal;
+    return {
+      send,
+      setThreshold(value: number) { evictAfterIdleSteps = value; },
+      async invoke(messages: ModelInputMessage[], streamRecovery?: RunModelTextRequestOptions["streamRecovery"]) {
+        await runtime.runModelTextRequest({
+          model, messages, latestRealUserMessageIndex: 0, events: [], tools: [], streamRecovery,
+          assistantMessageId: createMessageId(), traceContext: createRootTraceContext({ sessionId }),
+        });
+        return send.mock.lastCall?.[0].messages ?? [];
+      },
+    };
+  }
+
+  const toolImage = (id: string, uri = id): ModelInputMessage => ({
+    role: "tool", toolName: "Read", toolCallId: id,
+    content: [{ ...image(id).content[0]!, source: { kind: "resource", id, uri: "zcode-artifact://" + uri } }],
+  });
+
+  it("stops sending nineteen tool images only after six no-image steps; keeps the latest user image", async () => {
+    const fixture = idleRuntime();
+    const rows = [image("protected"), ...Array.from({ length: 19 }, (_, i) => toolImage("tool-" + i))];
+    expect(images(await fixture.invoke(rows))).toHaveLength(20);
+    for (let step = 0; step < 6; step++) expect(images(await fixture.invoke(rows))).toHaveLength(20);
+    const trimmed = await fixture.invoke(rows);
+    expect(images(trimmed).map((item) => item.source?.id)).toEqual(["protected"]);
+    expect(requestTextBlocks(trimmed).join("\n")).toContain("Media omitted");
+    expect(images(rows)).toHaveLength(20);
+
+    fixture.setThreshold(0);
+    expect(images(await fixture.invoke(rows)).map((item) => item.source?.id)).toEqual(["protected"]);
+    const reread = [...rows, toolImage("reread", "tool-0")];
+    for (let step = 0; step < 8; step++) {
+      expect(images(await fixture.invoke(reread)).map((item) => item.source?.id))
+        .toEqual(["protected", "reread"]);
+    }
+  });
+
+  it("reuses the previous idle snapshot when Core retries a partial model stream", async () => {
+    const fixture = idleRuntime(1);
+    const rows = [image("protected"), toolImage("initial")];
+    await fixture.invoke(rows);
+    expect(images(await fixture.invoke(rows))).toHaveLength(2);
+    expect(images(await fixture.invoke(rows, {
+      attemptId: "fixture-attempt", retryNumber: 1, maxRetries: 3,
+    }))).toHaveLength(2);
+    expect(images(await fixture.invoke(rows))).toHaveLength(1);
+  });
+
+  it("resets the configured idle window on a reread but not on a rejected preflight", async () => {
+    const fixture = idleRuntime(2);
+    const rows = [image("protected"), toolImage("initial", "same")];
+    await fixture.invoke(rows);
+    await fixture.invoke(rows);
+    await fixture.invoke(rows);
+    const extended = [...rows, toolImage("reread", "same")];
+    for (let step = 0; step < 3; step++) expect(images(await fixture.invoke(extended))).toHaveLength(3);
+
+    const protectedTooMany: ModelInputMessage = { role: "user", content: Array.from({ length: 21 }, (_, i) => image(String(i)).content[0]!) };
+    await expect(fixture.invoke([protectedTooMany, ...extended.slice(1)])).rejects.toMatchObject({
+      code: "MEDIA_BUDGET_CURRENT_ATTACHMENT_TOO_LARGE",
+    });
+    expect(fixture.send).toHaveBeenCalledTimes(6);
+    expect(images(await fixture.invoke(extended)).map((item) => item.source?.id)).toEqual(["protected"]);
   });
 
   it("applies the image budget to the actual Responses increment, not to stored images", async () => {

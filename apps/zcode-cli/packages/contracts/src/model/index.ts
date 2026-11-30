@@ -882,6 +882,8 @@ export type ModelStreamEvent =
   | {
       type: "finish";
       finishReason: string;
+      /** 显式 schema 的最终对象序列化；不是流式 delta，也不进入协议投影。 */
+      structuredOutputText?: string;
       providerMetadata?: Record<string, unknown>;
       usage: ModelUsage;
       /** 同 ModelTextResult.signedReasoningReset。 */

@@ -25,7 +25,10 @@ import {
   projectMessagesForMediaBudget,
   projectRequestImages,
   readImagePolicyForMessages,
+  stageImageRequestStep,
+  type ImageRequestActivity,
   type ImageRequestHistory,
+  type ImageRequestStep,
   readRawFinishReason,
 } from "../helpers/index.js";
 import type { RunModelTextRequestOptions, RuntimeModelTextResult } from "../types.js";
@@ -34,9 +37,9 @@ import { modelRequestTokenLimitLogContext } from "./model-token-limits.js";
 import { createModelStreamingEventQueue } from "./model-streaming-event-queue.js";
 import {
   createTextBlock,
-  getOrCreateReasoningBlock,
   getOrCreateTextBlock,
 } from "./reasoning-stream.js";
+import { getOrCreateReasoningBlock } from "../../model/auxiliary-model-options.js";
 import { createRefreshRuntimeHeadersBeforeModelAttempt } from "./model-runtime-headers.js";
 import { isOutputTokenLimitFinishReason } from "./turn-output-token-continuation.js";
 import {
@@ -52,7 +55,16 @@ import {
   type ProviderToolRound,
 } from "../provider-tool-rounds/contract.js";
 
-const imageHistoryByRuntime = new WeakMap<AgentRuntimeInternal, ImageRequestHistory>();
+interface RuntimeImageRequestState {
+  activity: ImageRequestActivity;
+  history: ImageRequestHistory;
+}
+
+const imageStateByRuntime = new WeakMap<AgentRuntimeInternal, RuntimeImageRequestState>();
+
+function requestImageOrigins({ sourceEntries, originEntries }: RunModelTextRequestOptions) {
+  return (sourceEntries ?? originEntries)?.map((_, index) => sourceEntries?.[index] ?? originEntries?.[index]?.[0]);
+}
 
 const TOOL_INPUT_STREAM_DELTA_FALLBACK_FLUSH_CHARS = 4096;
 
@@ -66,8 +78,19 @@ export async function runModelTextRequest(
   this: AgentRuntimeInternal,
   options: RunModelTextRequestOptions,
 ): Promise<RuntimeModelTextResult> {
+  let imageState = imageStateByRuntime.get(this);
+  if (this.resolveModelImagePolicy && !imageState) {
+    imageState = { activity: { seen: new Set(), idleSteps: 0 }, history: new Map() };
+    imageStateByRuntime.set(this, imageState);
+  }
+  const imageStep = imageState && stageImageRequestStep(
+    options.messages,
+    requestImageOrigins(options),
+    imageState.activity,
+    options.streamRecovery !== undefined,
+  );
   return runWithResponsesContinuation(this, options, (projected, continuation) =>
-    runModelTextRequestOnce.call(this, projected, continuation, options),
+    runModelTextRequestOnce.call(this, projected, continuation, options, imageStep),
   );
 }
 
@@ -76,6 +99,7 @@ async function runModelTextRequestOnce(
   options: RunModelTextRequestOptions,
   responsesContinuation: ModelResponsesContinuation | undefined,
   logicalOptions: RunModelTextRequestOptions,
+  imageStep: ImageRequestStep | undefined,
 ): Promise<RuntimeModelTextResult> {
   const finishAssembly = beginLocalTurnPreparation(options.traceContext, "request_assembly");
   const model = options.model;
@@ -102,24 +126,21 @@ async function runModelTextRequestOnce(
   const policy = await readImagePolicyForMessages(this, capabilityProjection.messages);
   // 已续接的请求只上传当次增量，不延用无状态全量投影中的历史淘汰标记。
   const carriesHistory = !responsesContinuation?.previousResponseId;
-  let imageHistory = carriesHistory ? imageHistoryByRuntime.get(this) : undefined;
-  if (policy && carriesHistory && !imageHistory) {
-    imageHistory = new Map();
-    imageHistoryByRuntime.set(this, imageHistory);
-  }
+  const imageHistory = carriesHistory ? imageStateByRuntime.get(this)?.history : undefined;
   const projectedImages = policy ? await projectRequestImages(capabilityProjection.messages, {
     policy,
     imageProcessor: this.imageProcessorPort,
     abortSignal: options.abortSignal,
     latestRealUserMessageIndex: options.latestRealUserMessageIndex,
-    origins: options.sourceEntries?.map((entry, index) => entry ?? options.originEntries?.[index]?.[0]),
     state: imageHistory,
+    step: carriesHistory ? imageStep : undefined,
   }) : undefined;
   const mediaProjection = projectMessagesForMediaBudget(projectedImages?.messages ?? capabilityProjection.messages, {
     latestRealUserMessageIndex: options.latestRealUserMessageIndex,
   });
   options.abortSignal?.throwIfAborted();
-  if (projectedImages) projectedImages.commit();
+  projectedImages?.commit();
+  imageStep?.commit();
   logMediaBudgetProjection(this.logger, options.traceContext, mediaProjection, {
     event: "model.request.media_projection",
     message: "Model request media budget projection",
@@ -209,24 +230,7 @@ async function runModelTextRequestOnce(
     breakdown: contextUsageSnapshot.composition,
   });
 
-  if (!this.shouldStreamModelText()) {
-    const result = await runWithModelInvocationContext(modelInvocationContext, () =>
-      model.generateText(modelRequest),
-    );
-    const normalizedToolCalls = normalizeModelToolCallsForRuntime(result.toolCalls, {
-      logger: this.logger,
-      model: executionModelSelection,
-      source: "generateText",
-      traceContext: projectedOptions.traceContext,
-    });
-    recordRequestContextCompositionUsage(this, contextUsageSnapshot.composition, result.usage);
-    return {
-      ...result,
-      ...(contextUsageBreakdown.length > 0 ? { contextUsageBreakdown } : {}),
-      toolCalls: normalizedToolCalls,
-    };
-  }
-
+  // Provider 只走流式；不让旧 Runtime 配置重新引入非流式请求。
   // blockIndex 是一次响应里所有块（reasoning、text、tool）共用的到达序号，服务端工具分轮时不重置。
   // 不用 provider 事件里的 id：tool_use 事件的 id 是调用 id，不是块位置。
   let nextBlockIndex = 0;

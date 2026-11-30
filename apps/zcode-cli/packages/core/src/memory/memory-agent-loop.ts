@@ -31,8 +31,7 @@ import { isRuntimeReadOnlyBashCommand } from "../tool/handlers/bash-semantics.js
 import type { ToolRegistry } from "../tool/registry.js";
 import type { ExecutableToolCall, ToolExecutionResult } from "../tool/types.js";
 import { resolveContainedMemoryFilePath, resolveSafeMemoryFilePath } from "./memory-file-path.js";
-import { auxiliaryModelOptions } from "../model/auxiliary-model-options.js";
-import { collectAuxiliaryModelStream } from "../runtime/methods/reasoning-stream.js";
+import { auxiliaryModelOptions, runAuxiliaryModelRequest } from "../model/auxiliary-model-options.js";
 
 export type MemoryAgentModelRequest = ModelRequest;
 
@@ -116,10 +115,7 @@ export async function runMemoryAgentLoop(input: {
       tools: rendered.tools,
       toolSearchEnabled: rendered.toolSearchEnabled,
     };
-    const response = await collectAuxiliaryModelStream(
-      input.model.streamText(request),
-      input.abortSignal,
-    );
+    const response = await runAuxiliaryModelRequest(input.model, request);
     input.abortSignal?.throwIfAborted();
 
     const toolCalls = response.toolCalls ?? [];

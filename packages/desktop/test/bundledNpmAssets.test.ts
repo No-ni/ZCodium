@@ -3,12 +3,10 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-import { extractPrebuiltArchive } from "../../../scripts/prebuilt-binary-extract.mjs";
 
 import {
   BUNDLED_NPM_INTEGRITY,
@@ -66,7 +64,7 @@ async function createFakeNpmTarball(
   await mkdir(join(packageRoot, ...spawnArgsSegments.slice(0, -1)), { recursive: true });
   await writeFile(join(packageRoot, ...spawnArgsSegments), options.spawnSource ?? spawnArgsSource);
   const tarballPath = join(root, "npm.tgz");
-  await execFileAsync("tar", ["-czf", "npm.tgz", "-C", "source", "package"], { cwd: root });
+  await execFileAsync("tar", ["-czf", tarballPath, "-C", sourceRoot, "package"]);
   const integrity = `sha512-${createHash("sha512")
     .update(await readFile(tarballPath))
     .digest("base64")}`;
@@ -205,29 +203,6 @@ describe("stageBundledNpm", () => {
     expect(existsSync(join(stagedRoot, "node_modules", "dep", "index.js"))).toBe(true);
     expect(existsSync(join(stagedRoot, "docs"))).toBe(false);
     expect(existsSync(join(stagedRoot, "man"))).toBe(false);
-  });
-
-  it("opens the verified tarball by name while extracting into isolated staging", async () => {
-    const root = await makeRoot();
-    const fake = await createFakeNpmTarball(root);
-    const cacheDir = join(root, "cache");
-    const extract = vi.fn((options: Parameters<typeof extractPrebuiltArchive>[0]) => {
-      // cwd 得跟归档在同一个目录，不依赖 staging 与缓存恰好在同一盘。
-      expect(options.cwd).toBe(cacheDir);
-      expect(relative(cacheDir, options.archivePath)).toBe("npm-1.2.3.tgz");
-      expect(options.extractDir).not.toBe(cacheDir);
-      extractPrebuiltArchive(options);
-    });
-    await stageBundledNpm({
-      cacheDir,
-      download: async (_url: string, destination: string) =>
-        copyFile(fake.tarballPath, destination),
-      extract,
-      glmDir: join(root, "glm"),
-      integrity: fake.integrity,
-      version: "1.2.3",
-    });
-    expect(extract).toHaveBeenCalledOnce();
   });
 
   it("reuses a verified cached tarball without downloading", async () => {

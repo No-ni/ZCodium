@@ -1,8 +1,6 @@
 export interface GitHubUpdateTarget {
   platform: "win" | "mac";
   arch: "x64" | "arm64";
-  /** 由本机构建身份决定；不从 Release、偏好或 renderer 输入推导。 */
-  distribution?: "trial";
 }
 
 export interface GitHubUpdateAsset {

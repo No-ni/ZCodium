@@ -2979,7 +2979,10 @@ describe("ZCodeProtocolAgentServer", () => {
     expect(await first).toHaveProperty("result.session.sessionId", params.sessionId);
   });
 
-  it("keeps session title generation internals out of the visible event stream", async () => {
+  const titleDeliveryKinds = ["desktop-continuous", "web-remote-replayable"] as const;
+  it.each(titleDeliveryKinds)("projects first-turn title independently of live model status (%s)", async (
+    deliveryKind,
+  ) => {
     const notifications: ZCodeProtocolNotification[] = [];
     let eventStore: ZCodeAppOptions["eventStore"];
     let liveSink: ((event: SessionEvent) => void | Promise<void>) | undefined;
@@ -3017,7 +3020,7 @@ describe("ZCodeProtocolAgentServer", () => {
       method: zcodeProtocolMethods.sessionSubscribe,
       params: {
         sessionId: created.session.sessionId,
-        deliveryKind: "desktop-continuous",
+        deliveryKind,
       },
     });
     const emitStoredEvent = async (event: SessionEvent) => {
@@ -3034,19 +3037,6 @@ describe("ZCodeProtocolAgentServer", () => {
       turnId: "turn_title" as SessionEvent["turnId"],
     };
 
-    await emitStoredEvent({
-      ...common,
-      id: "evt_turn_complete" as SessionEvent["id"],
-      payload: {
-        response: "done",
-        tokenCount: 1,
-        toolCallCount: 0,
-        duration: 1,
-        resultType: "success",
-      },
-      sequenceNumber: 0,
-      type: SessionEventType.TurnComplete,
-    });
     await emitStoredEvent({
       ...common,
       id: "evt_title_model_request" as SessionEvent["id"],
@@ -3122,15 +3112,41 @@ describe("ZCodeProtocolAgentServer", () => {
       type: SessionEventType.SessionTitleUpdated,
     });
 
+    await emitStoredEvent({
+      ...common,
+      id: "evt_turn_complete" as SessionEvent["id"],
+      payload: {
+        response: "done",
+        tokenCount: 1,
+        toolCallCount: 0,
+        duration: 1,
+        resultType: "success",
+      },
+      sequenceNumber: 0,
+      type: SessionEventType.TurnComplete,
+    });
+
     const liveEvents = notifications
       .filter((notification) => notification.method === "session/event")
       .map((notification) => zcodeSessionEventSchema.parse(notification.params));
-    expect(liveEvents.map((event) => [event.seq, event.type])).toEqual([
-      [1, "turn.completed"],
-      [2, "session.updated"],
-      [3, "session.titleUpdated"],
-    ]);
-    expect(liveEvents[1]?.payload).toMatchObject({
+    const visibleKinds = [
+      [1, "session.updated"],
+      [2, "session.titleUpdated"],
+      [3, "turn.completed"],
+    ];
+    expect(liveEvents.map((event) => [event.seq, event.type])).toEqual(visibleKinds);
+    // 手机补读只得到标题更新和真正的主轮终态，不会重播标题后台请求或污染主轮重试。
+    if (deliveryKind === "web-remote-replayable") {
+      const recovered = await requestResult(server, {
+        id: 3,
+        method: zcodeProtocolMethods.sessionSubscribe,
+        params: { sessionId: created.session.sessionId, deliveryKind, afterSeq: 1 },
+      });
+      expect(recovered).toMatchObject({
+        events: visibleKinds.slice(1).map(([seq, type]) => ({ seq, type })),
+      });
+    }
+    expect(liveEvents[0]?.payload).toMatchObject({
       _meta: {
         zcode: {
           apiRetry: {

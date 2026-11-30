@@ -11,7 +11,6 @@ declare const __ZCODE_PRODUCT_FLAVOR__: string;
 declare const __ZCODE_ARMS_RUM_ENDPOINT__: string;
 declare const __ZCODE_TELEMETRY_REPORT_ENDPOINT__: string;
 declare const __ZCODIUM_UPDATE_ORIGIN__: string;
-declare const __ZCODIUM_CERTIFICATE_FREE_TRIAL__: boolean;
 declare const __ZCODE_AUTO_UPDATE_ENABLED__: boolean;
 
 export function normalizeZCodeEnv(value: string | undefined): ZCodeEnv {
@@ -68,13 +67,6 @@ export const ZCODE_TELEMETRY_REPORT_ENDPOINT: string =
 /** 桌面自动更新是否启用。 */
 export const ZCODIUM_UPDATE_ORIGIN =
   typeof __ZCODIUM_UPDATE_ORIGIN__ !== "undefined" ? __ZCODIUM_UPDATE_ORIGIN__ : "";
-// 仅打包构建 define 才能打开；普通 Preview、网页和启动参数不能进入免证书试用链路。
-export const ZCODIUM_CERTIFICATE_FREE_TRIAL: boolean =
-  typeof __ZCODIUM_CERTIFICATE_FREE_TRIAL__ !== "undefined" &&
-  __ZCODIUM_CERTIFICATE_FREE_TRIAL__ === true &&
-  ZCODE_PRODUCT_FLAVOR === "preview" &&
-  ZCODE_ENV === "production" &&
-  !ZCODIUM_UPDATE_ORIGIN;
 export const ZCODE_AUTO_UPDATE_ENABLED: boolean =
   typeof __ZCODE_AUTO_UPDATE_ENABLED__ !== "undefined" ? __ZCODE_AUTO_UPDATE_ENABLED__ : false;
 

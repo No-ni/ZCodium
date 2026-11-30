@@ -299,7 +299,6 @@ export interface AgentRuntimeCoreMethods {
     traceContext: TraceContext,
   ): void;
   extractToolCallsFromResult(result: any): ModelToolCall[];
-  shouldStreamModelText(): boolean;
   runModelTextRequest(options: RunModelTextRequestOptions): Promise<RuntimeModelTextResult>;
   logContextUsageSnapshot(
     options: RunModelTextRequestOptions,

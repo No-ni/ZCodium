@@ -4,11 +4,13 @@ import { fileURLToPath } from "node:url";
 import { zstdDecompressSync } from "node:zlib";
 import {
   createMessageId,
+  createProjectId,
   createRootTraceContext,
   createSessionId,
   type ImageProcessorPort,
   type ModelImageContentBlock,
   type ModelInputMessage,
+  type SessionStorePort,
 } from "@zcode/contracts";
 import {
   DEFAULT_MODEL_IMAGE_POLICY,
@@ -19,6 +21,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentRuntimeInternal } from "../../core/src/runtime/internal.js";
 import { createTestAgentRuntime } from "../../core/tests/test-agent-runtime.js";
 import { createTestSessionEventStore } from "../../core/tests/test-event-store.js";
+import { createSqliteSessionStore } from "../src/storage/session-store.js";
 import { TestAiSdkModelAdapter, TestProviderConfigFixture } from "./test-provider-config.js";
 
 const PROVIDER_ID = "recorded-responses";
@@ -45,25 +48,6 @@ function image(data: string): ModelImageContentBlock {
 
 function user(text: string, ...pictures: string[]): ModelInputMessage {
   return { role: "user", content: [{ type: "text", text }, ...pictures.map(image)] };
-}
-
-function completedJson(id: string, cachedTokens?: number) {
-  return Response.json({
-    id,
-    created_at: 1,
-    model: MODEL_ID,
-    status: "completed",
-    output: [
-      {
-        type: "message",
-        id: "msg_result",
-        role: "assistant",
-        status: "completed",
-        content: [{ type: "output_text", text: ANSWER, annotations: [] }],
-      },
-    ],
-    usage: { ...responseUsage(cachedTokens), total_tokens: 10 },
-  });
 }
 
 function created(id: string) {
@@ -131,8 +115,39 @@ function completedStream(id: string, cachedTokens?: number) {
   );
 }
 
+// Runtime 忽略旧的非流式偏好；替身必须按实际出站协议返回 SSE，而不是成功 JSON。
+function completedChatStream() {
+  const chunk = { id: "chat_fixture", object: "chat.completion.chunk", created: 1, model: MODEL_ID };
+  return sse(
+    { ...chunk, choices: [{ index: 0, delta: { role: "assistant", content: ANSWER }, finish_reason: null }] },
+    { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+    { ...chunk, choices: [], usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 } },
+  );
+}
+
+function completedMessagesStream() {
+  const frames = [
+    {
+      type: "message_start",
+      message: {
+        id: "msg_fixture", type: "message", role: "assistant", model: MODEL_ID, content: [],
+        stop_reason: null, stop_sequence: null, usage: { input_tokens: 7, output_tokens: 0 },
+      },
+    },
+    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: ANSWER } },
+    { type: "content_block_stop", index: 0 },
+    { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 3 } },
+    { type: "message_stop" },
+  ];
+  const payload = frames.map((frame) => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join("");
+  return new Response(payload, { headers: { "content-type": "text/event-stream" } });
+}
+
 interface WireRequest {
   encoding: string | null;
+  redirect?: RequestRedirect;
+  pathname: string;
   plaintext: string;
   bytes: number;
   body: {
@@ -144,10 +159,17 @@ interface WireRequest {
 }
 
 type Reply = (request: WireRequest) => Response;
+type FixtureProviderKind = "openai" | "openai-compatible" | "anthropic";
+interface FixtureOptions {
+  baseURL: string;
+  streaming?: boolean;
+  chat?: boolean;
+  responsesStateful?: boolean;
+}
 
 async function withResponsesFixture(
-  options: { baseURL: string; streaming?: boolean; chat?: boolean },
-  run: (fixture: ReturnType<typeof responsesFixture>) => Promise<void>,
+  options: FixtureOptions,
+  run: (fixture: ReturnType<typeof responsesFixture>, dir: string) => Promise<void>,
 ): Promise<void> {
   const root = fileURLToPath(new URL("../../../../../", import.meta.url));
   const cache = join(root, ".cache");
@@ -158,7 +180,7 @@ async function withResponsesFixture(
   const dir = await mkdtemp(join(cache, "responses-request-records-"));
   const fixture = responsesFixture(dir, options);
   try {
-    await run(fixture);
+    await run(fixture, dir);
   } finally {
     // 只删除本用例刚创建的工作树内目录，不触碰其他会话记录。
     if (dirname(await realpath(dir)) === cache) await rm(dir, { recursive: true, force: true });
@@ -167,16 +189,16 @@ async function withResponsesFixture(
 
 function responsesFixture(
   dir: string,
-  options: { baseURL: string; streaming?: boolean; chat?: boolean },
+  options: FixtureOptions,
 ) {
   const sessionId = createSessionId("sess_recorded_responses_fixture");
   const debugDir = join(dir, "rollout");
   const wire: WireRequest[] = [];
   const replies: Reply[] = [];
+  const paths = new Set<string>();
   const transport: typeof fetch = async (url, init) => {
-    expect(new URL(String(url)).pathname).toBe(
-      options.chat ? "/v1/chat/completions" : "/v1/responses",
-    );
+    const { pathname } = new URL(String(url));
+    expect(paths.has(pathname)).toBe(true);
     const encoding = new Headers(init?.headers).get("content-encoding");
     const encoded =
       typeof init?.body === "string"
@@ -185,29 +207,26 @@ function responsesFixture(
     const plaintext = (encoding === "zstd" ? zstdDecompressSync(encoded) : encoded).toString(
       "utf8",
     );
-    const request = { encoding, plaintext, bytes: encoded.byteLength, body: JSON.parse(plaintext) };
+    const request = { encoding, pathname, redirect: init?.redirect, plaintext, bytes: encoded.byteLength, body: JSON.parse(plaintext) };
+    expect(request.body.stream).toBe(true);
     wire.push(request);
     const reply = replies.shift();
     if (!reply) throw new Error("Unexpected fixture request");
     return reply(request);
   };
-  const registry = new TestProviderConfigFixture({
-    providers: {
-      [PROVIDER_ID]: {
-        kind: options.chat ? "openai-compatible" : "openai",
-        baseURL: options.baseURL,
-        apiKey: "fixture-only-key",
-      },
-    },
-  });
-  const model = new TestAiSdkModelAdapter({
-    registry,
-    debugDir,
-    env: {},
-    transport,
-    retry: { maxAttempts: 1 },
-  }).createModel({ providerId: PROVIDER_ID, modelId: MODEL_ID, providerName: "Responses fixture" });
+  function modelFor(kind: FixtureProviderKind, baseURL = options.baseURL, apiKey = "fixture-only-key", responsesStateful?: boolean) {
+    const endpoints = { openai: "/v1/responses", "openai-compatible": "/v1/chat/completions", anthropic: "/v1/messages" };
+    paths.add(endpoints[kind]);
+    const providerId = kind === "openai" ? PROVIDER_ID : `recorded-${kind}`;
+    const registry = new TestProviderConfigFixture({
+      providers: { [providerId]: { kind, baseURL, apiKey, responsesStateful } },
+    });
+    return new TestAiSdkModelAdapter({ registry, debugDir, env: {}, transport, retry: { maxAttempts: 1 } })
+      .createModel({ providerId, modelId: MODEL_ID, providerName: "Responses fixture" });
+  }
+  const model = modelFor(options.chat ? "openai-compatible" : "openai", options.baseURL, undefined, options.responsesStateful);
   let maxImages = 2;
+  let evictAfterIdleSteps = DEFAULT_MODEL_IMAGE_POLICY.evictAfterIdleSteps;
   const prepareForModel = vi.fn<ImageProcessorPort["prepareForModel"]>(
     async ({ data, mediaType }) => ({
       data,
@@ -219,7 +238,7 @@ function responsesFixture(
       transformedSizeBytes: data.length,
     }),
   );
-  const runtime = createTestAgentRuntime(
+  const createRuntime = (sessionStore?: SessionStorePort) => createTestAgentRuntime(
     sessionId,
     {
       workingDirectory: dir,
@@ -227,16 +246,21 @@ function responsesFixture(
     },
     {
       modelFactory: () => model,
+      sessionStore,
       resolveModelImagePolicy: async () => ({
         ...DEFAULT_MODEL_IMAGE_POLICY,
         maxImages,
         evictBatch: 1,
+        evictAfterIdleSteps,
       }),
       eventStore: createTestSessionEventStore(),
       imageProcessorPort: { prepareForModel, resizeToFit: vi.fn() },
     },
   ) as unknown as AgentRuntimeInternal;
+  let runtime = createRuntime();
   return {
+    modelFor,
+    reopen(sessionStore: SessionStorePort) { runtime = createRuntime(sessionStore); },
     wire,
     replies,
     prepareForModel,
@@ -244,9 +268,12 @@ function responsesFixture(
     setMaxImages(value: number) {
       maxImages = value;
     },
-    invoke(messages: ModelInputMessage[]) {
+    setIdleSteps(value: number) {
+      evictAfterIdleSteps = value;
+    },
+    invoke(messages: ModelInputMessage[], selected = model) {
       return runtime.runModelTextRequest({
-        model,
+        model: selected,
         messages,
         latestRealUserMessageIndex: messages.findLastIndex((message) => message.role === "user"),
         events: [],
@@ -276,11 +303,10 @@ function responsesFixture(
 }
 
 describe("Responses Runtime → SDK → transport → request records", () => {
-  it.each([true, false])("keeps explicit zero and unreported cache reads distinct (streaming=%s)", async (streaming) => {
-    await withResponsesFixture({ baseURL: officialBase, streaming }, async (fixture) => {
-      const complete = streaming ? completedStream : completedJson;
+  it.each([true, false])("keeps explicit zero and unreported cache reads distinct (legacy streaming preference=%s)", async (streaming) => {
+    await withResponsesFixture({ baseURL: officialBase, responsesStateful: true, streaming }, async (fixture) => {
       for (const [index, cacheRead] of [4, 0, undefined].entries()) {
-        fixture.replies.push(() => complete(`resp_cache_${index}`, cacheRead));
+        fixture.replies.push(() => completedStream(`resp_cache_${index}`, cacheRead));
         const result = await fixture.invoke([user("fixture cache")]);
         expect(result.usage).toMatchObject({ inputTokens: 7, cacheReadTokens: cacheRead ?? 0 });
         const page = await fixture.readRecords(index + 1);
@@ -291,10 +317,130 @@ describe("Responses Runtime → SDK → transport → request records", () => {
     });
   });
 
+  it("retains the session downgrade across Chat, Messages, endpoint and key changes, with no redirect relaxation", async () => {
+    await withResponsesFixture({ baseURL: officialBase, responsesStateful: true }, async (fixture, dir) => {
+      const chat = fixture.modelFor("openai-compatible");
+      const messages = fixture.modelFor("anthropic");
+      const updated = fixture.modelFor("openai", "https://updated.invalid/v1", "fixture-replaced-key", true);
+      const optedOut = fixture.modelFor("openai", "https://updated.invalid/v1", "fixture-replaced-key", false);
+      fixture.replies.push(
+        () => completedStream("resp_seed"),
+        () => Response.json({ error: { code: "session_cannot_continue", message: "fixture" } }, { status: 400 }),
+        () => completedStream("resp_fallback"),
+        completedChatStream,
+        completedMessagesStream,
+        () => completedStream("resp_opted_out"),
+        () => completedStream("resp_updated_read_unavailable"),
+        () => completedStream("resp_updated"),
+      );
+      const first = user("fixture history");
+      const history = [first, { role: "assistant", content: ANSWER } as const, user("fixture follow-up")];
+      const toolCall = { id: "call_fixture", name: "Read", input: { path: "fixture.txt" } };
+      const protocolHistory: ModelInputMessage[] = [
+        ...history,
+        { role: "assistant", content: "", toolCalls: [toolCall] },
+        { role: "tool", toolCallId: toolCall.id, toolName: toolCall.name, content: "fixture result" },
+        user("fixture question after tool"),
+      ];
+      const dbPath = join(dir, "responses-test.sqlite");
+      const store = await createSqliteSessionStore({ dbPath });
+      try {
+        const session = await store.createSession({
+          id: fixture.sessionId, projectID: createProjectId("recorded-responses"), directory: dir,
+          slug: "recorded-responses", title: "fixture", version: "test",
+        });
+        fixture.reopen(store);
+        const save = vi.spyOn(store, "saveSessionEntry").mockRejectedValueOnce(new Error("fixture storage unavailable"));
+        await fixture.invoke([first]);
+        await expect(fixture.invoke(history)).resolves.toMatchObject({ text: ANSWER });
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(await store.sessionEntries({ sessionID: fixture.sessionId })).toEqual([]);
+        await expect(fixture.invoke(protocolHistory, chat)).resolves.toMatchObject({ text: ANSWER });
+        expect(save).toHaveBeenCalledTimes(2);
+        expect(await store.sessionEntries({ sessionID: fixture.sessionId })).toEqual([
+          expect.objectContaining({ type: "runtime/responses_stateless", data: true }),
+        ]);
+        expect((await store.getSession(fixture.sessionId))?.time.updated).toBe(session.time.updated);
+      } finally {
+        store.close();
+      }
+      const reopened = await createSqliteSessionStore({ dbPath });
+      try {
+        const read = vi.spyOn(reopened, "sessionEntries").mockRejectedValueOnce(new Error("fixture storage read unavailable"));
+        fixture.reopen(reopened);
+        await expect(fixture.invoke(protocolHistory, messages)).resolves.toMatchObject({ text: ANSWER });
+        await fixture.invoke(history, optedOut);
+        expect(read).not.toHaveBeenCalled();
+        await fixture.invoke(history, updated);
+        await fixture.invoke(history, updated);
+        expect(read).toHaveBeenCalledTimes(2);
+      } finally {
+        reopened.close();
+      }
+
+      expect(fixture.wire.map(({ pathname }) => pathname)).toEqual([
+        "/v1/responses", "/v1/responses", "/v1/responses", "/v1/chat/completions", "/v1/messages",
+        "/v1/responses", "/v1/responses", "/v1/responses",
+      ]);
+      const [, rejected, fallback, chatWire, messagesWire, optOutWire, ...updatedWires] = fixture.wire;
+      expect(rejected?.body.previous_response_id).toBe("resp_seed");
+      for (const request of [fallback, ...updatedWires]) {
+        expect(request?.redirect).toBe("error");
+        expect(request?.body.store).toBe(false);
+        expect(request?.body).not.toHaveProperty("previous_response_id");
+        expect(request?.plaintext).toContain("fixture history");
+      }
+      expect(optOutWire?.body.store).toBe(false);
+      for (const request of [chatWire, messagesWire]) {
+        expect(request?.body).toHaveProperty("messages");
+        expect(request?.body).not.toHaveProperty("store");
+        expect(request?.body).not.toHaveProperty("previous_response_id");
+      }
+      expect(chatWire?.body.prompt_cache_key).toEqual(expect.any(String));
+      expect(chatWire?.plaintext).toContain('"role":"tool"');
+      expect(messagesWire?.plaintext).toContain('"type":"tool_result"');
+      expect(messagesWire?.body).not.toHaveProperty("prompt_cache_key");
+      expect(messagesWire?.plaintext).toContain('"cache_control"');
+    });
+  });
+
+  it("counts a Responses fallback as one idle step and records the eventual full-payload reduction", async () => {
+    await withResponsesFixture({ baseURL: officialBase, responsesStateful: true }, async (fixture) => {
+      fixture.setIdleSteps(2);
+      const rejectId = () => Response.json({ error: PREVIOUS_ID_ERROR }, { status: 404 });
+      fixture.replies.push(
+        () => completedStream("resp_idle_0"),
+        () => completedStream("resp_idle_1"),
+        rejectId, () => completedStream("resp_idle_2"),
+        rejectId, () => completedStream("resp_idle_3"),
+      );
+      const pixels = Buffer.alloc(12_000, 0x61).toString("base64");
+      const messages = [user("fixture first image", pixels)];
+      await fixture.invoke(messages.slice());
+      for (let step = 1; step <= 3; step++) {
+        messages.push({ role: "assistant", content: ANSWER }, user("fixture idle step " + step));
+        await expect(fixture.invoke(messages.slice())).resolves.toMatchObject({ text: ANSWER });
+      }
+      expect(fixture.wire.map(({ body }) => body.previous_response_id)).toEqual([
+        undefined, "resp_idle_0", "resp_idle_1", undefined, "resp_idle_2", undefined,
+      ]);
+      const dataUrl = image(pixels).dataUrl;
+      expect(fixture.wire.map(({ plaintext }) => plaintext.includes(dataUrl)))
+        .toEqual([true, false, false, true, false, false]);
+      const before = fixture.wire[3]!;
+      const after = fixture.wire[5]!;
+      expect(after.plaintext).toContain("Media omitted");
+      expect(after.bytes).toBeLessThan(before.bytes);
+      const page = await fixture.readRecords(6);
+      expect(page.records.find((row) => row.sentBytes === before.bytes)).toMatchObject({ imageCount: 1 });
+      expect(page.records.find((row) => row.sentBytes === after.bytes)).toMatchObject({ imageCount: 0 });
+    });
+  });
+
   it.each(["http", "sse"] as const)(
     "records the tool-image increment and the %s fallback against the actual image budget",
     async (failure) => {
-      await withResponsesFixture({ baseURL: officialBase, streaming: true }, async (fixture) => {
+      await withResponsesFixture({ baseURL: officialBase, responsesStateful: true, streaming: true }, async (fixture) => {
         fixture.replies.push(
           () => sse(created("resp_tool"), toolAdded, toolDelta, toolDone, finished),
           () => completedStream("resp_tool_result", 1),
@@ -454,8 +600,8 @@ describe("Responses Runtime → SDK → transport → request records", () => {
       }));
       fixture.replies.push(
         () => new Response(null, { status: 415 }),
-        () => completedJson("resp_custom"),
-        () => completedJson("resp_custom_again"),
+        () => completedStream("resp_custom"),
+        () => completedStream("resp_custom_again"),
       );
       const history = [
         user("fixture old", HISTORY_PICTURE),
@@ -521,7 +667,7 @@ describe("Responses Runtime → SDK → transport → request records", () => {
         ]),
       );
       expect(page.records.find((row) => row.httpStatus === 415)?.firstTextMs).toBeUndefined();
-      expect(page.records.every((row) => row.tokensPerSecond === undefined)).toBe(true);
+      expect(page.records.find((row) => row.httpStatus === 415)?.tokensPerSecond).toBeUndefined();
     });
   });
 
@@ -531,22 +677,7 @@ describe("Responses Runtime → SDK → transport → request records", () => {
       const chat = protocol === "chat";
       await withResponsesFixture({ baseURL: "https://model.invalid/v1", chat }, async (fixture) => {
         fixture.setMaxImages(1);
-        fixture.replies.push(() =>
-          chat
-            ? Response.json({
-                id: "chat_fixture",
-                model: MODEL_ID,
-                choices: [
-                  {
-                    index: 0,
-                    message: { role: "assistant", content: ANSWER },
-                    finish_reason: "stop",
-                  },
-                ],
-                usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 },
-              })
-            : completedJson("resp_stateless"),
-        );
+        fixture.replies.push(chat ? completedChatStream : () => completedStream("resp_stateless"));
         const old = user("fixture historical image", HISTORY_PICTURE);
         await expect(
           fixture.invoke([old, user("fixture valid current", CURRENT_PICTURE)]),
@@ -604,7 +735,7 @@ describe("Responses Runtime → SDK → transport → request records", () => {
   ] as const)(
     "records %s received in the same transport chunk as an SSE error and never replays",
     async (_kind, output) => {
-      await withResponsesFixture({ baseURL: officialBase, streaming: true }, async (fixture) => {
+      await withResponsesFixture({ baseURL: officialBase, responsesStateful: true, streaming: true }, async (fixture) => {
         fixture.replies.push(
           () => completedStream("resp_seed"),
           () => sse(created("resp_partial"), ...output, expired),

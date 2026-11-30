@@ -97,7 +97,6 @@ import { discoverSkillsForContext } from "./context.js";
 import { createConfigOnlyContextSnapshot } from "./context.js";
 import { initializeMessageHistoryFromContext } from "./context.js";
 import { extractToolCallsFromResult } from "./context.js";
-import { shouldStreamModelText } from "./context.js";
 import { runModelTextRequest } from "./model.js";
 import { emitModelStreamingEvent } from "./model-streaming-event.js";
 import { createModelStatusSink } from "./model-status.js";
@@ -310,7 +309,6 @@ export function installAgentRuntimeMethods(ctor: AgentRuntimeConstructor): void 
   proto.createConfigOnlyContextSnapshot = createConfigOnlyContextSnapshot;
   proto.initializeMessageHistoryFromContext = initializeMessageHistoryFromContext;
   proto.extractToolCallsFromResult = extractToolCallsFromResult;
-  proto.shouldStreamModelText = shouldStreamModelText;
   proto.runModelTextRequest = runModelTextRequest;
   proto.emitModelStreamingEvent = emitModelStreamingEvent;
   proto.createModelStatusSink = createModelStatusSink;

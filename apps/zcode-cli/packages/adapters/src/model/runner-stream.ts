@@ -191,6 +191,7 @@ export async function* runStreamText(input: {
     const toolCallAssembler = new StreamingToolCallAssembler({ logger: input.logger });
     let streamIterator: AsyncIterator<TextStreamPart<ToolSet>> | undefined;
     let streamReachedNaturalEnd = false;
+    let structuredFinish: Extract<ModelStreamEvent, { type: "finish" }> | undefined;
     let attemptFailed = false;
     let awaitIteratorClose = false;
     let terminalStatusPublished = false;
@@ -524,6 +525,11 @@ export async function* runStreamText(input: {
         }
         if (event.visibleEvents.length > 0) {
           for (const visibleEvent of event.visibleEvents) {
+            if (input.request.responseJsonSchema && visibleEvent.type === "finish") {
+              // 流读完后 SDK 才能解析完整对象；不能把半成品或后续断流当作完成。
+              structuredFinish = visibleEvent;
+              continue;
+            }
             const observation = observeVisibleStreamEvent(visibleEvent, Date.now() - startedAt);
             await publishVisibleMilestones(observation);
             streamOutputCommitted = streamOutputCommitted || observation.outputCommitted;
@@ -693,6 +699,22 @@ export async function* runStreamText(input: {
             continue;
           }
         }
+      }
+
+      if (structuredFinish && !emittedError) {
+        if (["error", "other", "unknown"].includes(structuredFinish.finishReason)) {
+          throw new Error("Structured model stream ended without a valid completion");
+        }
+        let structuredOutputText: string | undefined;
+        try {
+          structuredOutputText = JSON.stringify(await streamResult.output);
+        } catch {
+          // SDK 的解析错误可能带原始输出，不能进入诊断或请求记录。
+          throw new Error("Structured model stream returned invalid output");
+        }
+        input.request.abortSignal?.throwIfAborted();
+        if (structuredOutputText === undefined) throw new Error("Structured output is unavailable");
+        yield withRepairMarker({ ...structuredFinish, structuredOutputText });
       }
 
       logStreamDiagnostics({

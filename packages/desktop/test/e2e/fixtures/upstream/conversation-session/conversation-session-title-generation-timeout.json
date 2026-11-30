@@ -10,7 +10,7 @@
         "kind": "main",
         "timingPolicy": "controlled-stream",
         "source": "synthetic",
-        "syntheticReason": "真实 provider title 延迟不可控；该 case 需要稳定制造 15s 之后、60s 之前才返回的标题响应。"
+        "syntheticReason": "扣住标题流直到主轮 idle，放行后再延迟 20s，验证标题不会阻塞主轮且能在原超时边界内回写。"
       },
       "maxMatches": 1,
       "match": {
@@ -21,21 +21,34 @@
       "response": {
         "statusCode": 200,
         "statusMessage": "OK",
-        "delayMs": 20000,
         "headers": {
-          "content-type": "application/json; charset=utf-8"
+          "content-type": "text/event-stream; charset=utf-8"
         },
-        "body": "{\"id\":\"upstream-e2e-title-generation-timeout-title\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"e2e-case-lifecycle 技能说明\\\"}\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":125,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":24,\"service_tier\":\"standard\"}}"
+        "releaseAfterChunks": 1,
+        "chunks": [
+          {
+            "text": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"upstream-e2e-title-generation-timeout-title\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":125,\"output_tokens\":0}}}\n\n",
+            "offsetMs": 0
+          },
+          {
+            "text": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "offsetMs": 0
+          },
+          {
+            "text": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"{\\\"title\\\":\\\"e2e-case-lifecycle 技能说明\\\"}\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":24}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+            "offsetMs": 20000
+          }
+        ]
       }
     },
     {
       "id": "title-generation-timeout-main-response",
-      "description": "V01: 主回复快速完成，验证 title sidecar 独立慢回写，不阻塞主 turn idle。",
+      "description": "V01: 扣住主轮完成事件直到观测到标题出站；放行后主轮不等慢标题即可 idle。",
       "metadata": {
         "kind": "main",
-        "timingPolicy": "fast-text",
+        "timingPolicy": "controlled-stream",
         "source": "synthetic",
-        "syntheticReason": "核心断言在 title sidecar 超时边界；主回复只需要稳定完成并暴露 marker。"
+        "syntheticReason": "主轮必须一直等到观察到标题出站才放行，才能确定两者独立调度。"
       },
       "maxMatches": 1,
       "match": {
@@ -48,12 +61,20 @@
       "response": {
         "statusCode": 200,
         "statusMessage": "OK",
-        "text": {
-          "id": "upstream-e2e-title-generation-timeout-main",
-          "inputTokens": 160,
-          "outputTokens": 12,
-          "text": "e2e-title-timeout-ok"
-        }
+        "headers": {
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "releaseAfterChunks": 1,
+        "chunks": [
+          {
+            "text": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"upstream-e2e-title-generation-timeout-main\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":160,\"output_tokens\":0}}}\n\n",
+            "offsetMs": 0
+          },
+          {
+            "text": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"e2e-title-timeout-ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":12}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+            "offsetMs": 0
+          }
+        ]
       }
     }
   ]

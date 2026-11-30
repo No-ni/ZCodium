@@ -2442,10 +2442,6 @@ const koKR: Record<string, string> = {
   "updateDialog.autoDownloadAndInstall": "다음부터 업데이트를 자동으로 다운로드하고 설치",
   "updateDialog.downloadingAction": "다운로드 중",
   "updateDialog.downloadProgress": "다운로드 진행률",
-  "updateDialog.downloadTrial": "체험판 다운로드",
-  "updateDialog.revealTrialInstaller": "파일 관리자에서 보기",
-  "updateDialog.trialSafetyNotice":
-    "체험판 설치 파일에는 시스템이 신뢰하는 게시자 서명이 없습니다. ZCodium은 검증된 파일의 위치만 표시하며 운영 체제가 설치를 차단할 수 있습니다.",
   "updateDialog.restartToUpdate": "다시 시작하여 업데이트",
   "updateDialog.skipVersion": "이 버전 건너뛰기",
   "updateDialog.later": "나중에",

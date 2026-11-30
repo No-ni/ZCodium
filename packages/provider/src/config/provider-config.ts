@@ -130,27 +130,6 @@ export type ProviderLogoRef = Readonly<z.infer<typeof providerLogoDataSchema>>;
 
 export type ProviderApiConfigInput = Readonly<z.infer<typeof providerApiDataSchema>>;
 
-/** 只信正式 API origin 和 Base URL，不用渠道显示名识别或让兼容中转保存响应。 */
-export function isOfficialOpenAIResponsesApi(
-  type: ProviderApiType | undefined,
-  baseUrl: string,
-): boolean {
-  if (type !== "openai-responses") return false;
-  const raw = baseUrl.trim();
-  if (!/^https:\/\/api\.openai\.com(?::443)?\/v1\/?$/iu.test(raw)) return false;
-  try {
-    const url = new URL(raw);
-    return (
-      !url.username &&
-      !url.password &&
-      url.origin === "https://api.openai.com" &&
-      (url.pathname === "/v1" || url.pathname === "/v1/")
-    );
-  } catch {
-    return false;
-  }
-}
-
 export class ProviderApiConfig extends ConfigOverlay<ProviderApiConfig> {
   readonly type?: ProviderApiConfigInput["type"];
   readonly baseUrl?: ProviderApiConfigInput["baseUrl"];

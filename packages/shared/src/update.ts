@@ -32,8 +32,7 @@ export type UpdateCheckResultPayload =
  */
 export interface GitHubUpdatePresentation {
   releaseUrl: string;
-  delivery: "installer" | "disk-image" | "release-page" | "manual-file";
-  trial?: true;
+  delivery: "installer" | "disk-image" | "release-page";
 }
 
 export type UpdateStatePayload =

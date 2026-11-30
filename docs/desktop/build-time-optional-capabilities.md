@@ -8,7 +8,6 @@
 | --- | --- | --- |
 | ARMS RUM 上报 | `ZCODE_ARMS_RUM_ENDPOINT` | 主进程与渲染进程的 ARMS SDK 以 `enable: false` 初始化，不产生上报 |
 | 事件上报（数仓） | `ZCODE_TELEMETRY_REPORT_ENDPOINT` | 遥测事件在发送前直接返回 |
-| 免证书试用 | `ZCODIUM_CERTIFICATE_FREE_TRIAL=1`，同时要求生产环境、Preview 身份、无显式更新源 | 关闭；正式发布保持签名更新路径。详见[发行手册](../specs/zcodium/upstream-and-release.md#免证书试用构建)。 |
 | 自有清单更新 | `ZCODE_AUTO_UPDATE`（`1`、`true`、`yes` 为启用）与 `ZCODIUM_UPDATE_ORIGIN` | 不使用显式清单更新器；没有显式源的 ZCodium 正式包走 GitHub |
 
 这些配置不用于控制 ZCodium 正式包的 GitHub 检查，也不允许恢复官方上报或官方更新。

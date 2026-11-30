@@ -1,20 +1,374 @@
-# ZCodium 公开维护历史
+# ZCodium v4 维护历史
 
-这里只记录可公开的基线和工程证据，不包含个人环境、凭据、安装路径或运行日志。
+以下记录保留当时的工作树、验证和本机操作证据。里面的「未出包」「本轮通过」以及产物路径只适用于对应阶段，不是现行指令、当前状态或可继续使用的安装包。当前进度见[维护状态](maintenance.md)，正式操作按[同步与发行手册](upstream-and-release.md)。
 
-## ZCodium 4.1.0 源码准备
+## 导入进度与发行门禁
 
-- 吸收官方 ZCode `v4.0.0`，保留自有数据根、更新源、自定义模型渠道、会话请求记录、已登记的只读资源及自托管远控。
-- 新增 GitHub 正式版自动检查、发布说明和应用内下载；安装仍由用户决定，不回退到官方更新服务。
-- 加入 GitHub 手动发版构建、签名和来源证明规则。提交源码不构建、不发布；正式安装、现网更新及真机验收不在此记录的验证范围内。
-- 2026-11-29 公开快照检查（基于官方 `a4b444514`）：更新、工作流及许可工程测试 20/20；类型、Lint（有告警，无错误）、变更架构和 SQLite schema 检查通过。架构工具回归 71 通过、1 跳过。未打包、未验证签名或现网两版升级。
-- 用冻结依赖（pnpm `10.33.2`，禁用安装脚本）重新生成并校验了许可声明及清单。仅清理孤立锁条目和不属于生产图的旧许可映射；原始证据及尚待复核的 15 项材料记录保留，完整性校验不等于许可复核。
-- 干净检出的推送演练确认旧测试仍要求官方桌面品牌和 Linux 安装包，并依赖未生成的 CLI `dist`。已按现行规格更新测试并直接读取真实契约源码；相关四个工程文件 29/29，不更改应用行为或跳过门禁。
+| 范围                   | 当前工作树状态                                                                                                                                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 旧版归档和独立 v4 分支 | 已建立；归档核验 109 项未提交变更，原工作树保留                                                                                                                                                                                 |
+| 品牌、桌面发布目标     | 已替换桌面身份与安装图标；目标限 Win NSIS / macOS DMG。手动 GitHub workflow 尚未接入，未出包                                                                                                                                    |
+| 业务数据根             | 已切换 Desktop/Host、CLI 默认配置/会话、用户资源、受管 worktree、Server 默认布局。Agent spawn 显式传父 Host 的数据根。保留项目 `.zcode` 兼容和显式历史读取，不迁移真实数据。                                                    |
+| 自有更新源             | 自动、手动、强更入口无自有源时关闭；只接受构建期显式配置的 HTTPS origin，不发送官方 JWT 或设备 ID。未运行更新安装测试                                                                                                           |
+| 隐私和官方云边界       | 移除 ARMS SDK、默认采样和崩溃采集；Desktop/CLI 官方账号禁用，欢迎页走 API Key/跳过；封堵业务 API、官方图标/市场探测、预装下载、远端制品及官方 Web 分享/中继入口；可选 OTLP 需同源自建配置。未完成冷启动出网证明或全量发行审计。 |
+| 渠道请求体压缩         | 已接入 v4 渠道配置、设置草稿与传输；8 个 CLI 回归通过，桌面保存/切换 E2E 尚未验证                                                                                                                                               |
+| 本机用量               | 设置入口已直连 v4 本机用量组件，不挂载套餐探测；未运行桌面断网验收，其他官方额度入口仍待剥离                                                                                                                                    |
+| 总结模型               | 记忆设置页提供本机自配 Key 模型和思考档；同一 Host preference 为标题、目标标题和项目记忆提取提供独立选择，失效回退原路径。远端 source-settings 暂不跨设备取模型目录。                                                           |
+| 手机远控与机器人       | 已接 v4 自托管 relay、手机扫码和 AstrBot v2 loopback 桥；协议回环验证通过，未验证真机/公网部署、真实 AstrBot 平台、实际 Host 快照恢复。                                                                                         |
+| 系统提示词             | 已移植[旧版三处内置文案定制](prompt-text.md)；权限与运行机制不变，尚未运行场景回归。                                                                                                                                            |
+| 已安装应用数据         | 仍未确定迁移策略，不触碰真实数据                                                                                                                                                                                                |
 
-## 2026-11-29 免证书试用链路工程验证
+## 首次移植的验证与发行门禁
 
-- 基于公开基线 e6feb9a49，仅实现独立的试用构建和下载／定位路径，不降低正式签名与发布边界。构建开关、工作流、更新源、安装包校验及许可工程用例 30/30；桌面打包配置、身份和安全用例 29/29。Windows 在合成文件上确认证书无关的下载标记与完整性复验。
-- 类型、Lint（无错误）、变更架构和文档检查通过；架构工具回归 71 通过、1 跳过。未提交或推送，未触发 GitHub runner，未在 Windows/macOS 上打包、安装或回放实际升级。
+- 根 `corepack pnpm typecheck`、架构检查（与 HEAD 的 v4 基线比较）、`git diff --check` 通过。`corepack pnpm lint` 通过（534 warnings、0 errors）；新改的欢迎/API Key、记忆设置及机器人组件未新增 Hook 诊断，渠道模块已有的 Hook 告警未扩大。定向工程测试 19/19，CLI 的压缩与闲时标题共 14/14。
+- 定向测试覆盖业务出口负向拦截、CLI OAuth 禁用、OTLP 允许列表、数据根、总结偏好 schema 与失效回退、无官方中继、扫码授权过期/重放、SID 隔离、一次性 WS 票据、loopback AstrBot 鉴权/重连不重交。另执行 CLI 请求压缩、闲时标题回归。以上是确定性测试，不是桌面验收。
+- 单独准备纯 TypeScript CLI 依赖后检查 adapters/core/bootstrap；不运行下载、资产 staging 或 Electron 安装打包。依赖由旧阶段的 isolated linker（关闭安装脚本和 optional）准备；正常 hoisted lock 安装曾报 `uglify-js@3.19.3` 缺项。工具链有版本偏差，不据此认证发行包。
+- 保留显式第三方模型与 Bot API、普通 MCP OAuth，以及旧版协议/本机历史入口。项目级 `.zcode` 配置与远端旧协议布局不一概改名。仍需系统覆盖独立 Server、插件可选资源、本机断网和真实网络追踪；部分上游账号/市场/推送的 schema、测试、文档和兼容入口仍在，不能把源码扫描写成“绝无请求”。
+- 已跑配对与转发回环及 AstrBot 桥接的握手、未配置项目拒绝、伪造回调拒绝和同进程重连不重交；没有运行真实 Electron、手机或 AstrBot，也没有部署公网中继。仍需验证首次启动、设置落盘、真实 replayable attachment 恢复、权限交互和任务不重放。测试计划见 [验收场景](acceptance.md)，具体使用见 [自托管部署](self-hosted-setup.md)。
+- 未提交、推送、触发 Actions、打包、安装或访问真实用户数据。唯一手动 GitHub 构建迁移及许可证清单再生成仍是发行前工作。
 
-- 标注为试用模式的公开提交 186c73f73 经代理推送通过（受影响工程测试 341 通过、2 跳过）。[首次 GitHub 试用构建](https://github.com/No-ni/ZCodium/actions/runs/46267052042) 在前置门禁中止，未到打包，无制品、tag 或 Release。用同一检出复现全量 Git 路径超过 1 MiB 子进程缓冲限制。
-- 本地修复改为按根目录和子目录、大小写不敏感的指令文件名筛选。工作流及相关工程测试 27/27；真实检出加替身 GitHub API 的完整门禁、类型、Lint（无错误）与变更架构检查通过。修复尚未提交推送，未重试远端构建。
+首次发行前必须通过冷启动、本机用量、遥测/官方云出网与端到端门禁；v3 的闪屏不能直接推定在 v4 复现。
+
+## 2026-11-27：仅 fork 差异的静态审查
+
+- 修正自托管手机页的版本跳转和无效选设备入口；保留 bootstrap 代际校验。Desktop 同 SID 重连不清除已签发的二维码，迟到的签发结果不影响新窗口。未改变 Host attachment 与桌面 continuous 链路。
+- 总结模型的记忆提取请求与工具执行改用同一模型快照；Agent 的系统存储默认值及 Host 的会话证据跟随自选数据根。保留显式覆盖及用户 home 的 CLI 配置，不搬移已有数据。
+- OTLP 不再拼接新旧端点或 headers。自有更新清单及直接引用的产物地址拒绝官方服务域，强更配置不跟随重定向；此检查不等同于验证自动更新器的完整下载重定向链。
+- AstrBot 按稳定 `commandId` 去重；只有明确未受理才释放入站登记；长文本分帧保留内容和 Unicode 字符，回放仍受原窗口限制。
+- `corepack pnpm typecheck`、CLI adapters/core/bootstrap 分包类型检查、根 `corepack pnpm lint`（534 warnings、0 errors）、本轮三个 CLI 文件的定向 Oxlint（0 warnings、0 errors）、基线架构检查和 `git diff --check` 通过。全 CLI lint 的聚合脚本未通过：收到 `No files found to lint` 的非 JSON 输出，不能记为通过。工具版本与仓库 pin 有偏差，未安装新依赖。
+- 用户要求只做静态检查：未运行单测、集成测试、E2E 或实际应用。本轮不认证冷启动、实际数据库落点、手机/真实 AstrBot 重连、全进程出网或更新下载；不提交、推送、部署或打包。
+
+## 界面一致性复核（首次本机装机之后）
+
+- 初次 Windows x64 本地包已覆盖安装到 4.0.0；当时只核对安装器、版本和运行文件摘要，未验收实际界面。装机反馈后发现：原生图标正确，但 HTML 启动层、React 标记、空白会话水印、Web 标签/页头和底栏仍有独立实现。不能再用包体检查替代这些入口的验收。
+- 恢复 ZCodium 图样、空态珊瑚水印及 AstrBot 图标。工作区和设置页的左下角恢复「偏好设置」，使用统计走现有设置导航和本机 Agent 统计，不加载账号或套餐摘要。帮助改为本 fork 链接；自托管中继鉴权失败不提示官方登录。
+- 移植路径复核：渠道压缩（草稿、Provider 配置、HTTP transport），总结模型（本机记忆设置 → Agent 标题、目标标题、记忆提取），提示词（三处已登记定制），本机用量（AppUsagePanel → Agent 记录），自托管远控（配置门禁 → 同一 Host attachment），AstrBot（显式项目 → 本机桥）均有源码入口。此项只验证接线，不计作各功能完整真机验收。
+- 仍不等于旧版所有行为：v4 手机需要部署自有 HTTPS 中继（可以仅部署在局域网），未内置旧版桌面 LAN 直连服务；其他历史套餐/反馈组件仍在源码，未认证所有入口。正式冷启动出网与手机、机器人真机仍待验证。未重新打包或安装 UI 修复。
+- 品牌/入口门禁 7/7、fork 定向回归 10/10 和隔离浏览器场景 4/4（深浅主题 × 宽窄视口）通过；Lint 534 warnings / 0 errors，改动组件定向 Hooks 检查 0 warnings / 0 errors；浏览器使用真实底栏和图标，设置导航目标、平台与远控使用夹具，不代表整机 Electron 或真机手机验收。全量 TypeScript 在本次本地 pnpm 安装中仍受 React 18/19 声明冲突阻塞，不能记为通过。
+
+## 2026-11-27：UI 修复后的重打包与覆盖安装
+
+- 使用 `.zcodium-validation` 隔离环境按既有本机流程重建：`corepack pnpm --filter @zcode/desktop build:no-runtime-assets` → `bundle -- --os win --arch x64 --skip-prepare --skip-build`。构建期 `ZCODE_ENV=production`、`ZCODE_TARGET_OS=win32`、`ZCODE_TARGET_ARCH=x64`，未签名；未触发 GitHub Actions。
+- 产物 `.zcodium-validation/local-win-x64-dist-repack/ZCodium-4.0.0-win-x64.exe`，202,613,866 字节（193.2 MiB，预算 500 MiB 内），SHA256 `7a54616358f3d56de61759e4778eb4cb63b461d59a1bc263a38f5deb1a54eb3e`；`win-unpacked/app.asar` 370,294,270 字节，SHA256 `4be072dc74488d5d540565be2387485fbd672b7112ca51ea8d9621a6abd16758`。
+- 静默覆盖安装退出码 0；安装器日志阶段完整（`installer-initialized mode=silent` 至 `install-completed`），安装位置沿用 `C:\Program Files\ZCodium`，HKLM 卸载项仍为 ZCodium 4.0.0（`/allusers`），没有产生 HKCU 重复项。
+- 安装后核对：`ZCodium.exe` 与 `resources/app.asar` 的 SHA256 均与打包产物一致；版本/产品名 4.0.0/ZCodium。从已安装 asar 取出的 `out/renderer/index.html` 标题为 ZCodium，启动 logo 走 `./logo/icons/512x512.png`，renderer 入口 `IntlProvider-DqQ1Lh19.js` 与本次构建一致（构建产物含「偏好设置」「使用统计」文案）。
+- 旧版本清理走了 `manifest-missing` 的 preserve 分支：v4 的 `writeWindowsInstallManifest` 只挂在随包携带真实 CUA helper 的分支，本机包未写 `.zcode-install-manifest`，因此安装目录保留旧版遗留的 `resources/web-remote`、`remote-assets` 和 `.zcodium-install-manifest`。属既有构建逻辑，本次未修改。
+- 手机远控页头属于 `packages/web` 的自分发页面，不在桌面安装包内；本次没有重建该 Web 产物。
+- 未验证：安装后首次启动与真实界面交互、手机远控/真机、AstrBot 真机、冷启动出网和自动更新。未提交、推送或触发 Actions；上一包 `local-win-x64-dist-final` 仍在隔离目录，可用于回退。
+
+## 2026-11-27：模型与设置定制
+
+- 针对[模型渠道与设置](provider-and-settings.md)执行隔离的 `scripts/zcodium/provider-settings.test.mts`，3/3 通过。覆盖智能容量与手动豁免、目录去重和显式容量、鉴权头覆盖、同地址备用路径、官方域请求前拒绝；使用内存替身，不请求真实供应商，未执行桌面 E2E。
+- 根 Lint 528 条告警、0 错误，相关 Hooks 无新增诊断；架构和差异检查通过。根 `typecheck` 因未改动 UI 文件中的 React 类型版本混用报告 55 条诊断，未通过。
+
+## 2026-11-28：切换本地 v4 主线
+
+- 以现有 v4 工作树接管本地 `main`；原 v3.18.2 分支改名 `codex/legacy-v3.18.2`。原工作树和独立旧版归档均保留原有改动，不合并旧线、不变更远端分支。
+- 提交前复核暂存文件，没有发现本机产物、缓存或凭据字面量候选；根 Lint 为 528 条告警、0 错误。根类型检查仍报告与此前逐条相同的 55 条 React 类型版本混用诊断，涉及文件均不在本轮提交差异中。此次未执行产品或真机测试，不作为发布验收。
+
+## 2026-11-28：将 v4 主线检出到项目根目录
+
+- `main` 的提交不变；过渡工作树已解除 `main` 的占用。切换前，核对了 v3 根目录的 109 项未提交改动与旧版归档一致，另留本地 Git stash。
+- 将原有 16 项未提交文档改动恢复到根目录，核验 Git 差异一致后更新此处与维护状态。未推送、未打包或安装，未迁移应用数据。
+
+## 2026-11-28 总结模型流式请求
+
+- 基于本地 `main` 的 `e83dea535`（官方基线 `v4.0.0`）。标题与记忆共用后台流式收集，验收口径见 [ZC4-SUM-02](acceptance.md)；未做真实 Provider、桌面或手机验收。
+- 本机 Vitest 用工作树内的临时配置指向当前 Contracts 源码和根 Zod 4，避开旧 `dist` 和包内 Zod 3。6 个相关套件共 172 项通过、5 项失败；相同环境下用 HEAD 的 Memory 循环与模型夹具重跑，复现相同 5 项。补充推理块回放断言后，标题流和记忆循环的 2 个定向套件 70/70 通过。
+- 根与 CLI lint、变更架构检查、文档检查通过。根类型检查缺本地 OTLP 类型依赖；CLI 全量类型检查缺 Turbo，Core 单包类型检查受旧 Contracts 类型产物阻塞，未计作通过。
+
+## 2026-11-28 高级配置与图片请求预算
+
+- 基于本地 main（官方基线 v4.0.0）。基础设置新增「高级配置」，图片分区整组应用；普通对话、工具后续请求及使用历史的总结/验证请求沿用现有图片处理端和 40 MiB 全媒体保护，独立控制图片预算。验收定义见 [ZC4-IMAGE-01](acceptance.md)。
+- 隔离工作树内跑媒体预算、Memory 循环、图像处理适配器 3 个套件，109/109 通过。使用工作树内 Vitest 配置指向当前 Contracts 源码和根 Zod 4，避开旧依赖产物。覆盖 Host 偏好校验、下一请求读取变更、按张数/字节批量淘汰、跨轮不回填、保护本轮图片、工具图和 WebP 边界；未运行真实桌面、手机和远端 Provider 验收。
+- 根与 CLI lint 通过（无错误），架构和文档检查通过。根类型检查只报告桌面本地 OTLP 依赖缺失；CLI 全量类型检查缺 Turbo，受影响包的直接类型检查也遇到旧 Contracts 类型产物问题，未计作通过。
+
+## 2026-11-28 手机远控启动配置诊断
+
+- 在本地 v4.0.0 维护线上修正桌面启动配置与手机 Web 操作限制混报。开发版复用现有 dotenv 读取层，地址和设备密钥保持同源，正式版仍需显式启动环境。配置出错只向桌面返回分类，不请求中继、不下发密钥。契约与部署步骤分别见 [远控](remote-and-bots.md)、[部署说明](self-hosted-setup.md)。
+- 隔离工作树运行 4 个启动配置回归和 2 个本机回环中继回归，全部通过；根 lint、变更架构和文档检查通过。根类型检查仍只报告桌面本地 OTLP 依赖缺失。未启动真实 Electron/手机，也未用真实自建站点扫码；验收场景登记为 ZC4-RC-02。
+
+## 2026-11-28 拆分标题与记忆总结模型
+
+- 本地 v4.0.0 维护线将两个选择器移到「高级配置 → 辅助模型」；兼容旧共享选择，单项恢复默认只影响自身。边界见[总结模型](summary-model.md)，验收为 `ZC4-SUM-01`。自主模式和工具审批未改。
+- 隔离工作树的设置及协议回归 2/2 通过；使用当前 Contracts 源码和根 Zod 4 的 CLI 标题、闲时标题和记忆循环 78/78，记忆提取独立路由定向 1/1。扩展记忆提取套件另有 4 项读写状态及后续消息断言失败；用 HEAD 的对应生产路径和模型夹具重跑后复现同样 4 项，不算通过。
+- 根与 CLI Lint 通过，无相关新增 Hook 诊断；变更架构、文档、差异检查及 UI 和桌面 E2E 的定向类型检查通过。全仓类型检查仍受本地桌面 OTLP 依赖缺失阻塞，CLI 全量类型检查缺 Turbo。新增桌面设置场景只登记在待审目录，未运行真实 Electron、手机、Provider 或发行验证。
+
+## 2026-11-28 Windows x64 本地覆盖升级
+
+- 用户明确要求本机打包与安装。以本地 `main` 的 `f912c6046` 构建 ZCodium 4.0.0 正式版，桌面与 Agent 使用当次源码；复用未改动的 Windows x64 原生入口辅助程序。未推送、未触发 Actions、未签名；包体未新增 Linux 或远端运行资源。
+- 初次封装遇 NSIS 工具下载超时；从镜像取得锁定版本并逐一核对 SHA-256，使用已验证的 Windows 包体继续封装。安装器 `208620364` 字节（199.0 MiB），SHA-256 `790cda72599c787baf86fa29c694182eb227c2bdfc93de0611c82235b6e087e8`，未超 500 MiB 预算。包体核对正式版身份、提交号、设置文案和 Agent 代码；随包 Electron Node 模式执行 Agent `--version` 返回 4.0.0。
+- 静默覆盖沿用原 per-machine 安装，退出码 0，记录 `install-completed`。安装后的可执行文件、`app.asar` 和 Agent SHA-256 均与包内文件一致；已重启并观察到新窗口响应。未备份应用，未手工迁移或清理用户数据；删除临时安装器、更新清单及主要解包文件，未递归清空中间目录。
+- 未验证真实 Provider 总结、设置交互 E2E、手机远控/AstrBot 或冷启动的完整出网行为；窗口出现与包体核对不代表这些场景通过。
+
+## 2026-11-28 核对本机数据路径与设置文案
+
+- 在本地 v4 维护线 `89c080e54` 核对当前本机数据根。旧翻译没有随实际路径切换；五种界面语言均改为说明选择父目录、固定 `.zcodium/v2`、保存时复制和重启后生效。同步纠正个性化和用户命令提示、清除数据提示、CLI 帮助、诊断工具及对应规格。未改设置复制契约，未读取或搬动真实数据。
+- 修正 Windows 安装位置兜底和旧卸载器目录保护、插件贡献目录的本机默认根、开发诊断路径及相关夹具示例。保留项目兼容、远端协议布局和显式历史读取。规则见[本机数据路径核对](network-and-storage.md#本机数据路径核对)；新增源码检查纳入推送门禁。
+- 数据根源码回归 3/3 通过。工作树隔离夹具验证了复制自有数据、不覆盖目标文件、不复制启动设置或旧品牌数据、Windows 正式版/Preview/旧品牌安装目录拦截，以及 stdio tap 默认和自定义根。根类型检查、根与 CLI Lint、CLI i18n 定向类型检查、变更架构和文档检查通过。CLI 全量类型检查未执行到包级，因为本地缺 Turbo。
+- 未打包、安装或重启现有应用；未运行真实 Electron、手机、Windows 安装器或迁移/恢复插件。Desktop E2E 的历史 fixture 路径需先与运行时对齐；源码及隔离夹具不代替 `ZC4-STORAGE-01` 实机验收。
+
+## 2026-11-28 复查路径消费者与 CLI 会话库边界
+
+- 继续使用本地 v4 维护线 `89c080e54`，保留上一轮未提交改动。修正工作流保存预览、技能来源路径兜底、五种语言的远端配置同步提示、`/init` 帮助、CUA 开发缓存同步和 macOS 诊断的默认路径。未改变工作流真正写入方、远端部署布局、项目级兼容或历史恢复入口。
+- 对齐 Desktop E2E runner、隔离 HOME 的共用数据根、`CDD01` 与工作流用例。隔离配置验证表明：未显式配置的 CLI 会话库会随新数据根变化，显式库仍使用原位置；App 只复制 `.zcodium/v2`。设置页补上五语提示，`CDD01` 显式固定夹具的 CLI 库，不能用于证明默认库接续。
+- 路径工程门禁 7/7、Desktop E2E 路径工具工程测试 8/8、CLI 路径隔离验证、根及 CLI Lint、CLI Contracts 定向类型检查、变更架构、文档检查、诊断脚本语法检查通过。CLI 全量类型检查仍缺 Turbo。
+- 只做源码与隔离验证；未运行真实 Electron 冷重启、远端同步、macOS 签名诊断或安装器，未打包、安装或操作真实用户数据。其他专用旧夹具尚未逐案回放。
+
+## 2026-11-28 核对 CLI 文案和桌面隔离夹具
+
+- 基线仍为本地 v4 维护线 `89c080e54`，保留前两轮未提交差异。修正 `/init` 模型提示里的全局指令路径；`ListSavedWorkflows` 的全局目录说明复用 CLI 已有定义路径常量。补齐设置目录来源、用户指令、会话库、工作流和隐私说明等仍指向旧品牌的文档。没有扩大提示词、查找顺序、迁移或权限边界。
+- 对齐确认使用本机隔离数据的设置、凭据、任务/会话、插件、附件等 Desktop E2E 夹具，以及本地 MCP 进程与诊断归档夹具；工作区就绪探针以 runner 的默认对话绝对路径为准。大任务工具强制显式选择工作树内的隔离 profile，不从真实 HOME 推导两个数据库。保留项目级 `.zcode`、远端协议目录和显式历史兼容。详见[数据路径核对](network-and-storage.md#本机数据路径核对)。
+- 路径源码门禁 9/9、桌面及性能工具工程测试 25/25、CLI 工作流文案定向用例 1/1 通过。已有 Contracts 生成物仍含旧的项目工作流路径，先在工作树内重新编译 Contracts 再验证源码对应的目录。根与 Desktop E2E 类型检查、根及 CLI Lint（有存量告警、无错误）、变更架构（0 项违规）、文档、脚本语法和差异检查通过；History First 与 CDD01 的 fixture manifest 静态检查通过。
+- 未执行 Electron 冷重启、逐案 E2E、系统凭据、远端或安装器实机验证；未打包、未安装，未操作真实用户数据。默认 CLI 会话库迁移仍不是本次范围。
+
+## 2026-11-28 本机数据路径全面复核
+
+- 基线仍为本地 v4 维护线 `89c080e54`。按桌面 App、CLI 用户配置与运行存储、开发诊断工具、当前文档和本机夹具逐类核对。修正旧品牌的任务库/会话库、Hook 信任库、插件缓存、全局设置文档及本机/同进程 Server 夹具等；Windows 工作流文件夹具按文件系统分隔符断言。保留项目目录、远端部署协议、显式历史读取，以及旧行值和发行历史记录；外部目标的业务路径按其版本复核。
+- 扩展原有推送门禁：五语文案与实现的固定后缀一起检查，识别不同分隔符、跨行路径参数和当前用户目录路径；作用域和精确例外见[本机数据路径验收](acceptance.md)。最终扫描 6,990 个当前文件，未发现命中门禁且未归类的旧本机路径。数据根回归 11/11；架构工具套件 71 通过、1 跳过（隔离测试目录内通过 Git ceiling 阻止探测外层仓库）；桌面工程测试 17/17、CLI 浏览器状态及工作流存储 13 通过、1 跳过。
+- 工作树内的隔离运行确认了 App 只复制当前数据、不覆盖目标/不复制启动设置或旧品牌数据、Windows 安装目录拦截、stdio tap 落点，以及 CLI 默认库随所选父目录变化、显式库保持不变。根和 Desktop E2E 类型检查、根和 CLI Lint（有存量告警）、变更架构、文档、语法及差异检查通过；CDD01 和虚拟项目 fixture manifest 静态检查通过，后者仍有 matcher 覆盖告警。
+- 没有用旧桌面产物冒充当前源码的验收。未运行真实 Electron 冷重启、安装器覆盖或外部远端回放，未打包、安装、推送或操作真实用户数据；未改变会话接续策略。
+
+## 2026-11-28 会话请求记录
+
+- 基于本地 v4 维护线 `89c080e54`，保留工作树原有改动。会话顶栏新增纯图标，打开与调用轨迹独立的右侧页；CLI 按实际出站追加终态元数据，Host 按会话分页并汇总，不保存正文、不补录旧聊天。统计口径见[会话请求记录](model-request-records.md)，交互验收见 `ZC4-REQUESTS-01`。
+- 工作树内使用注入的假 transport 和隔离文件夹具运行请求压缩、请求记录两个 Vitest 套件，**13/13** 通过。覆盖 Brotli 415 后 Gzip 独立计数、关闭时 UTF-8 字节相同、图片和响应字节、首正文及输出速度、取消、两会话并发隔离、分页与全量汇总、失败行和敏感内容不入记录。Vitest 使用当前 Contracts 源码与根 Zod 4，未连接真实 Provider。
+- UI/Services 定向类型检查通过；CLI Adapter 直接类型检查遇到现有 `dynamic-workflow/dist` 的 `commitHoleFill` 残留，换用工作树内从当前源码生成的隔离声明后通过。UI/Services 定向 Lint 和 CLI Lint 无错误，保留存量告警；变更架构 0 违规，文档链接和差异检查通过。
+- 未运行 Electron、手机、真实 Provider 或部署验收，未打包、安装、提交或操作真实用户数据。真机验收仍待 `ZC4-REQUESTS-01`；当前 Fetch 不提供可验证的上传结束时点，发送耗时为 `—`。
+
+## 2026-11-28 会话请求记录复查
+
+- 在本地维护线 `89c080e54` 的现有实现上复现四项问题：传输层以结构化异常返回的 `415` 丢失状态码；自然结束但被重试的空流误记成功；残行吞掉紧随其后的正常记录；模型和渠道标签的前导空白绕过绝对路径过滤。修复统计、追加边界和标签净化，不改变网络重试策略，不回写历史文件。
+- 侧页请求明确绑定当前工作区连接，旧服务的读结果无法覆盖新连接的投影；桌面 continuous 与手机 replayable 的路由和恢复机制不变。`ZC4-REQUESTS-01` 补充旧连接迟到结果的验收条件，仍待实机。
+- 四项新增断言均在修复前复现失败；修复后请求记录、压缩和空流重试共 4 个定向套件 **142/142** 通过。UI 及依赖、CLI Adapter（使用隔离声明）的定向类型检查通过；定向 UI Lint 和 CLI Lint 无错误，变更架构 0 违规。只使用隔离目录与假 transport，未启动 Electron、手机或真实 Provider，未提交或打包。
+
+## 2026-11-28 会话请求记录补测
+
+- 在本地维护线 `89c080e54` 的现有实现上，使用假 transport 分别复现流式和非流式出站已失败、调用方随后取消退避时误记为「已取消」。采集层改为在传输报错时判定；响应读取异常同样区分先失败还是先取消，已读取字节保留。未发出的重试不入账，原有重试策略、会话归属及历史文件不变。
+- 新增 5 个回归用例：流式和非流式退避取消、响应读取异常的两种先后顺序、48 批并发追加共 240 条同时间记录后插入较新记录。分页无重复遗漏、总计不受游标限制；2 个退避复现用例在修复前均失败，修复后请求记录、压缩和空响应重试共 4 套件 **147/147** 通过。
+- CLI Adapter 定向类型检查（使用隔离声明）和 CLI Lint 通过（0 错误、88 告警）；变更架构 0 违规，文档和格式检查通过。只用工作树内隔离目录和模拟响应，未启动桌面、手机或真实模型渠道，未打包或提交。`ZC4-REQUESTS-01` 实机验收仍待执行。
+
+## 2026-11-28 会话请求记录版重新打包与覆盖安装
+
+- 用户明确要求重新打包并安装。以本地 `main` 的 `d6ebfa514` 为基线（上一包装自 `f912c6046`），构建期 `ZCODE_ENV=production`、`ZCODE_TARGET_OS=win32`、`ZCODE_TARGET_ARCH=x64`；未签名、未推送、未触发 Actions。Node 24.18.0 与 CLI 声明的 24.14.0 有偏差，只产生 engine 警告。
+- 本机补了两处环境（不改源码）：PATH 前置指向 corepack 缓存 pnpm 10.33.2 的本地 shim，供嵌套脚本直接调用 `pnpm`；为 `apps/zcode-cli` 三个陈旧 workspace 链接补 junction（`telemetry→contracts`、`bootstrap→telemetry`、`zcode-cua-plugin→@zcode/zcode-cua`），否则 `@zcode/telemetry` 解析不到 `@zcode/contracts/telemetry`。
+- 构建顺序：`prepare:agent-bundle`（按当次源码重建 CLI app-server bundle、官方插件 runtime/seed、随包 npm 与 koffi）→ `build:no-runtime-assets`（tsup + vite，渲染入口 `IntlProvider-BPaqny4J.js`，产物含「请求记录」「使用统计」「高级配置」）→ `bundle -- --os win --arch x64 --skip-prepare --skip-build`，输出到 `.zcodium-validation/local-win-x64-dist`；复用未改动的原生入口辅助程序与 NSIS 缓存。
+- 包体：安装器 `ZCodium-4.0.0-win-x64.exe` 208846506 字节（199.2 MiB，500 MiB 内），SHA-256 `d0a68ef55dec54d42b9eb948c7be15cd6c5298513c93f6b2e718af2746a138f1`；`win-unpacked/app.asar` 372993365 字节，SHA-256 `9d06268464923175d4da891c2993419781ecfadf8d9168cfefa130a82ea3cbe2`；`resources/glm/zcode.cjs` 15879263 字节，SHA-256 `a2a780d3ec40bb9969e5c5943b7f4c1c989bd090cbb346802e42e0c4fb1a1221`。`build-meta.json` 为 4.0.0 / commit `d6ebfa51`；`out/renderer/index.html` 标题 ZCodium、logo 走 `icons/512x512.png`；Agent bundle 含 `model-requests-v1-` 记录实现。
+- 静默覆盖：先停掉在运行的 14 个进程（请求关闭主窗口 10 秒未退后强制结束），安装退出码 0，`ZCode-installer.log` 从 `installer-initialized mode=silent` 走完到 `install-completed`，`process-cleanup-completed stage=stop-completed`。仍为 原有每机安装目录，HKLM 卸载项 ZCodium 4.0.0，无 HKCU 重复项；安装后 `ZCodium.exe`、`app.asar`、`resources\glm\zcode.cjs` 的 SHA-256 均与包体一致。旧 `resources/web-remote`、`remote-assets` 和 `.zcodium-install-manifest` 仍走 preserve 分支保留。
+- 启动：从应用目录重启后主窗口出现且响应，主进程 4.0.0，Agent 走包内 `resources\glm\zcode.cjs`；先在仓库工作目录启动的一次性验证里 Agent 解析到工作树 `apps/zcode-cli/packages/cli/dist/zcode.cjs`，与包内为同一构建、SHA-256 相同。首次用 `Start-Process` 重启时继承了父进程的 `ELECTRON_RUN_AS_NODE=1`，Electron 按 Node 模式退出；清掉该变量后正常。
+- 未验证：请求记录页的真实交互与 Provider 请求、手机远控/AstrBot、冷启动出网与自动更新；包体和启动证据不替代这些验收。未备份应用、未迁移或清理用户数据；本次产物目录（含安装器）保留用于回退，未提交、未推送。
+
+## 2026-11-29 会话请求记录侧栏改版
+
+- 在本地 `d6ebfa514` 基线上完成侧栏圆角卡片、整卡头部展开和窄栏重排。CLI 在每次有效出站观测客户端正文发送完成，并保存实际渠道名称快照和辅助用途；旧行只按当前 Host 的渠道 ID 做只读名称兜底。旧时长和用途不补写。
+- Node 24.14.0 下，隔离的定向回归 6 套件 **161/161** 通过：模拟 HTTP 直连和代理、扣除发送后的响应等待、同地址并发取消、Brotli/Gzip 分别计时、渠道快照更新、精确 ID 兜底、标题与记忆调用归因。Shared 契约、CLI Adapter、UI 与 Services 定向类型通过；CLI 和变更范围 Lint 无错误，变更架构 0 违规。
+- 在独立无头浏览器夹具中渲染真实侧栏组件和主题样式（仅用合成数据，不启动 App），验证 530 px 浅色、322 px 深色布局、圆角、字号缩放、箭头右置和无横滚；同时验证点击模型名展开、收起、显示辅助徽标和已测／未采集时长。未执行完整桌面键盘及远控端到端验收。
+- 用途徽标缩为「标题」「记忆」并移到状态旁，保留悬停和辅助阅读的完整文案。复用隔离夹具验证中英文、530 px 浅色和 322 px 深色布局：徽标与状态同一行、不占模型列，普通请求无徽标，展开不受影响。
+- 未启动 ZCodium、手机或真实 Provider，未打包、安装、提交或接触真实会话历史。`ZC4-REQUESTS-01` 真实环境验收仍待执行。
+
+## 2026-11-29 侧栏改版重新打包与覆盖安装（安装包落桌面）
+
+- 用户明确要求按最新代码重新构建 Windows x64、安装包放桌面并覆盖安装。工作树在 `d6ebfa514` 之上还有未提交的侧栏改版改动（CLI 采集、Shared 契约、UI 组件与文档），构建按工作树当前内容，`build-meta` 仍记录 `d6ebfa51`（提交号不反映脏树）；正式版环境同上，未签名、未推送、未触发 Actions。
+- 复用上一轮的本机环境（pnpm shim、`apps/zcode-cli` 三个 workspace 链接）；顺序同前：`prepare:agent-bundle` → `build:no-runtime-assets`（渲染入口 `IntlProvider-D1hZozwc.js`）→ `bundle -- --os win --arch x64 --skip-prepare --skip-build`，输出到 `.zcodium-validation/local-win-x64-dist-r2`，上一包目录保留作回退。`afterPack` 与 verify 的 `@babel/runtime` 提示同前，未阻断。
+- 包体：安装器 `ZCodium-4.0.0-win-x64.exe` 208861261 字节（199.2 MiB），SHA-256 `0ce5aec8c7fe0d16d89b609dff6967a457f2753650b1f5600afc076858d96b7c`，已复制到 桌面同名文件（同哈希）；`win-unpacked/ZCodium.exe` 246339072 字节 SHA-256 `1c6fe2af659577bbdc9aa60d7248205bde9afdb152a88d1a37f2eab253bca3a9`；`app.asar` 372998093 字节 SHA-256 `0bf30f9eb6d7bd206c0cddeef7f86844649d764aa5f9ce193d69c9d1d8f12809`；`resources/glm/zcode.cjs` 15881009 字节 SHA-256 `2ac4ee56c52be3c91f29f621aa0541404c92ead44b384ee3350d7707ec3bd688`。
+- 包内核对：`out/renderer/assets/IntlProvider-D1hZozwc.js` 含「未采集」「标题生成」「记忆总结」和短徽标文案；`out/host/index.js` 含 `projectLegacyModelRequestProviderNames` 与 `providerName`；Agent bundle 含 `title-generation`、`memory-summary` 用途标识。
+- 覆盖安装：安装前运行 15 个进程，请求关窗 10 秒未退后强制结束；`/S /allusers` 静默安装退出码 0，`ZCode-installer.log` 从 `installer-initialized mode=silent` 到 `install-completed`，`cleanup-backup-completed failed=0`。仍为 原有每机安装目录，HKLM 卸载项 ZCodium 4.0.0，无 HKCU 重复项；安装后 `ZCodium.exe`、`app.asar`、`resources\glm\zcode.cjs` 的 SHA-256 与包体一致，FileVersion 4.0.0。
+- 启动：从应用目录重启，主窗口出现且响应，共 13 个进程；Agent 与插件 host 均运行包内 `resources\glm\zcode.cjs`。`~/.zcodium/v2/logs/2026-11-29.log` 与 `~/.zcodium/cli/log/zcode-2026-11-29.jsonl` 启动后继续更新。
+- 未验证：请求记录侧栏的真实交互与真实 Provider 请求、手机远控/AstrBot、冷启动出网与自动更新，不替代 `ZC4-REQUESTS-01` 实机验收。工作树改动未提交、未推送；本轮与上一轮产物目录均保留。
+
+## 2026-11-29 模型请求策略与远控连接版重新打包与覆盖安装（安装包落桌面）
+
+- 用户再次要求按最新代码重建 Windows x64、安装包放桌面并覆盖安装。工作树在 `d6ebfa514` 之上另有 102 个文件、3151 行新增的未提交改动（模型请求策略与请求压缩、官方插件市场、预装工具只读资源、手机远控连接方式、自动更新等），仍按工作树当前内容构建，`build-meta` 记 `d6ebfa51`（脏树）；正式版环境、未签名、未推送、未触发 Actions。
+- 复用本机 pnpm shim 与 workspace 链接；顺序同前 `prepare:agent-bundle` → `build:no-runtime-assets` → `bundle -- --os win --arch x64 --skip-prepare --skip-build`，输出到 `.zcodium-validation/local-win-x64-dist-r3`，r2 目录保留回退；构建日志 `.zcodium-validation/logs/r3-build.log`。
+- 包体：安装器 `ZCodium-4.0.0-win-x64.exe` 220680944 字节（210.4 MiB，500 MiB 内），SHA-256 `3dd7f2e7ced570f444810755b1fb20b49440919524e773d287416dbf07e6df89`，已复制到 桌面同名文件（同哈希）；`win-unpacked/ZCodium.exe` SHA-256 `7b51d26dc14fde92f500239c3e79fe6c8252bcd5218b7c038812afe4d08dc386`；`app.asar` 430867258 字节 SHA-256 `0cb87ca33aa0cc580b7fff2d98274253bba50395f27fcd38e74fae51b3dd95b1`；`resources/glm/zcode.cjs` 15893852 字节 SHA-256 `c9cbd37e67e34ae870cd1cb3d50c1bb1fe04b9881801d9c2a85a8fc9a4de5143`。`build-meta` buildTime 为 2026-11-29T08:04:17Z。
+- 包内核对：主渲染入口 `out/renderer/assets/IntlProvider-JAqDjbB2.js` 与手机远控入口 `out/mobile-remote-control/assets/IntlProvider-GYQJeT-q.js` 均含「局域网直连」「自托管中继」「AstrBot」「Zstd」；Agent bundle 含 `zstd` 与标题/记忆用途标识；host 含 `relayConfiguration` 与 `preinstalled`。
+- 覆盖安装：安装前 13 个进程，请求关窗 8 秒未退后强制结束；`/S /allusers` 静默安装退出码 0，`ZCode-installer.log` 走完 `install-completed`。仍为 原有每机安装目录，HKLM 卸载项 ZCodium 4.0.0，无 HKCU 重复项；安装后 `ZCodium.exe`、`app.asar`、`resources\glm\zcode.cjs` 的 SHA-256 与包体一致，FileVersion 4.0.0。
+- 启动：从应用目录重启，13 个进程、主窗口响应，Agent 走包内 `resources\glm\zcode.cjs`；`~/.zcodium/v2/logs/2026-11-29.log` 启动后继续更新。
+- 未验证：真实 Provider 请求与图片预算、手机/移动端远控与 AstrBot、自动更新链、官方插件市场页面，不替代 `ZC4-REQUESTS-01`、`ZC4-MARKET-01`、`ZC4-ASSET-01` 等实机验收。工作树改动未提交、未推送；r2 与 r3 产物目录均保留。
+
+## 2026-11-29 GitHub 手动更新检查版重新打包与覆盖安装（安装包落桌面）
+
+- 用户再次要求按最新代码重建、安装包放桌面并覆盖安装。工作树此时已由用户提交且干净，HEAD 为 `f98d6bf3b`（上一轮构建基线 `d6ebfa514`），新增 5 个提交：完善模型请求策略与会话请求记录、恢复官方插件市场与预装工具资源、恢复手机远控局域网与自托管中继、增加 GitHub 正式版手动更新检查、同步文档。仍按正式版环境构建，未签名、未推送、未触发 Actions。
+- 复用本机 pnpm shim 与 workspace 链接；顺序同前 `prepare:agent-bundle` → `build:no-runtime-assets` → `bundle -- --os win --arch x64 --skip-prepare --skip-build`，输出到 `.zcodium-validation/local-win-x64-dist-r4`，r2/r3 目录保留回退；构建日志 `.zcodium-validation/logs/r4-build.log`。
+- 包体：安装器 `ZCodium-4.0.0-win-x64.exe` 220701599 字节（210.5 MiB，500 MiB 内），SHA-256 `f2ec33449dc9dc38e4bdcc4b0b67785cce29d2db830797905556b32d21ef4132`，已复制到 桌面同名文件（同哈希）；`win-unpacked/ZCodium.exe` SHA-256 `bfba2de9626cfab60d6ef858a091d306411ebcfd94bb926af1bc90af1d054679`；`app.asar` 430955101 字节 SHA-256 `d425c60f081599949765a938f8a9ed8d69b80b8c7c57aec4c382cd77ba668074`；`resources/glm/zcode.cjs` 15894505 字节 SHA-256 `0c994ad705b9386a078eecdf77829a57f3255b26ade181d5f155c3aad7d05752`。`build-meta` 为 4.0.0 / buildCommitId `f98d6bf3` / buildTime 2026-11-29T10:15:31Z，首次记录到新的提交号。
+- 包内核对：主渲染入口 `out/renderer/assets/IntlProvider-D9vKtRyT.js` 含 GitHub 更新检查文案；Agent bundle 含 `github` 与 `zstd`。
+- 覆盖安装：安装前 17 个进程，请求关窗 8 秒未退后强制结束；`/S /allusers` 静默安装退出码 0，`ZCode-installer.log` 走完 `install-completed`。仍为 原有每机安装目录，HKLM 卸载项 ZCodium 4.0.0；安装后 `ZCodium.exe`、`app.asar`、`resources\glm\zcode.cjs` 的 SHA-256 与包体一致，FileVersion 4.0.0。
+- 启动：从应用目录重启，14 个进程、主窗口响应，Agent 走包内 `resources\glm\zcode.cjs`；`~/.zcodium` 日志启动后继续更新。
+- 未验证：GitHub 手动更新检查的真实网络与下载页、真实 Provider 请求、手机远控/AstrBot、官方插件市场页面，不替代 `ZC4-REQUESTS-01`、`ZC4-MARKET-01`、`ZC4-ASSET-01` 等实机验收。工作树干净、未提交新改动；r2/r3/r4 产物目录均保留。
+
+## 2026-11-29 v4.1.0 发布准备版重新打包与覆盖安装（安装包落桌面）
+
+- 用户要求按最新工作树再次构建并更新。工作树在 `f98d6bf3b` 之上有 67 项未提交改动：根版本升到 4.1.0 并新增 `zcodeCompatibility.minCompatibleVersion = 4.0.0`，新增 GitHub 发布检查 provider、更新对话框与自动下载设置、图片预算「无新图保留步数」，以及发布脚本 `scripts/zcodium/desktop-release.mjs`、`create-update-manifest.mjs` 和 `.github/workflows/desktop.yml`（三者未跟踪）；同时按新规范删除了多份 `AGENTS.md`。未签名、未推送、未触发 Actions。
+- 复用本机 pnpm shim 与 workspace 链接；顺序同前 `prepare:agent-bundle` → `build:no-runtime-assets` → `bundle -- --os win --arch x64 --skip-prepare --skip-build`，输出到 `.zcodium-validation/local-win-x64-dist-r5`，r2–r4 目录保留回退；构建日志 `.zcodium-validation/logs/r5-build.log`。
+- 包体：安装器 `ZCodium-4.1.0-win-x64.exe` 220726584 字节（210.5 MiB，500 MiB 内），SHA-256 `904a9cde49e5fdae7593af87dcd1c94b93e84f0bba6601ffff1867a0ba622d0b`，已复制到桌面同名文件，并删除上一轮放到桌面的 4.0.0 副本（哈希核对为 `f2ec3344…` 后才删）；`win-unpacked/ZCodium.exe` SHA-256 `5c37b4482ab78ea7b3027ad10d495243a2c35fbd9ad6a2a80ebb8f85818c0b38`；`app.asar` 430975233 字节 SHA-256 `369df5c0c4f9c0235b8f803b595eed796141bc8ee1cf0f1ceea1a753be53198c`；`resources/glm/zcode.cjs` 15895613 字节 SHA-256 `f266beddfd41b81fed31f0b2003312ecdf724e5be79ce5e97dd9f8a104fcb665`。`build-meta` 为 4.1.0 / minCompatible 4.0.0 / buildCommitId `f98d6bf3` / buildTime 2026-11-29T13:37:18Z。
+- 包内核对：主渲染入口 `out/renderer/assets/IntlProvider-COzOwQGS.js` 含「自动下载更新」「打开 GitHub 发布页」「无新图时保留旧图的步数」等新文案。
+- 覆盖安装：安装前没有 ZCodium 进程；`/S /allusers` 静默安装退出码 0，`ZCode-installer.log` 走完 `install-completed`。HKLM 卸载项变为 ZCodium 4.1.0；安装后 `ZCodium.exe`、`app.asar`、`resources\glm\zcode.cjs` 的 SHA-256 与包体一致，FileVersion/ProductVersion 4.1.0。
+- 启动：从应用目录重启，14 个进程、主窗口响应，Agent 走包内 `resources\glm\zcode.cjs`。
+- 未验证：GitHub 更新检查与自动下载的真实网络行为、签名与发布工作流（未启用 `ZCODIUM_REQUIRE_RELEASE_SIGNING`）、真实 Provider、手机远控/AstrBot、官方插件市场页面，不替代既有验收。改动未提交、未推送；r2–r5 产物目录均保留。
+
+## 2026-11-29 模型设置页渠道标题修复
+
+- 基于本地 `d6ebfa514` 及现有工作树改动，补齐 `settings.modelProvider.connectionsTitle` 在五种语言中的翻译，避免模型设置左侧渠道列表显示原始键名；中文为「模型渠道」。只改文案，不改布局或渠道配置。
+- 五份词典的定向类型检查与 Lint 通过，变更架构检查无违规。按要求未跑功能测试、未启动应用或重打包。
+
+## 2026-11-29 界面翻译键漏出排查
+
+- 在本地 `d6ebfa514` 及现有工作树上，静态扫描桌面与 Web 界面的 2,209 份源码，复核 4,474 个可解析的翻译键；另核对请求记录侧栏的 36 个文案键（包括压缩方式、结果和用途），未见同类漏译。
+- 五种语言补齐 10 个键：模型渠道加载、刷新、删除和输入格式校验，聊天请求配置重试，AstrBot 名称和接入说明，以及保存过的 Discord／企业微信配置的渠道不可用说明。闲时任务的思考档位沿用共用控件的翻译与原名回退，不再把自定义档位拼成缺失的键；未改业务流程或开放渠道。
+- 定向类型、文档及变更架构检查通过；定向 Lint 无错误，保留闲时任务提交回调已有的 1 条 Hooks 告警。静态扫描不等同于应用验收；未跑功能测试、未启动应用、未打包或安装。
+
+## 2026-11-29 恢复官方预装工具下载与内置插件图标
+
+- 在 `d6ebfa514` 工作树对照官方 `v4.0.0`（`a4b444514`），恢复预装工具独立 worker、IPC 和退出回收。首次启动自动预装默认关闭，打开对话框仅读状态；手动下载校验长度与 SHA-256，不跟随跳转。恢复现有内置插件的八个已发布 PNG 路径，打包图标仍优先；不恢复官方账号、遥测、更新、市场目录或插件包下载。边界与验收分别见[官方只读资源](network-and-storage.md#官方只读资源)和 `ZC4-ASSET-01`。
+- 实际向官方 CDN 做无凭据、不跟随跳转的 HEAD 检查：Windows x64 五个归档均返回 200，长度均与清单一致；八个图标均返回 200 / `image/png`。只核对响应头，未下载归档或校验真实归档字节。工作树隔离的本地回环验证下载成功、错误摘要清理、拒绝重定向及不携带身份头；图标请求回调仿真通过，仅允许 GET 图片，移除身份头并拒绝非 PNG 和重定向。
+- Desktop Main/E2E、CLI Bootstrap 定向类型检查通过；根及 CLI Lint、变更架构和文档检查通过。CLI 全量类型检查仍因本地缺 Turbo 无法运行。更新首启默认值及真实 CDN 的 E2E 场景，未运行 Electron 回放、真实安装或全进程出网验收；未打包、安装、提交或推送。
+
+## 2026-11-29 接入 ZCode 官方插件市场
+
+- 本地 `d6ebfa514` 工作树按官方 `v4.0.0` 的分片和安装事务接回默认官方源。冷启动只读本地，进入公开市场按原有节流刷新；浏览及预检不下载插件，只由安装事务取校验 ZIP。内置同名插件优先，不恢复 ZCode Sites、其他默认市场、官方账号、遥测或应用更新。出网例外和验收见[官方插件市场](network-and-storage.md#官方插件市场)及 `ZC4-MARKET-01`。
+- 无凭据且不跟随跳转的现网目录探测：`marketplace.json` 返回 200，身份匹配，58 个条目的 ZIP 路径和 SHA-256 字段符合规则；56 个图标 URL 均落在已允许的官方 PNG 路径。旧 `index.json` 返回 404，目录也不再包含旧示例插件，现网 E2E 候选改为只验浏览、不选生产包安装。本次没有下载真实 ZIP 或验证真实包摘要。
+- 隔离回归：CLI 市场分片及官方下载 8/8、Bootstrap 默认目录 1/1；覆盖匿名固定源、冒名拒绝、同名内置保留、无效条目过滤、刷新失败保留旧目录、浏览不下载、拦截 ZIP 跳转、摘要失败不发布与合成 ZIP 安装。Shared、CLI Adapters/Bootstrap、Desktop E2E 定向类型检查、根与 CLI Lint、变更架构及文档检查通过；CLI 全量类型检查缺 Turbo。未运行 Electron E2E、实网插件安装或更新，未打包、安装、提交或推送。
+
+## 2026-11-29 模型请求策略与 GitHub 检查
+
+- 本机基线 d6ebfa514，保留工作树其余改动。仅运行工作树内隔离的代码模拟：9 个模型相关测试文件共 238 项、GitHub 发布检查 3 项，以及补跑的流式推理错误回归 1 项通过。替身验证了真实 SDK 出站正文、工具结果增量、缺失/失效 ID、图片预算、协议缓存字段、Zstd 降级与取消，以及流式/非流式首输出。
+- 扩展 runner 回归的 4 项默认重试预算/延迟断言用同样环境读取 HEAD 源码复现，不属于本次策略变更。另有一项兼容流 delta 的旧失败在修改后定向通过。变更架构检查、模型适配层定向 TypeScript 和 CLI 定向 lint 通过；合并范围的 TypeScript 探测仍有 CUA 等既有依赖链诊断，不能视为全仓通过。
+- 未启动完整应用，未请求真实 Provider、网关或 GitHub，未构建、安装、提交或推送。桌面/手机和现网验收仍按 ZC4-RESPONSES-01、ZC4-COMPRESS-01、ZC4-IMAGE-01、ZC4-REQUESTS-01 及 ZC4-GH-01 进行。
+
+## 2026-11-29 Responses 流式续接回退复查
+
+- 本机基线 d6ebfa514，保留原有未提交改动。修复前的隔离回归复现：旧响应 ID 在 SSE 的 `error` 中被拒绝时对话报错、在 `response.failed` 中被拒绝时会得到空结果，两者均未全量补发。
+- 修复后，11 个模型相关文件的 167 项用例及 GitHub 正式发布检查 3 项通过。新增证据覆盖 HTTP/SSE 的首输出前拒绝只补发一次、缓存键不变、部分正文或工具输出后不重放、取消不补发及全量补发失败；既有 Anthropic 出站断言同时确认默认缓存标记不合并记忆选择器的两条消息。模型适配层定向类型检查、变更文件 lint、变更架构与差异检查通过，未运行全仓类型检查。
+- 未启动完整应用、调用真实 Provider/网关或 GitHub 发布 API，未打包、安装、提交或推送。桌面、手机及真实网络仍按相应验收场景验证。
+
+## 2026-11-29 恢复手机远控的局域网与中继入口
+
+- 基于本地 `d6ebfa514` 工作树。桌面恢复默认 LAN 扫码与弹窗自托管中继输入；两种模式复用 v4 一次性配对和既有 Host attachment，不恢复官方中继。验收入口见 [ZC4-RC-02、03](acceptance.md)。
+- 两种接入的本机回环及配置校验 8/8 通过；隔离构建手机前端并确认入口与 HTML 声明的资源均由本地监听正常返回。桌面构建计划工程用例 2 通过、1 个仅非 Windows 用例跳过。根类型检查、Lint（0 错误）、变更架构（0 违规）及差异检查通过。
+- 未运行桌面候选 E2E、跨设备手机真机或实际自托管 HTTPS 部署，未打包或安装。回环重连验证不代替实际工作区的 continuous / replayable 联动验收。
+
+## 2026-11-29 手机远控联动复查与升级门禁
+
+- 本地 `main`（`d6ebfa514`，官方基线 `v4.0.0`）补查发现窗口配置在申请设备票据时误用全局登录态；另修并发切换绕过清理、终态错误遗留 LAN 监听/二维码，以及过期页面在两次心跳间仍接收下行。桌面构建与复用旧输出前校验手机入口和其直接资源。
+- `corepack pnpm test:zcodium-remote-control` 共 21/21：16 项配置、真实回环协议及 Main＋MessagePort 联动，5 项构建工程校验。覆盖两种连接、同路径不同工作区身份、同页重连/丢 ACK 重放不重复投递、停止及其他窗口隔离；Vite 隔离重建产物通过实际文件校验。根类型、Lint（529 告警、0 错误）、架构（0 违规）、差异检查通过。
+- 桌面候选新增冷启不自动启动、关弹窗后保留二维码、停止后旧入口关闭的断言，未执行真实 Electron；未验证实体手机、实际 CLI/SSH/WSL 连续输出、真实 HTTPS/TLS 或安装包。未打包、安装、提交或推送。新基线按[同步手册](upstream-and-release.md#升级定制回归)和[覆盖矩阵](../../testing/zcodium-mobile-remote-control-coverage.md)重新取证。
+
+## 2026-11-29 Responses 请求联动回归
+
+- 本地 `main`（`d6ebfa514`）保留原有未提交改动。此前分别检查了响应正文、图片预算和记录组件，未证明同一次 Responses 调用的实际上传与持久化记录对得上。增加 [Responses 联动模拟](../../../apps/zcode-cli/packages/adapters/tests/responses-request-recording.test.ts) 的 8 项用例，用真实 Runtime、SDK 与记录读写，只替换图像处理和网络。用有效 ID 补验跨会话、换凭据、关闭续接、自定义端点 4 个边界，避免坏 ID 掩盖误续接。
+- 修复前复现：工具参数与 SSE 错误在同一网络块时，已收到输出但 SDK 未交付，失败记录的首字为空。现在从既有协议分帧处采集，有效输出后不重发，只有错误或控制帧仍留空；正文、推理、工具参数分别有回归。联动断言覆盖有状态工具图增量、HTTP／SSE 拒绝后全量预算及独立重发记录、无状态与 Chat 同预算、本次图片超限不出站、不落记录、Zstd 415 原正文降级、缓存键稳定、图片/字节/状态/首字/汇总及会话隔离，不写请求原文或凭据。
+- Node 24.18.0 下，13 个模型关联文件 **271/271** 通过；GitHub 发布检查及构建开关 **7/7**。模型适配层定向 TypeScript 通过；将既有 Core 和测试辅助代码纳入隔离类型检查时，纳入新测试前后均为同样的 22 条旧诊断。3 个改动的 TS 文件定向 Lint 无错误或告警，变更架构 0 违规。离线 Corepack 缺缓存的固定 pnpm 版本，使用工作树内已有工具与隔离源码解析运行，未安装依赖。
+- [升级定制回归](upstream-and-release.md#升级定制回归)新增必跑的联动入口，[验收场景](acceptance.md)记录应保留的行为。未启动 Electron 或手机，不代表侧栏真实渲染、连接切换、GitHub 菜单确认或真实网关已验收；未对真实 Provider、GitHub 或网关发请求，未打包、安装、提交或推送。
+
+## 2026-11-29 Windows x64 预装工具修复与覆盖安装
+
+- 本地基线 `d6ebfa514`，按当时工作树用正式环境构建 Windows x64。旧安装包保留了 worker 对 `tar` 的外部导入，却未收录该库；同配置生产构建前后对照确认新版内联 `tar` 的 ESM 产物且没有新增外置依赖。定向 TypeScript、Lint、变更架构及工程回归 20/20 通过。
+- 新版 `app.asar` 的 worker 及共享 chunk 校验通过。使用空数据启动同一包体，主窗口响应、预装进程就绪；隔离 Electron utilityProcess 回放返回五个 Windows 目标，自动预装默认关闭，只准备选中的 QPDF。真实官方 CDN 的下载、摘要校验、解压、安装和 `qpdf --version` 检查通过（12.4.2），未下载其他工具。
+- 安装器阶段的 NSIS 资源下载超时；使用与锁定构建器校验和一致的本地 Windows 打包工具，从同次构建的已验证包体完成安装器。`ZCodium-4.0.0-win-x64.exe` 为 220714789 字节，SHA-256 `d0e70ef55e6ebcfc590c0ee06124b99dae31b0c5c64999648505d606a0efaf4c`；桌面副本一致，覆盖安装退出码 0，安装后的 exe、asar 与 Agent bundle 均和该次包体哈希一致，保留用户数据。不签名、不提交、不推送；未触发工作流。
+- 未实点菜单，也未验证其余工具、其他平台、内置插件图标及完整出网验收。
+
+## 2026-11-29 自动预装缺省值改为开启
+
+- 本地基线 `d6ebfa514`，预装进程在无保存偏好时默认开启，已保存的关闭继续有效；不迁移设置、不改安装器、CDN 或后台队列。同步定制总表、出网规范以及发包验收。
+- Windows x64 隔离 Electron utilityProcess 使用回环假资源验证：缺省值产生自动请求、关闭后冷启动仍不请求、子进程重拉不自动下载、无资源目标不请求。Desktop Main/E2E 类型检查、文档与变更架构检查通过；定向 Lint 无错误，保留 WDIO 两条既有告警。
+- 已更新桌面 E2E 断言但未完整重放；本轮没有下载真实 CDN 归档，没有打包、安装或改动真实用户数据。
+
+## 2026-11-29 请求记录显示与标题归属回归
+
+- 本地 `main`（`d6ebfa514`）保留既有未提交差异。修复前用真实 Runtime／SDK 和假 Provider 复现：触发追踪缺会话 ID 时标题写回成功，但该会话出站记录数为 0；使用 Runtime 会话归属后，能读取唯一一条带「标题」用途的出站记录。子会话、目标标题和其他会话的触发追踪也有归属回归。
+- 4 个 CLI 测试文件 59/59 通过，包含直连和代理的回环上传验证：客户端完成事件可以先于接收端读完，不等响应；没有更改计时源。根及 CLI adapters/core/bootstrap 类型检查通过，变更架构 0 违规，UI 定向 Lint 无诊断；适配器测试保留一条既有的展开运算符 Lint 告警。
+- 隔离 Chromium 使用真实组件和合成记录，在 736 px 浅色／330 px 深色下验证了单位阈值、单行、展开前后圆角裁切、标签和时延文案；未做真实鼠标悬停、Electron、手机连接或真实上游验收。未读取真实会话文件，不回填历史记录，未打包或安装。
+
+## 2026-11-29 请求记录增加缓存率
+
+- 本地 `main`，基线 `d6ebfa514`。在[请求记录](model-request-records.md)新增单次出站缓存率列并收口宽／窄栏布局。不更改会话缓存汇总、桌面／手机远控的只读交付路径，也不回填历史记录。
+- 修复前四项模拟回归复现：Chat、Responses、Anthropic 只报输入而未报缓存读取时，SDK 补的零被误记为 `0.0%`。修复后，从本次 SDK step 的用量区分明确零和未上报；验证 Anthropic 总输入已含缓存读写，以及 Responses 在 HTTP／SSE 续接失败后不会把重发成功的用量记到失败行。
+- 隔离 Chromium 以真实侧页组件和合成记录检查 320–680 px、宽窄切换、中英文、深浅主题及放大字号。核对宽栏单行／双行整体居中、缓存率与耗时的间距、窄栏分组与无横滚、点击展开／收起；390 px 下对照旧对齐规则确认窄栏坐标未变。
+- [请求采集与读回](../../../apps/zcode-cli/packages/adapters/tests/request-recording.test.ts)、[Responses 联动](../../../apps/zcode-cli/packages/adapters/tests/responses-request-recording.test.ts)及同批模型出站检查共四个文件，107/107 通过。加入 runner 后共 234/238；其余四项默认重试次数／退避断言在修复前同样失败。根及 CLI Adapter 类型检查、根和 CLI Lint、变更架构检查通过；CLI 全量类型检查受本机 Turbo 全局配置阻塞。
+- 未做完整 Electron、手机远控或真实 Provider 验收；未打包、安装或改写用户历史。待验项见[维护状态](maintenance.md#未完成事项)。
+
+## 2026-11-29 请求记录列宽与完整体积显示
+
+- 基于本地 `main` 的 `f98d6bf3b`，按确认的[请求记录规格](model-request-records.md)收紧耗时和状态列，完整显示压前／压后体积及压缩说明。不改采集、存储和远控读取路径。
+- 用隔离 Chromium 渲染真实侧页和主题样式，数据用合成记录。检查 320–960 CSS px 下的宽窄切换、中英文、浅色／深色和放大字号；核对双 KB 值不截断、窄栏换行不横滚、宽栏表头与卡片对齐、状态紧邻箭头、带用途徽标和重发的行，以及键盘展开。
+- UI 类型检查、变更文件 Lint（含 Hooks）及变更架构检查通过。未启动或打包桌面版，未连接手机远控或真实 Provider；不将浏览器预览视为 `ZC4-REQUESTS-01` 实机验收。
+
+## 2026-11-29 GitHub 正式版应用内更新
+
+- 以本地 `f98d6bf3b` 为基线，新增 GitHub 正式版默认检查、Release 日志、按平台与架构绑定清单和应用内下载。沿用自动下载偏好，GitHub 路径不开放预览或强更；Windows 继续要求签名与确认退出，macOS 只打开已校验 DMG。
+- GitHub 解析、构建配置和隔离 Windows Electron 主进程回归 **14/14** 通过，覆盖启动检查、稳定通道、手动与自动下载、取消、摘要不符、手动重试和下载完不安装；网络、下载与签名由替身提供。清单生成用工作树内合成文件验证。根类型检查、Lint（528 条告警、0 错误）、变更架构和差异／链接检查通过。
+- 未进行桌面更新窗口真机验收、实际 GitHub 资产重定向、Windows 签名覆盖安装或 macOS DMG 打开／覆盖。未打包、签名、安装、提交、推送或触发工作流；正式发版仍按 `ZC4-GH-01` 与发行手册验收。
+
+## 2026-11-29 图片请求按步数淘汰
+
+- 基线 `f98d6bf3b`，与既有本地改动共存。复用原请求投影与 Host 图片设置；已有自定义预算不迁移。
+- 定向测试 84/84（Core 图片预算、Responses 请求联动、请求记录）；覆盖 20/21 张与 2 MB 边界、默认六步与配置覆盖、重新读取、旧配置兼容、断流不多计、最新用户图保护、增量/全量回退，以及请求记录读回的图片数与传输大小。
+- 根类型检查、CLI core/adapters/bootstrap 分包类型检查、根与 CLI lint、变更架构检查、设置组件 Hooks 专项通过。使用替身 transport，未跑桌面和手机真机 E2E、真实 Provider 或缓存命中率验收；未打包、安装、提交或推送。
+
+## 2026-11-29 独立版本与 GitHub 手动发行准备
+
+- 本地维护线保持已核验的 ZCode v4.0.0 基线；ZCodium 源码版本设为 4.1.0，构建元数据明确保留 4.0.0 的远端最低门槛。8 个本地 AGENTS/SUBAGENTS 文件取消 Git 跟踪，逐个校验原文件未变。
+- Desktop Release Build 仅允许仓库所有者在受保护默认分支指定完整提交手动运行；分平台签名构建，校验后生成摘要、更新清单与 GitHub 来源证明，不创建或发布 Release。工作流、更新解析及许可工程回归 20/20 通过，工作流 YAML、Shell 语法、应用版本元数据、Lint 和变更架构检查通过。
+- 当前公开发行许可门禁尚未通过：清单引用已移除的上报依赖补丁，且已装依赖快照不匹配当前锁文件；未在本机安装依赖或用旧快照假造验证。待合法的冻结依赖环境刷新清单、批准并配置远端分支及签名环境。
+- 未提交、推送、触发工作流、打包、签名、打 tag、安装或实际验证两个版本升级。
+
+## 2026-11-29 Responses 续接开关按渠道商默认重新打包与覆盖安装（安装包落桌面）
+
+- 基线仍是本地 4.1.0 工作树，HEAD `f98d6bf3b`，含未提交的更新检查、图片预算等既有改动；本轮新增续接默认值调整。构建元数据：4.1.0 / 最低兼容 4.0.0 / `f98d6bf3` / 2026-11-29T15:23:25.005Z。
+- 口径改为：只有 `apiFormat` 为 `openai-responses` 才显示「保存响应以续接」开关；新建渠道选 OpenAI 模板（`templateId` 为 `openai`）默认开启，其他渠道默认关闭，显式保存值优先，可按渠道手动切换。CLI 与桌面同口径，后台辅助调用不建立续接链。
+- 文档先改：[定制总表](product-boundaries.md)第 15 行、[渠道配置](provider-and-settings.md)第 35–36 行、[验收场景](acceptance.md)第 18 行；开关文案改为「由渠道商保存」。
+- 代码改动：`packages/provider/src/config/provider-config.ts` 删除官方 Base URL 判定，新增 `isOpenAIProviderTemplate`；桌面设置卡片默认值与脏检查按模板判定；`model-execution.ts`、`runner.ts`、`provider-registry-model-runtime.ts` 透传 `providerTemplateId`。
+- 验证：续接与请求记录两个 Adapter 用例 44/44 通过（含新增的模板默认开、无模板默认关、显式开启三条）；provider、adapters、bootstrap 类型检查与 UI 工程类型检查通过；`architecture:check --changed` 无违规；改动文件 oxlint 0 错误（5 条既有 Hooks 警告）。
+- 产物：安装器 220,704,927 字节 SHA-256 `76b6b558e4007a329edd3205de439ff67b5c03f8d251d5d95c65de2b97789d3c`；`ZCodium.exe` `7b6067ea…`；`resources/app.asar` `99ff6307…`；`resources/glm/zcode.cjs` `c39b083f…`。asar 内渲染入口含新文案且无旧文案，Agent bundle 含 `isOpenAIProviderTemplate`。
+- 覆盖安装：桌面旧 4.1.0 安装包按哈希核对后替换；停止 15 个 ZCodium 进程，`/S /allusers` 退出码 0，日志到 `install-completed`。安装后三件套哈希与包体一致，版本 4.1.0，HKLM 仅一条 4.1.0 记录；从应用目录重启后 14 个进程、窗口响应，Agent 走包内 `resources/glm/zcode.cjs`。
+- 未验证：真实中转是否接受 store 与 `previous_response_id`、开关在设置页的真实交互与默认展示、手机远控、自动更新网络路径；未提交、未推送。
+
+## 2026-11-29 首发准备：签名环境与许可预核对
+
+- 核对 GitHub 仓库权限、Actions 和分支：当前默认分支仍是旧维护线，作业未提交、未推送。直接推送现有本地历史会带入未公开的仓库代理指令；拟以已核验的官方 `v4.0.0` 为基线，只整理获准公开的当前源码，不迁移本地历史或临时工作。
+- 建立 Windows/macOS 两个签名 Environment，仅接受显式分支规则，当前无放行分支、无签名机密。未修改默认分支、分支保护，未进行构建、打 tag 或发布。
+- 现有依赖安装快照与当前锁文件不符。已从许可生成配置里去除三条当前锁文件不再含有的上报包覆盖项，保留原许可证据。整套许可清单尚未刷新，门禁未通过；后续须在隔离的冻结依赖环境重新生成，不改写依赖快照来通过校验。
+
+## 2026-11-30 Responses 会话级无状态回退
+
+- 基线：本地 HEAD `f98d6bf3b`，保留既有未提交改动。复用 [ZC4-RESPONSES-01](acceptance.md)；目标行为见[渠道配置](provider-and-settings.md#缓存与-responses-续接)。
+- 本轮使用替身验证 HTTP/SSE 拒绝、工具结果全量补发、输出后不重放、会话标记恢复及其他会话隔离；与请求记录、图片预算合计 86/86。CLI contracts/core/adapters 类型检查、改动文件 Oxlint、变更架构检查均通过。
+- 冷恢复使用会话存储替身；未验证真实 Electron、手机远控或修复后真实网关路径。未打包、安装、提交或推送。
+
+## 2026-11-30 Responses 降级边界复查
+
+- 基线：本地 HEAD `f98d6bf3b`，保留既有未提交改动。保持[渠道配置](provider-and-settings.md#缓存与-responses-续接)的会话级语义，不自动解除标记。修复无状态补发及后续请求放宽重定向限制、以及写盘失败后切换协议跳过补写两处边界。
+- CLI 替身出站与工作树内隔离 SQLite 联测：首次写入失败后切 Chat 补写；关闭并重打开库，临时读失败后重读；验证 Chat/Messages 的原生工具消息和缓存字段、更新端点与密钥、开关适用性变化、切回 Responses 仍无状态，且标记不刷新会话活动时间。加上原请求记录、续接与图片预算回归共 87/87；CLI core/adapters 类型检查、定向 Oxlint、变更架构检查和 `git diff --check` 通过。
+- 已同步原验收、会话用例目录、覆盖矩阵和维护状态；没有运行真实 Electron、手机远控或修复后的真实网关路径，未打包、安装、提交或推送。
+
+## 2026-11-30 Responses 续接统一缺省关闭
+
+- 基线：本地 HEAD `f98d6bf3b`，保留既有未提交改动。桌面渠道表单和 CLI 均不再从 OpenAI 模板推断开启；未保存该字段的新旧渠道缺省关闭，保留显式设置，不迁移配置、不改变会话级回退。产品口径、验收场景和上游同步检查已更新。
+- Responses 出站、请求记录、图片预算定向回归合计 88/88，覆盖官方和兼容地址缺省关闭及显式开启后的续接。provider/UI/adapters/bootstrap 类型检查、定向 Oxlint（UI 两条既有 Hooks 警告）、变更架构检查、功能图 YAML 与受影响代码种子、`git diff --check` 通过。
+- 桌面设置的实际交互／保存重开、手机远控及修复后的真实 Provider 尚未验收；未打包、安装、提交或推送。
+
+## 2026-11-30 模型生成请求统一流式
+
+- 基线：本地 HEAD `f98d6bf3b`，保留原有工作树改动。产品边界见[模型与设置](provider-and-settings.md#模型生成请求只走流式)，验收为 [ZC4-STREAM-01](acceptance.md)，已登记到上游升级回归。
+- 本地模拟 Provider 与 CLI Runtime 共跑 13 个测试文件：386 项通过。校验 Anthropic 实际出站 `stream: true`、原生 schema、召回消息边界、完整对象及拒绝／提前 EOF 无非流式重发；覆盖主轮旧配置、子代理、手动压缩失败不替换历史，以及其余后台调用。另有 8 项 Windows 压缩文件恢复测试失败，使用原基线的压缩实现和用例在同一隔离环境复跑，重现相同 8 项；未将这些项记作通过。
+- CLI contracts/core/adapters 类型检查、定向 Oxlint（0 错误，11 条既有告警）、变更架构检查、文档旧措辞与 `git diff --check` 通过。未验证真实 Provider 或桌面 continuous／手机 replayable 实机联动；未打包、安装、提交或推送。
+
+## 2026-11-30 首轮会话标题并行生成
+
+- 基线：本地 HEAD `f98d6bf3b`，保留既有未提交改动。移除首轮标题调度的账号鉴权延后分支；消息落库后沿原有入口并行启动，不改出站鉴权、标题写回权限、目标标题或记忆提取。见[标题时序](summary-model.md#首轮会话标题时序)、`ZC4-SUM-03` 和上游升级回归索引。
+- CLI 回归先在旧逻辑上复现（主轮未结束时没有生成标题），修复后 17 项标题定向测试通过。扩大到同两文件的全部用例为 75 通过、1 失败；将两处标题调度源码替换为修改前版本，复现同一个工作区文本生成桩未实现 `streamText` 的失败，未在本变更修改该用例。
+- 更新桌面 `ST / V01`：假 Provider 分别扣住主轮和标题流，在主轮放行前确认标题已出站，在主轮 idle 后才放行标题，并保留慢标题回写断言。夹具结构、覆盖审计和本机 HTTP 回环（分别放行、标题流终帧及延迟）通过；没有把回环当作 Electron 结果。
+- CLI core、根工作区及桌面 E2E 类型检查、Lint（有存量警告，无错误）、变更架构检查及文档检查通过。未运行 Electron E2E、SSH/WSL、手机 replayable 或真实 Provider 验收；未打包、安装、提交或推送。
+
+## 2026-11-30 首轮标题并行复查
+
+- 基线：本地 HEAD `f98d6bf3b` 上的首轮标题并行改动。复查复现两项首轮指定回复语言用例：标题在语言公告之前出站，误用用户输入语言。已让标题复用首个主请求的输入附件准备结果，不增加 Host 读取；准备期间停止则释放等待并沿用已有公告。
+- CLI core 三个测试文件共 160 项通过，显式排除前一条记录中的工作区生成替身既有失败。覆盖主回复未结束时按指定语言生成、未指定语言的回退、准备期间停止、不覆盖手动标题、不重复生成。协议层另有 4 项通过，覆盖桌面 continuous 与手机 replayable 的可见事件及补读；不等同真机验收。
+- 已更新[回复语言](../../i18n/agent-reply-language.md)、[标题时序](summary-model.md#首轮会话标题时序)及 `ZC4-SUM-03`；CLI core 类型、Lint、变更架构与文档检查通过。未运行 Electron/手机真机、SSH/WSL 或真实 Provider 验收；未打包、安装、提交或推送。
+
+## 2026-11-30 ZCodium 4.1.2 候选复核
+
+- 从本地提交 f98d6bf3b 的工作树整理候选版本；应用版本与根 npm 锁文件版本统一为 4.1.2，ZCode 上游基线和远端最低兼容版本均保留为 4.0.0。正式构建只保留 Windows x64 与 macOS Apple Silicon（arm64）；未更改更新客户端的资产识别范围。[更新日志](../../../CHANGELOG.md)待维护者确认。
+- 更新链路和许可工程回归 21/21，含隔离 Windows Electron 主进程（网络、下载与签名使用替身）。CLI 定向 15 个文件，697 项通过，另有 8 项 Windows 压缩文件恢复失败，与[旧基线复现记录](#2026-11-30-模型生成请求统一流式)一致。修正了 Responses、Chat、Messages 和工作区生成测试的非流式替身，未为过测试改变产品路径。
+- 根类型检查、CLI contracts/core/adapters/bootstrap 定向类型检查、根与 CLI Lint（有告警，0 错误）、变更架构检查和会话夹具覆盖审计通过。CLI 全量类型检查入口在当前环境找不到 Turbo。许可测试通过不等于实际清单新鲜：清单与源码不一致，生成器拒绝了与锁文件不匹配的本机依赖快照。正式发版前仍需在冻结依赖环境重新生成并复核许可材料。
+- 未安装依赖、打包、覆盖安装、打 tag、推送或触发工作流。未验收真实 GitHub 下载及签名升级、完整桌面或手机联动、真实 Provider。

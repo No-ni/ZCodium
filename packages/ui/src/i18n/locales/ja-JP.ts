@@ -2513,10 +2513,6 @@ const jaJP: Record<string, string> = {
     "次回から自動でアップデートをダウンロードしてインストールする",
   "updateDialog.downloadingAction": "ダウンロード中",
   "updateDialog.downloadProgress": "ダウンロードの進行状況",
-  "updateDialog.downloadTrial": "試用版をダウンロード",
-  "updateDialog.revealTrialInstaller": "ファイルマネージャーで表示",
-  "updateDialog.trialSafetyNotice":
-    "試用版にシステムが信頼する発行元の署名はありません。ZCodium は確認済みファイルの場所を表示するだけで、OS がインストールを拒否する場合があります。",
   "updateDialog.restartToUpdate": "再起動してアップデート",
   "updateDialog.skipVersion": "このバージョンをスキップ",
   "updateDialog.later": "後で",

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { getCurrentModelInvocationContext, type ModelStatusSink } from "@zcode/contracts";
+import { modelResultAsStream } from "./test-runtime-model.js";
 import { sampleModel } from "../src/runtime/methods/sample-model.js";
 import { createModelStatusSink } from "../src/runtime/methods/model-status.js";
 import type { AgentRuntimeInternal } from "../src/runtime/internal.js";
@@ -15,7 +16,7 @@ const input = {
 };
 function fixture() {
   const usage = vi.fn(async () => {});
-  const generateText = vi.fn(async (_request: unknown) => ({
+  const response = vi.fn(async (_request: unknown) => ({
     text: "A half is 1/2",
     finishReason: "stop",
     usage: { inputTokens: 12, outputTokens: 8 },
@@ -26,8 +27,8 @@ function fixture() {
     properties: { inputFormat: { supportsText: true, supportsImage: true } },
     optionSpecs: { maxOutputTokens: { max: 100 } },
     options: {},
-    generateText,
-    streamText: vi.fn(),
+    async generateText() { throw new Error("sampling must not call generateText"); },
+    async *streamText(request: unknown) { yield* modelResultAsStream(await response(request)); },
     bind: vi.fn(),
   };
   const runtime = {
@@ -53,7 +54,7 @@ function fixture() {
     runtime,
     model,
     usage,
-    generateText,
+    response,
     options: { abortSignal: new AbortController().signal },
   };
 }
@@ -63,7 +64,7 @@ describe("task-bound sampling execution", () => {
     async (outcome) => {
       const f = fixture();
       let sink: ModelStatusSink | undefined;
-      f.generateText.mockImplementationOnce(async () => {
+      f.response.mockImplementationOnce(async () => {
         sink = getCurrentModelInvocationContext()?.statusSink;
         if (outcome !== "success")
           throw outcome === "cancelled"
@@ -80,7 +81,7 @@ describe("task-bound sampling execution", () => {
 
   it("uses task model, limits output, keeps main history unchanged and records usage", async () => {
     const f = fixture();
-    f.generateText.mockImplementationOnce(async () => {
+    f.response.mockImplementationOnce(async () => {
       await getCurrentModelInvocationContext()?.statusSink?.publish({
         type: "model_request_started",
         attempt: 1,
@@ -106,7 +107,7 @@ describe("task-bound sampling execution", () => {
       content: { type: "text", text: "A half" },
       stopReason: "endTurn",
     });
-    expect(f.generateText).toHaveBeenCalledWith(
+    expect(f.response).toHaveBeenCalledWith(
       expect.objectContaining({
         messages: [
           { role: "system", content: "Teach gently" },
@@ -143,7 +144,7 @@ describe("task-bound sampling execution", () => {
       },
     };
     await sampleModel.call(f.runtime, imageInput, f.options);
-    expect(f.generateText).toHaveBeenCalledWith(
+    expect(f.response).toHaveBeenCalledWith(
       expect.objectContaining({
         messages: [
           {
@@ -157,18 +158,18 @@ describe("task-bound sampling execution", () => {
     );
     f.model.properties.inputFormat.supportsImage = false;
     await expect(sampleModel.call(f.runtime, imageInput, f.options)).rejects.toThrow("image input");
-    expect(f.generateText).toHaveBeenCalledTimes(1);
+    expect(f.response).toHaveBeenCalledTimes(1);
   });
-  it("keeps truncated stop reason and records cancelled usage on late success", async () => {
+  it("keeps the max-token stop reason and discards late output after cancellation", async () => {
     const f = fixture();
-    f.generateText.mockResolvedValueOnce({
+    f.response.mockResolvedValueOnce({
       text: "Partial",
       finishReason: "length",
       usage: { inputTokens: 1, outputTokens: 1 },
     });
     expect((await sampleModel.call(f.runtime, input, f.options)).stopReason).toBe("maxTokens");
     const abort = new AbortController();
-    f.generateText.mockImplementationOnce(async () => {
+    f.response.mockImplementationOnce(async () => {
       abort.abort();
       return { text: "late", finishReason: "stop", usage: { inputTokens: 1, outputTokens: 1 } };
     });
@@ -176,7 +177,7 @@ describe("task-bound sampling execution", () => {
       sampleModel.call(f.runtime, input, { abortSignal: abort.signal }),
     ).rejects.toThrow();
     expect(f.usage).toHaveBeenLastCalledWith(
-      expect.objectContaining({ status: "cancelled", outputTokens: 1 }),
+      expect.objectContaining({ status: "cancelled", outputTokens: undefined }),
     );
     expect(f.runtime.appendEvent).not.toHaveBeenCalled();
   });

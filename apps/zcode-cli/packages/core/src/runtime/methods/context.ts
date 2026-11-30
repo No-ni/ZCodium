@@ -556,7 +556,3 @@ export function extractToolCallsFromResult(
 
   return toolCalls;
 }
-
-export function shouldStreamModelText(this: AgentRuntimeInternal): boolean {
-  return this.config.modelStreaming === "on";
-}

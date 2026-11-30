@@ -10,7 +10,7 @@ import { findLatestReadFileState } from "../../tool/read-file-state.js";
 import type { ReadFileStateMap } from "../../tool/types.js";
 import { formatMemoryManifest } from "./manifest.js";
 import type { MemoryManifestEntry, MemoryRecallState, MemorySelectorResult } from "./types.js";
-import { auxiliaryModelOptions } from "../../model/auxiliary-model-options.js";
+import { auxiliaryModelOptions, runAuxiliaryModelRequest } from "../../model/auxiliary-model-options.js";
 
 const MEMORY_SELECTOR_SYSTEM_PROMPT = `You are selecting memories that will be useful to the coding agent as it processes a user's query. The first message lists the available memory files with their filenames and descriptions; subsequent messages each contain one user query.
 
@@ -107,7 +107,7 @@ export async function runMemorySelector(input: {
     const request = buildMemorySelectorRequest(input);
     request.abortSignal = input.abortSignal;
     request.options = { ...request.options, ...auxiliaryModelOptions(input.model) };
-    const response = await input.model.generateText(request);
+    const response = await runAuxiliaryModelRequest(input.model, request);
     // 修复原因：provider 可能忽略 abort 并返回迟到结果；已取消的 selector 不能污染 sticky conversation。
     if (input.abortSignal?.aborted) return emptySelectorResult();
     const parsed = parseSelectorResponse(response.text);

@@ -89,7 +89,7 @@ Maintain full orthographic correctness for <Language>, including all required di
 - compaction 附件：保留段已有 `language` 时不重述，否则重述 compact 前最近一条；最近一条是清除公告时不重述。
 - context 组成预演不拉取（不做 IO），会少算一条待发的语言公告。
 - 标题：从最近一条 `language` 公告的正文按模板反解出 `<Language>`，并用它重建正文，与原正文逐字相等才算有效（附件 metadata 只有来源名，不另存语言）。有效时把规则 `Use the user's primary language.` 换成 `Write the title in <Language>. Keep technical terms and code identifiers in their original form.`。会话标题与 goal 摘要标题用同一规则。最近一条是清除公告或历史里没有公告时，保持原规则。
-- 标题不向 Host 读取，只看历史，所以依赖调度时机：协议路径的 `shouldRefreshBeforeModelRequest()` 恒为 `true`，首轮的会话标题推迟到首轮结束后生成，这时首轮公告已在历史里。`/goal` 首轮的标题不推迟，会与首次收集同时进行，可能按原规则生成。
+- 标题不额外向 Host 读取。普通首轮有 Host 语言读取端口时，后台标题使用首个主请求准备好输入附件时的已公告语言，在主回复结束前即可出站；如果首轮提前退出，沿用当时已公告的语言，没有有效公告则跟随用户语言。没有 Host 读取端口或由 `/goal` 触发时，保留直接读取已有历史的行为。
 - TUI 与 headless 没有 Host，不注入拉取端口，不发公告；TUI 的 `/language`（`/locale` 的别名）不变。
 
 ## 失败与兼容

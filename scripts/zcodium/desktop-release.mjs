@@ -49,13 +49,7 @@ export function validateReleaseRequest({
     throw new Error("local-agent-instructions-are-still-tracked");
 }
 
-function requireReleaseMode(value) {
-  if (value !== "signed" && value !== "trial") throw new Error("invalid-release-mode");
-  return value;
-}
-
-export function validateReleaseOrder(version, releases, mode = "signed") {
-  const trial = requireReleaseMode(mode) === "trial";
+export function validateReleaseOrder(version, releases) {
   const candidate = parseStable(version);
   if (!candidate || !Array.isArray(releases)) throw new Error("invalid-release-metadata");
   for (const release of releases) {
@@ -66,15 +60,10 @@ export function validateReleaseOrder(version, releases, mode = "signed") {
       typeof release.tag_name !== "string"
     )
       throw new Error("invalid-release-metadata");
-    if (release.draft || release.prerelease !== trial) continue;
-    if (trial && !release.tag_name.startsWith("trial-v")) continue;
-    const published = parseStable(
-      trial ? release.tag_name.slice("trial-v".length) : release.tag_name.replace(/^v/u, ""),
-    );
+    if (release.draft || release.prerelease) continue;
+    const published = parseStable(release.tag_name.replace(/^v/u, ""));
     if (published && compareStable(candidate, published) <= 0) {
-      throw new Error(trial
-        ? "release-version-is-not-newer-than-all-published-trial-versions"
-        : "release-version-is-not-newer-than-all-published-stable-versions");
+      throw new Error("release-version-is-not-newer-than-all-published-stable-versions");
     }
   }
 }
@@ -93,17 +82,16 @@ export function parseReleaseToolchain(mise, pkg) {
   return { nodeVersion, pnpmVersion };
 }
 
-export function assetLayout(version, platform, arch, mode = "signed") {
-  const trial = requireReleaseMode(mode) === "trial";
+export function assetLayout(version, platform, arch) {
   if (
     !parseStable(version) ||
-    !["win", "mac"].includes(platform) ||
-    !["x64", "arm64"].includes(arch)
+    // 正式发版只允许这两个目标；更新客户端仍可识别已有的其他架构资产。
+    !((platform === "win" && arch === "x64") || (platform === "mac" && arch === "arm64"))
   ) {
     throw new Error("unsupported-release-target");
   }
   const target = platform + "-" + arch;
-  const stem = (trial ? "ZCodium-Trial-" : "ZCodium-") + version + "-" + target;
+  const stem = "ZCodium-" + version + "-" + target;
   return {
     target,
     installer: stem + (platform === "win" ? ".exe" : ".dmg"),
@@ -111,21 +99,6 @@ export function assetLayout(version, platform, arch, mode = "signed") {
     buildInfo: stem + ".build.json",
     checksums: stem + ".sha256.txt",
   };
-}
-
-export async function readTrackedLocalInstructionPaths(cwd = root) {
-  // 真实仓库的全量路径已超过 execFile 默认的 1 MiB；让 Git 先按文件名筛选，
-  // 仍拦截根目录及所有子目录中任意大小写的本地指令文件，不放宽入场条件。
-  try {
-    const { stdout } = await runGit(
-      "git",
-      ["ls-files", "-z", "--", ":(glob,icase)**/agents.md", ":(glob,icase)**/subagents.md"],
-      { cwd },
-    );
-    return stdout.split("\0").filter(Boolean);
-  } catch {
-    throw new Error("could-not-scan-local-instruction-paths");
-  }
 }
 
 async function checkedOutCommit() {
@@ -144,17 +117,16 @@ function requireWorkflow() {
 
 async function gate() {
   requireWorkflow();
-  const mode = requireReleaseMode(process.env.RELEASE_MODE);
   const version = process.env.RELEASE_VERSION;
   const sha = process.env.RELEASE_SOURCE_SHA;
   if (!process.env.GITHUB_TOKEN || !process.env.GITHUB_OUTPUT || process.env.GITHUB_SHA !== sha) {
     throw new Error("missing-release-context");
   }
-  const [pkg, npmLock, actualSha, tracked, mise] = await Promise.all([
+  const [pkg, npmLock, actualSha, index, mise] = await Promise.all([
     readFile(join(root, "package.json"), "utf8").then(JSON.parse),
     readFile(join(root, "package-lock.json"), "utf8").then(JSON.parse),
     checkedOutCommit(),
-    readTrackedLocalInstructionPaths(),
+    runGit("git", ["ls-files", "-z"], { cwd: root }),
     readFile(join(root, "mise.toml"), "utf8"),
   ]);
   validateReleaseRequest({
@@ -163,7 +135,7 @@ async function gate() {
     actualSha,
     pkg,
     npmLock,
-    tracked,
+    tracked: index.stdout.split("\0"),
   });
   const { nodeVersion, pnpmVersion } = parseReleaseToolchain(mise, pkg);
   // 不能只查标为 Latest 的一项：较高版本即便未标 Latest，也不能少查或同号覆盖。
@@ -181,7 +153,7 @@ async function gate() {
     );
     if (!response.ok) throw new Error("could-not-verify-published-release-order");
     const records = await response.json();
-    validateReleaseOrder(version, records, mode);
+    validateReleaseOrder(version, records);
     if (records.length < 100) {
       await appendFile(
         process.env.GITHUB_OUTPUT,
@@ -201,7 +173,6 @@ async function fileSha256(path) {
 
 async function collect() {
   requireWorkflow();
-  const mode = requireReleaseMode(process.env.RELEASE_MODE);
   const version = process.env.RELEASE_VERSION;
   const sha = process.env.RELEASE_SOURCE_SHA;
   const platform = process.env.ZCODE_TARGET_OS;
@@ -210,7 +181,6 @@ async function collect() {
     version,
     platform,
     arch,
-    mode,
   );
   if (
     sha !== process.env.GITHUB_SHA ||
@@ -230,13 +200,12 @@ async function collect() {
   );
   if (
     meta.appVersion !== version ||
-    (meta.certificateFreeTrial === true) !== (mode === "trial") ||
     !/^[0-9a-f]{8,40}$/u.test(meta.buildCommitId ?? "") ||
     !sha.startsWith(meta.buildCommitId)
   ) {
     throw new Error("release-build-metadata-does-not-match");
   }
-  if (!(await lstat(output)).isFile()) throw new Error("missing-final-release-installer");
+  if (!(await lstat(output)).isFile()) throw new Error("missing-final-signed-installer");
   const stageRoot = join(root, "dist", "desktop-release");
   await mkdir(stageRoot, { recursive: true });
   const stage = join(stageRoot, target);
@@ -254,7 +223,6 @@ async function collect() {
         version,
         platform,
         arch,
-        releaseMode: mode,
         sourceCommit: sha,
         workflowRun:
           "https://github.com/" + repository + "/actions/runs/" + process.env.GITHUB_RUN_ID,

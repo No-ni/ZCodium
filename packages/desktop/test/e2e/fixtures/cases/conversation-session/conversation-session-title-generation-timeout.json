@@ -13,14 +13,14 @@
       "kind": "main",
       "source": "synthetic",
       "timingPolicy": "controlled-stream",
-      "syntheticReason": "真实 provider title 延迟不可控；该 case 需要稳定制造 15s 之后、60s 之前才返回的标题响应。"
+      "syntheticReason": "扣住标题流直到主轮 idle，放行后再延迟 20s，验证标题不会阻塞主轮且能在原超时边界内回写。"
     },
     {
       "id": "title-generation-timeout-main-response",
       "kind": "main",
       "source": "synthetic",
-      "timingPolicy": "fast-text",
-      "syntheticReason": "核心断言在 title sidecar 超时边界；主回复只需要稳定完成并暴露 marker。"
+      "timingPolicy": "controlled-stream",
+      "syntheticReason": "主轮必须一直等到观察到标题出站才放行，才能确定两者独立调度。"
     }
   ]
 }

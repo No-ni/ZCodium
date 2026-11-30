@@ -2484,10 +2484,6 @@ const ruRU: Record<string, string> = {
     "В следующий раз скачивать и устанавливать обновления автоматически",
   "updateDialog.downloadingAction": "Загрузка",
   "updateDialog.downloadProgress": "Прогресс загрузки",
-  "updateDialog.downloadTrial": "Скачать пробную версию",
-  "updateDialog.revealTrialInstaller": "Показать в файловом менеджере",
-  "updateDialog.trialSafetyNotice":
-    "У пробной версии нет подписи доверенного издателя. ZCodium только показывает проверенный файл; операционная система может заблокировать установку.",
   "updateDialog.restartToUpdate": "Перезапустить для обновления",
   "updateDialog.skipVersion": "Пропустить эту версию",
   "updateDialog.later": "Позже",

@@ -48,6 +48,54 @@ export interface MediaBudgetProjection {
 type ImageProjection = { policyKey: string; block?: ModelImageContentBlock; evicted?: boolean };
 export type ImageRequestHistory = Map<string, ImageProjection>;
 
+type ImageRequestOrigins = readonly ({ time?: number } | undefined)[];
+
+export interface ImageRequestActivity {
+  seen: Set<string>;
+  idleSteps: number;
+  lastStepIdleSteps?: number;
+}
+
+/** 从切片前的输入识别新图；续接和全量回退使用同一快照，预检不通过不推进。 */
+export function stageImageRequestStep(
+  messages: ModelInputMessage[],
+  origins: ImageRequestOrigins | undefined,
+  activity: ImageRequestActivity,
+  retryPreviousStep: boolean,
+) {
+  const counts = new Map<string, number>();
+  const identities = new Map<string, string>();
+  const newImages: string[] = [];
+  for (const [messageIndex, message] of messages.entries()) {
+    if (!Array.isArray(message.content)) continue;
+    for (const [blockIndex, block] of message.content.entries()) {
+      if (block.type !== "image") continue;
+      const identity = imageRequestIdentity(block, message, origins?.[messageIndex]?.time, counts);
+      identities.set(mediaKey({ messageIndex, blockIndex }), identity);
+      if (!activity.seen.has(identity)) newImages.push(identity);
+    }
+  }
+  // Core 断流恢复会重建请求，但仍是同一步；新结算的图片结果例外，照常刷新窗口。
+  const previousIdleSteps = retryPreviousStep ? activity.lastStepIdleSteps ?? activity.idleSteps : activity.idleSteps;
+  const idleSteps = newImages.length > 0 ? 0 : previousIdleSteps;
+  let committed = false;
+  return {
+    identities,
+    idleSteps,
+    commit() {
+      if (committed) return;
+      committed = true;
+      for (const identity of newImages) activity.seen.add(identity);
+      if (!retryPreviousStep || newImages.length > 0) {
+        activity.lastStepIdleSteps = idleSteps;
+        if (activity.seen.size > 0) activity.idleSteps = newImages.length > 0 ? 0 : idleSteps + 1;
+      }
+    },
+  };
+}
+
+export type ImageRequestStep = ReturnType<typeof stageImageRequestStep>;
+
 export interface ImagePolicyRuntime {
   readonly imageProcessorPort?: ImageProcessorPort;
   readonly resolveModelImagePolicy?: () => Promise<ModelImagePolicy | undefined>;
@@ -69,8 +117,9 @@ export async function projectRequestImages(
     policy: ModelImagePolicy;
     imageProcessor?: ImageProcessorPort;
     latestRealUserMessageIndex?: number;
-    origins?: readonly ({ time?: number } | undefined)[];
+    origins?: ImageRequestOrigins;
     state?: ImageRequestHistory;
+    step?: ImageRequestStep;
   },
 ): Promise<{ messages: ModelInputMessage[]; commit(): void }> {
   const latestUserIndex = resolveLatestRealUserMessageIndex(messages, options.latestRealUserMessageIndex);
@@ -78,6 +127,8 @@ export async function projectRequestImages(
   const maxImageBytes = policy.imageKb * 1000;
   const maxTotalBytes = Math.round(policy.totalMb * 1_000_000);
   const policyKey = policy.imageKb + ":" + policy.longestEdge;
+  const evictIdle = options.step !== undefined && policy.evictAfterIdleSteps > 0 &&
+    options.step.idleSteps >= policy.evictAfterIdleSteps;
   const protectedContent = messages[latestUserIndex]?.content;
   if (Array.isArray(protectedContent)) {
     const protectedCount = protectedContent.filter((block) => block.type === "image").length;
@@ -106,12 +157,12 @@ export async function projectRequestImages(
       const key = mediaKey({ messageIndex, blockIndex });
       // 历史会重新克隆条目，不能用对象身份或易变的请求索引记淘汰。
       // 附件 URI、工具调用 ID 和原始数据指纹在不同请求中稳定；同源重复图片再按出现顺序区分。
-      const identity = options.state
-        ? imageRequestIdentity(block, message, origin?.time, counts)
-        : undefined;
+      // 全量请求的媒体路径、能力投影不挪动图片索引，可重用步数预检已算的身份。
+      const identity = options.step?.identities.get(key) ??
+        (options.state ? imageRequestIdentity(block, message, origin?.time, counts) : undefined);
       const prior = identity === undefined ? undefined : options.state?.get(identity);
-      if (identity !== undefined && !isProtected && prior?.evicted) {
-        staged.set(identity, prior);
+      if (!isProtected && (prior?.evicted || evictIdle)) {
+        if (identity !== undefined) staged.set(identity, { evicted: true, policyKey });
         retained.delete(key);
         changed = true;
         continue;
@@ -183,10 +234,12 @@ function imageRequestIdentity(
   originTime: number | undefined,
   counts: Map<string, number>,
 ): string {
+  const origin = message.toolCallId ?? originTime ?? null;
+  // 同一个附件 URI 也可能被新工具调用再次读取；要把新结果与旧淘汰标记分开。
   const id = block.source?.uri?.startsWith("zcode-artifact://")
-    ? block.source.uri
+    ? JSON.stringify([origin, block.source.uri])
     : JSON.stringify([
-        message.toolCallId ?? originTime ?? null,
+        origin,
         block.source?.id ?? null,
         createHash("sha256").update(block.dataUrl).digest("hex"),
       ]);

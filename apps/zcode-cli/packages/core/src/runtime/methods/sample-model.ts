@@ -1,3 +1,4 @@
+import { runAuxiliaryModelRequest } from "../../model/auxiliary-model-options.js";
 import type { McpAppsSamplingParams, McpAppsSamplingResult } from "@zcode/shared/mcp-apps";
 import { mcpAppsSamplingParamsSchema, mcpAppsSamplingResultSchema } from "@zcode/shared/mcp-apps";
 import {
@@ -62,7 +63,7 @@ export async function sampleModel(
   const events: SessionEvent[] = [];
   using statusSink = this.createModelStatusSink(traceContext, events, { persist: false });
   const startedAt = Date.now();
-  let result: Awaited<ReturnType<typeof model.generateText>> | undefined;
+  let result: Awaited<ReturnType<typeof runAuxiliaryModelRequest>> | undefined;
   let error: unknown;
   try {
     result = await runWithModelInvocationContext(
@@ -79,7 +80,7 @@ export async function sampleModel(
         }),
       },
       () =>
-        model.generateText({
+        runAuxiliaryModelRequest(model, {
           abortSignal: signal,
           messages,
           options: {

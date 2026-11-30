@@ -65,7 +65,7 @@ describe("createStreamTextOptions", () => {
     vi.unstubAllEnvs();
   });
 
-  it("maps a JSON response schema only into generateText structured output", async () => {
+  it("maps a JSON response schema into both SDK option builders", async () => {
     const responseJsonSchema = {
       additionalProperties: false,
       properties: {
@@ -106,10 +106,10 @@ describe("createStreamTextOptions", () => {
       schema: responseJsonSchema,
       type: "json",
     });
-    expect(streamOptions).not.toHaveProperty("output");
+    await expect(streamOptions.output?.responseFormat).resolves.toEqual({ schema: responseJsonSchema, type: "json" });
   });
 
-  it("keeps explicit generateText schemas on the native Anthropic output format", () => {
+  it("keeps explicit schemas on the native Anthropic output format", () => {
     const responseJsonSchema = {
       additionalProperties: false,
       properties: {
@@ -161,7 +161,7 @@ describe("createStreamTextOptions", () => {
     expect(generateOptions.providerOptions).toEqual({
       anthropic: { structuredOutputMode: "outputFormat" },
     });
-    expect(createStreamTextOptions(input).providerOptions).toBeUndefined();
+    expect(createStreamTextOptions(input).providerOptions).toEqual({ anthropic: { structuredOutputMode: "outputFormat" } });
   });
 
   it("applies the same empty-user wire fallback to generate and stream requests", () => {

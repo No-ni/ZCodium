@@ -25,6 +25,7 @@ const GROUPS = [
       { name: "totalMb", unit: "MB" },
       { name: "maxImages", unit: "" },
       { name: "evictBatch", unit: "" },
+      { name: "evictAfterIdleSteps", unit: "" },
     ],
   },
 ] as const;
@@ -38,6 +39,7 @@ function toDraft(policy: ModelImagePolicy): Draft {
     totalMb: String(policy.totalMb),
     maxImages: String(policy.maxImages),
     evictBatch: String(policy.evictBatch),
+    evictAfterIdleSteps: String(policy.evictAfterIdleSteps),
   };
 }
 
@@ -80,6 +82,7 @@ function ImageProcessingSection({
     totalMb: Number(draft.totalMb),
     maxImages: Number(draft.maxImages),
     evictBatch: Number(draft.evictBatch),
+    evictAfterIdleSteps: draft.evictAfterIdleSteps === "" ? NaN : Number(draft.evictAfterIdleSteps),
   });
   const dirty = GROUPS.some(({ fields }) =>
     fields.some(({ name }) => draft[name] !== String(policy[name])),
@@ -132,7 +135,8 @@ function ImageProcessingSection({
                         type="number"
                         className="w-28 max-w-full"
                         value={draft[name]}
-                        min={name === "totalMb" ? 0.1 : 1}
+                        min={name === "evictAfterIdleSteps" ? 0 : name === "totalMb" ? 0.1 : 1}
+                        max={name === "evictAfterIdleSteps" ? 200 : undefined}
                         step={name === "totalMb" ? "any" : 1}
                         disabled={saving}
                         onChange={(event) => {

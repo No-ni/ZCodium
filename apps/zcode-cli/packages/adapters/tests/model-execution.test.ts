@@ -8,7 +8,7 @@ import {
   createProviderBusinessErrorFetch,
   observeProviderFetch,
 } from "../src/model/model-execution.js";
-import { TestProviderConfigFixture } from "./test-provider-config.js";
+import { TestAiSdkModelAdapter, TestProviderConfigFixture } from "./test-provider-config.js";
 
 describe("AI SDK Provider execution", () => {
   it("旁路观测包装实际网络出口，不替换响应内容", async () => {
@@ -145,6 +145,131 @@ describe("AI SDK Provider execution", () => {
       await closeServer(server);
     }
   });
+
+  it.each(["complete", "early-eof", "valid-json-no-finish", "rejected"] as const)(
+    "sends one native Anthropic selector stream and handles %s without a non-stream request",
+    async (outcome) => {
+      const bodies: Record<string, unknown>[] = [];
+      const server = http.createServer(async (request, response) => {
+        let body = "";
+        for await (const chunk of request) body += chunk.toString();
+        bodies.push(JSON.parse(body));
+        if (outcome === "rejected") {
+          response.writeHead(400, { "content-type": "application/json" });
+          response.end(
+            JSON.stringify({
+              type: "error",
+              error: { type: "invalid_request_error", message: "stream rejected" },
+            }),
+          );
+          return;
+        }
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        const send = (frame: Record<string, unknown>) =>
+          response.write("data: " + JSON.stringify(frame) + "\n\n");
+        send({
+          type: "message_start",
+          message: {
+            id: "message",
+            type: "message",
+            role: "assistant",
+            model: "fixture",
+            content: [],
+            usage: { input_tokens: 10, output_tokens: 0 },
+          },
+        });
+        send({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+        send({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: '{ "selected_memories": ' },
+        });
+        if (outcome === "complete" || outcome === "valid-json-no-finish") {
+          send({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: '["project.md"] }' },
+          });
+        }
+        if (outcome === "complete") {
+          send({ type: "content_block_stop", index: 0 });
+          send({
+            type: "message_delta",
+            delta: { stop_reason: "end_turn", stop_sequence: null },
+            usage: { output_tokens: 6 },
+          });
+          send({ type: "message_stop" });
+        }
+        response.end();
+      });
+      try {
+        const baseURL = await listenServer(server);
+        const adapter = new TestAiSdkModelAdapter({
+          env: {},
+          retry: { maxAttempts: 2, baseDelayMs: 0, jitter: false },
+          registry: new TestProviderConfigFixture({
+            env: {},
+            providers: { example: { kind: "anthropic", baseURL, apiKey: "fixture-key" } },
+          }),
+        });
+        const model = adapter.createModel({
+          providerId: "example",
+          modelId: "lite-fixture",
+          options: { maxOutputTokens: 256 },
+        });
+        const schema = {
+          type: "object",
+          properties: { selected_memories: { type: "array", items: { type: "string" } } },
+          required: ["selected_memories"],
+          additionalProperties: false,
+        } as const;
+        const collect = async () => {
+          let structuredOutputText: string | undefined;
+          for await (const event of model.streamText({
+            messages: [
+              { role: "user", content: "Available memories:\n- project.md" },
+              { role: "user", content: "Select memories relevant to:\nproject policy" },
+            ],
+            responseJsonSchema: schema,
+          })) {
+            if (event.type === "error") throw event.error;
+            if (event.type === "finish") structuredOutputText = event.structuredOutputText;
+          }
+          return structuredOutputText;
+        };
+        if (outcome === "complete") {
+          await expect(collect()).resolves.toBe('{"selected_memories":["project.md"]}');
+        } else {
+          await expect(collect()).rejects.toBeDefined();
+        }
+        expect(bodies).toHaveLength(1);
+        expect(bodies[0]).toMatchObject({
+          stream: true,
+          max_tokens: 256,
+          output_config: { format: { type: "json_schema", schema } },
+          messages: [
+            {
+              role: "user",
+              content: [{ type: "text", text: "Available memories:\n- project.md" }],
+            },
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: "Select memories relevant to:\nproject policy",
+                  cache_control: { type: "ephemeral" },
+                },
+              ],
+            },
+          ],
+        });
+        expect(bodies[0]).not.toHaveProperty("tools");
+      } finally {
+        await closeServer(server);
+      }
+    },
+  );
 
   it("preserves separate Memory selector user messages and the native cache marker in the Anthropic body", async () => {
     const requestBodies: Record<string, unknown>[] = [];

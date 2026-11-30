@@ -128,8 +128,7 @@ markdown 的正文：模型看不到结构化的调用和结果，却能看到�
   （真实抓包：单次请求输入约 18k，带一次 `analyze_image` 的响应报约 37k），不代表下一次请求的上下文。
   这类响应的 assistant entry 实时和冷恢复都不挂 `tokens`，冷恢复也不为它补带 usage 的空 assistant；
   compact 的上下文估算回落到上一个真实锚点加本地增量。持久化的 usage 照常保存，用量展示与缓存统计不受影响。
-- **范围**：只处理流式路径。非流式（`modelStreaming: "off"`，桌面、TUI、CLI prompt 都不使用）不切轮，
-  结构化调用与结果在提交时被过滤。
+- **范围**：只在流式 Runtime 切轮。ZCodium 的[产品生成路径](../../../../../../docs/specs/zcodium/provider-and-settings.md#模型生成请求只走流式)不使用非流式调用；底层适配器保留独立诊断和测试所需的 JSON 兼容。
 
 ### 为什么回放用方案 A
 

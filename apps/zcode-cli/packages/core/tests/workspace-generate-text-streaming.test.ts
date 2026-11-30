@@ -15,6 +15,7 @@ import { createTestModelFormatProperties } from "./test-runtime-model.js";
 
 function createStreamingModel(overrides?: {
   streamEvents?: AsyncIterable<{ type: string; [key: string]: unknown }>;
+  createStreamEvents?: () => AsyncIterable<{ type: string; [key: string]: unknown }>;
   streamError?: Error;
   reasoningLevels?: readonly string[];
   maxOutputTokens?: number;
@@ -57,7 +58,7 @@ function createStreamingModel(overrides?: {
           throw overrides.streamError;
         })();
       }
-      const events = overrides?.streamEvents ?? [];
+      const events = overrides?.createStreamEvents?.() ?? overrides?.streamEvents ?? [];
       return (async function* () {
         yield* events as AsyncIterable<{ type: string; [key: string]: unknown }>;
       })();
@@ -93,14 +94,10 @@ describe("workspace generateText streaming aggregation", () => {
       const seen: (ModelInvocationContext | undefined)[] = [];
       const model = createStreamingModel({
         onRequest: () => seen.push(getCurrentModelInvocationContext()),
-        streamEvents: (async function* () {
-          yield { type: "finish", finishReason: "stop" };
-        })(),
+        createStreamEvents: async function* () {
+          yield { type: "finish", finishReason: "stop", usage: {} };
+        },
       });
-      model.generateText = async () => {
-        seen.push(getCurrentModelInvocationContext());
-        return { text: "ok", finishReason: "stop" };
-      };
       const runtime = createRuntimeWithModel(model, taskType);
       const selection = { providerId: "test-provider", modelId: "glm-test" };
       await Promise.all([
@@ -110,7 +107,11 @@ describe("workspace generateText streaming aggregation", () => {
           prompt: "Write a commit message",
           querySource: "git_commit_message",
         }),
-        createRuntimeModel(runtime as never, { selection }).generateText({ messages: [] }),
+        (async () => {
+          for await (const event of createRuntimeModel(runtime as never, { selection }).streamText({ messages: [] })) {
+            expect(event.type).toBe("finish");
+          }
+        })(),
       ]);
       expect(seen).toHaveLength(3);
       expect(
@@ -255,35 +256,39 @@ describe("workspace generateText streaming aggregation", () => {
     },
   );
 
-  it("keeps non-stream generateText for the git commit message querySource", async () => {
-    let streamCalled = false;
+  it.each(["git_commit_message", "input_prediction"])("collects fragmented %s output without non-stream generation", async (querySource) => {
     let boundOptions: ModelOptions | undefined;
     const model = createStreamingModel({
-      onBind: (options) => {
-        boundOptions = options;
-      },
-    });
-    model.streamText = ((request: ModelRequest) => {
-      void request;
-      streamCalled = true;
-      throw new Error("streamText should not be called");
-    }) as never;
-    model.generateText = async () => ({
-      finishReason: "stop",
-      text: "fix: commit message",
-      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      onBind: (options) => { boundOptions = options; },
+      streamEvents: (async function* () {
+        yield { type: "text_delta", text: "complete " };
+        yield { type: "text_delta", text: "result" };
+        yield { type: "finish", finishReason: "stop", usage: { inputTokens: 1, outputTokens: 1 } };
+      })(),
     });
     const runtime = createRuntimeWithModel(model);
-
     const result = await runtime.generateWorkspaceText({
       selection: { providerId: "test-provider", modelId: "glm-test" },
-      prompt: "Generate a commit message",
-      querySource: "git_commit_message",
+      prompt: "Generate short text",
+      querySource,
       maxOutputTokens: 256,
     });
 
-    expect(streamCalled).toBe(false);
-    expect(result.text).toBe("fix: commit message");
+    expect(result).toMatchObject({ text: "complete result", usage: { outputTokens: 1 } });
     expect(boundOptions).toEqual({ maxOutputTokens: 5_000, reasoningLevel: "disabled" });
+  });
+
+  it.each([undefined, "other", "unknown"])("rejects partial auxiliary output with finish %s", async (finishReason) => {
+    const model = createStreamingModel({
+      streamEvents: (async function* () {
+        yield { type: "text_delta", text: "do not apply" };
+        if (finishReason) yield { type: "finish", finishReason, usage: {} };
+      })(),
+    });
+    await expect(createRuntimeWithModel(model).generateWorkspaceText({
+      selection: { providerId: "test-provider", modelId: "glm-test" },
+      prompt: "Generate short text",
+      querySource: "input_prediction",
+    })).rejects.toThrow(/finish|completion/);
   });
 });

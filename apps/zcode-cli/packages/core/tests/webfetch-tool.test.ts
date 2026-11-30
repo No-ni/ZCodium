@@ -61,7 +61,7 @@ describe("WebFetch tool", () => {
       }),
       expect.any(Object),
     );
-    expect(model.generateText).toHaveBeenCalledWith(
+    expect(model.streamText).toHaveBeenCalledWith(
       expect.objectContaining({
         messages: expect.arrayContaining([
           expect.objectContaining({
@@ -72,7 +72,7 @@ describe("WebFetch tool", () => {
         tools: [],
       }),
     );
-    const processingRequest = vi.mocked(model.generateText).mock.calls[0]?.[0];
+    const processingRequest = vi.mocked(model.streamText).mock.calls[0]?.[0];
     const processingPrompt = processingRequest?.messages
       .map((message) => message.content)
       .join("\n");
@@ -117,7 +117,7 @@ describe("WebFetch tool", () => {
     });
     expect(httpClient.request).not.toHaveBeenCalled();
     expect(dnsLookupMock).not.toHaveBeenCalled();
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
   });
 
   it("fetches hostname URLs without DNS preflight", async () => {
@@ -157,7 +157,7 @@ describe("WebFetch tool", () => {
     });
     expect(dnsLookupMock).not.toHaveBeenCalled();
     expect(httpClient.request).not.toHaveBeenCalled();
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -182,7 +182,7 @@ describe("WebFetch tool", () => {
     });
     expect(dnsLookupMock).not.toHaveBeenCalled();
     expect(httpClient.request).not.toHaveBeenCalled();
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -212,7 +212,7 @@ describe("WebFetch tool", () => {
     });
     expect(dnsLookupMock).not.toHaveBeenCalled();
     expect(httpClient.request).not.toHaveBeenCalled();
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
   });
 
   it("allows public IP literal URLs without DNS preflight", async () => {
@@ -443,7 +443,7 @@ describe("WebFetch tool", () => {
     ).rejects.toThrow("aborted (ECONNRESET)");
 
     expect(getContentRequestCalls(httpClient)).toHaveLength(1);
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
     expect(events.map((event) => (event.payload as Record<string, unknown>).status)).toEqual([
       "pending",
       "error",
@@ -471,7 +471,7 @@ describe("WebFetch tool", () => {
     );
 
     expect(getContentRequestCalls(httpClient)).toHaveLength(1);
-    expect(model.generateText).toHaveBeenCalledTimes(2);
+    expect(model.streamText).toHaveBeenCalledTimes(2);
     expect(first.cacheHit).toBe(false);
     expect(second.cacheHit).toBe(true);
   });
@@ -492,7 +492,7 @@ describe("WebFetch tool", () => {
     );
 
     expect(getContentRequestCalls(httpClient)).toHaveLength(1);
-    expect(model.generateText).toHaveBeenCalledTimes(1);
+    expect(model.streamText).toHaveBeenCalledTimes(1);
     expect(output).toMatchObject({
       cacheHit: false,
       contentType: "text/markdown",
@@ -518,7 +518,7 @@ describe("WebFetch tool", () => {
     );
 
     expect(getContentRequestCalls(httpClient)).toHaveLength(1);
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
     expect(output).toMatchObject({
       cacheHit: false,
       contentType: "text/markdown",
@@ -543,7 +543,7 @@ describe("WebFetch tool", () => {
       createContext({ httpClient, model }),
     );
 
-    const processingRequest = vi.mocked(model.generateText).mock.calls[0]?.[0];
+    const processingRequest = vi.mocked(model.streamText).mock.calls[0]?.[0];
     const processingPrompt = processingRequest?.messages
       .map((message) => message.content)
       .join("\n");
@@ -601,7 +601,7 @@ describe("WebFetch tool", () => {
     );
 
     expect(getContentRequestCalls(httpClient)).toHaveLength(1);
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
     expect(output).toMatchObject({
       bytes: expect.any(Number),
       contentType: "text/plain",
@@ -670,7 +670,7 @@ describe("WebFetch tool", () => {
     );
 
     expect(getContentRequestCalls(httpClient)).toHaveLength(1);
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
     expect(output.result).toContain("REDIRECT DETECTED");
     expect(output.result).toContain('url: "https://evil.example/final"');
     expect(output.result).not.toContain("user:secret");
@@ -700,7 +700,7 @@ describe("WebFetch tool", () => {
     );
 
     expect(getContentRequestCalls(httpClient)).toHaveLength(1);
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
     expect(output.result).toContain("REDIRECT DETECTED");
     expect(output.result).toContain('url: "https://localhost/final"');
   });
@@ -722,7 +722,7 @@ describe("WebFetch tool", () => {
     );
 
     expect(getContentRequestCalls(httpClient)).toHaveLength(1);
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
     expect(output).toMatchObject({
       bytes: 0,
       contentType: "text/plain",
@@ -756,7 +756,7 @@ describe("WebFetch tool", () => {
     );
 
     expect(getContentRequestCalls(httpClient)).toHaveLength(1);
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
     expect(output).toMatchObject({
       bytes: 0,
       finalUrl: "https://example.com/start",
@@ -786,7 +786,7 @@ describe("WebFetch tool", () => {
     );
 
     expect(getContentRequestCalls(httpClient)).toHaveLength(1);
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
     expect(output).toMatchObject({
       bytes: 0,
       contentType: "text/plain",
@@ -847,7 +847,7 @@ describe("WebFetch tool", () => {
       },
     });
     expect(getContentRequestCalls(httpClient)).toHaveLength(1);
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
   });
 
   it("maps public egress policy blocks to WebFetch egress errors", async () => {
@@ -890,7 +890,7 @@ describe("WebFetch tool", () => {
         "HTTP public egress blocked metadata.example because it resolved to a non-public address",
       status: "error",
     });
-    expect(model.generateText).not.toHaveBeenCalled();
+    expect(model.streamText).not.toHaveBeenCalled();
   });
 
   it("rejects local hostnames before any network request", async () => {
@@ -1006,16 +1006,11 @@ function createTestModel(text: string): Model {
     bind() {
       return this;
     },
-    generateText: vi.fn<Model["generateText"]>(async () => ({
-      finishReason: "stop",
-      model: { providerId: model.providerId, modelId: model.modelId },
-      text,
-      usage: {},
-    })),
-    async *streamText() {
-      yield { type: "start" };
+    async generateText() { throw new Error("WebFetch must not call generateText"); },
+    streamText: vi.fn<Model["streamText"]>(async function* () {
+      yield { type: "text_delta", text };
       yield { finishReason: "stop", type: "finish", usage: {} };
-    },
+    }),
   };
   return model;
 }

@@ -139,7 +139,7 @@ export async function compactActiveConversation(
     trigger,
     phase,
     maxAttempts: AUTO_COMPACT_MAX_ATTEMPTS,
-    modelMode: this.config.modelStreaming === "off" ? "non_streaming" : "streaming",
+    modelMode: "streaming",
     policyContextWindowTokens: options.compactContextTelemetry?.policyContextWindowTokens,
     thresholdTokens: options.compactContextTelemetry?.thresholdTokens,
     tokenSource: options.compactContextTelemetry?.tokenSource,
@@ -417,8 +417,8 @@ async function compactActiveConversationImpl(
             operationId: compactTimeline.operationId,
           },
           statusSink,
-          // compact 的首个真实 provider event 结束 SSE retry 资格；隐藏 partial 在
-          // content block 提交前仍可丢弃并 HTTP fallback，block end 后则禁止任何重放。
+          // 保留既有 provider 边界，首个真实事件后不在 adapter 内重放；
+          // 失败交给外层 compact 预算处理，不另发非流式请求。
           preserveProviderStreamBoundaries: true,
           traceContext: modelTraceContext,
           tools: prepared.request.tools,

@@ -65,12 +65,10 @@ import { createRuntimeCommandId } from "../command-queue.js";
 import type { PromptRuntimeCommand } from "../command-queue.js";
 import { enqueueCancellableRuntimeCommand } from "./runtime-command-submit.js";
 import { buildReferencedSessionContextReminderBody } from "../../session-context/references.js";
+import { latestAnnouncedLanguage } from "./context-refresh.js";
 import { runRegularTurnLoop } from "./turn-loop.js";
 import { appendInterruptMarker } from "./interrupt-marker.js";
-import {
-  maybeStartDeferredSessionTitleGeneration,
-  maybeStartSessionTitleGeneration,
-} from "./session-title.js";
+import { maybeStartSessionTitleGeneration } from "./session-title.js";
 import type { RegularTurnLoopState } from "./turn-loop-state.js";
 import { finishOutputTokenRecovery } from "./turn-output-token-continuation.js";
 import { recordTurnUsageFact } from "./usage-observability.js";
@@ -211,7 +209,7 @@ export async function executeTurnCommand(
   let targetRunHeartbeat: ReturnType<typeof setInterval> | undefined;
   let userMessageId: MessageId | undefined;
   let loopState: RegularTurnLoopState | undefined;
-  let shouldRetryTitleGenerationAfterTurn = false;
+  let settleInitialTitleLanguage: (() => void) | undefined;
   // 线上“已工作 N 秒”但没有终态的根因候选是：内层 Turn try/catch 之前的 await
   // 拒绝直接穿出。记录当前阶段并区分是否已被内层处理，便于生产日志还原卡点。
   let turnPhase = "queued";
@@ -818,19 +816,27 @@ export async function executeTurnCommand(
         });
         throwIfTurnAborted(turnAbortSignal);
         if (options?.skipInputRecord !== true && options?.inputVisibility !== "model-only") {
-          // 修复原因：标题生成以前等主 turn 成功后才启动，用户 stop/cancel 首轮请求时
-          // generated title 永远没有机会发起。首条 query 持久化后即可异步生成，避免被主链路取消拖死。
-          const titleGenerationStarted = maybeStartSessionTitleGeneration.call(
+          // 账号鉴权接口不能作为标题调度条件。标题只等首个主请求准备时的语言公告，
+          // 否则提前出站会绕过用户设置的回复语言。没有读取端口时仍直接使用已有历史。
+          const language =
+            this.turnNumber === 0 && this.readReplyLanguage
+              ? Promise.withResolvers<string | undefined>()
+              : undefined;
+          const titleStarted = maybeStartSessionTitleGeneration.call(
             this,
             displayInput,
             userMessageId,
             turnTraceContext,
-            {
-              deferIfProviderRuntimeHeadersRefresh: true,
-              offPeakExecutionId: options?.offPeakExecutionId,
-            },
+            { initialLanguage: language?.promise, offPeakExecutionId: options?.offPeakExecutionId },
           );
-          shouldRetryTitleGenerationAfterTurn = !titleGenerationStarted;
+          if (titleStarted && language) {
+            settleInitialTitleLanguage = () => {
+              settleInitialTitleLanguage = undefined;
+              language.resolve(
+                latestAnnouncedLanguage(this.messageHistory.borrowReadOnlyRuntimeEntries()),
+              );
+            };
+          }
         }
 
         this.messageHistory.setCacheMiss();
@@ -918,7 +924,7 @@ export async function executeTurnCommand(
         openGoalStateChangeReminderDeferral(activeTurn);
         phaseStartedAt = startTurnPhase("regular_turn_loop");
         try {
-          await runRegularTurnLoop.call(this, loopState);
+          await runRegularTurnLoop.call(this, loopState, settleInitialTitleLanguage);
           completeTurnPhase("regular_turn_loop", phaseStartedAt);
         } finally {
           finishOutputTokenRecovery(loopState.turnRequestState);
@@ -981,17 +987,6 @@ export async function executeTurnCommand(
           turnId,
           userMessageId,
         });
-        if (shouldRetryTitleGenerationAfterTurn && userMessageId) {
-          // 需要请求前刷新 provider runtime headers 的模型
-          // 若在主 turn 前生成标题，会先占用鉴权刷新窗口，导致真正的用户消息失败。
-          maybeStartDeferredSessionTitleGeneration.call(
-            this,
-            displayInput,
-            userMessageId,
-            turnTraceContext,
-            options?.offPeakExecutionId,
-          );
-        }
         this.turnNumber++;
 
         const projection = await this.rebuildProjection();
@@ -1164,6 +1159,8 @@ export async function executeTurnCommand(
     );
 
   return turnTelemetry.run(execute).finally(async () => {
+    // 首次准备中止或失败也要解开标题等待，按当时已公告的语言继续，不等本轮成功。
+    settleInitialTitleLanguage?.();
     disposeProjectMemoryRecallPrefetch(this);
     if (targetRunHeartbeat) {
       clearInterval(targetRunHeartbeat);

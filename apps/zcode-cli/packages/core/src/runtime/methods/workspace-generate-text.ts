@@ -19,7 +19,7 @@ import { createRefreshRuntimeHeadersBeforeModelAttempt } from "./model-runtime-h
 import { recordModelUsageFact } from "./usage-observability.js";
 import { createRuntimeModel } from "./runtime-model.js";
 import { normalizeStreamError } from "../helpers/index.js";
-import { auxiliaryModelOptions } from "../../model/auxiliary-model-options.js";
+import { auxiliaryModelOptions, runAuxiliaryModelRequest } from "../../model/auxiliary-model-options.js";
 import { INPUT_PREDICTION_QUERY_SOURCE } from "./input-prediction-sidecar.js";
 
 const WORKSPACE_GENERATE_TEXT_TIMEOUT_MS = 60_000;
@@ -221,7 +221,7 @@ async function generateWorkspaceTextImpl(
         traceContext: modelTraceContext,
       }),
     },
-    () => model.generateText(modelRequest),
+    () => runAuxiliaryModelRequest(model, modelRequest),
   ).catch(async (error: unknown) => {
     await recordModelUsageFact(this, {
       error,

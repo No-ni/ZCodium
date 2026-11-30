@@ -248,16 +248,15 @@ describe("Semantic Memory selector", () => {
   it("requests the lowest reasoning level only for the selector without changing Model options", async () => {
     let capturedOptions: Model["options"] | undefined;
     const baseModel = testModel({
-      async generateText(request) {
+      async *streamText(request) {
         capturedOptions = request.options;
-        return {
+        yield {
+          type: "finish",
           finishReason: "stop",
-          model: testModelSelection(),
-          text: '{"selected_memories":[]}',
+          structuredOutputText: '{"selected_memories":[]}',
           usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
         };
       },
-      async *streamText() {},
     });
     const model: Model = {
       ...baseModel,
@@ -286,16 +285,15 @@ describe("Semantic Memory selector", () => {
   it("uses the disabled baseline for a selector Model without reasoning", async () => {
     let capturedOptions: Model["options"] | undefined;
     const model = testModel({
-      async generateText(request) {
+      async *streamText(request) {
         capturedOptions = request.options;
-        return {
+        yield {
+          type: "finish",
           finishReason: "stop",
-          model: testModelSelection(),
-          text: '{"selected_memories":[]}',
+          structuredOutputText: '{"selected_memories":[]}',
           usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
         };
       },
-      async *streamText() {},
     });
 
     await runMemorySelector({
@@ -317,16 +315,15 @@ describe("Semantic Memory selector", () => {
     const result = await runMemorySelector({
       abortSignal: abortController.signal,
       model: testModel({
-        async generateText(_request) {
+        async *streamText(_request) {
           abortController.abort();
-          return {
+          yield {
+            type: "finish",
             finishReason: "stop",
-            model: testModelSelection(),
-            text: '{"selected_memories":["known.md"]}',
+            structuredOutputText: '{"selected_memories":["known.md"]}',
             usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
           };
         },
-        async *streamText() {},
       }),
       query: "show known memory",
       state,
@@ -825,29 +822,22 @@ function testModelSelection() {
 
 function textModel(text: string, onCall?: () => void): Model {
   return testModel({
-    async generateText() {
+    async *streamText() {
       onCall?.();
-      return {
-        finishReason: "stop",
-        model: testModelSelection(),
-        text,
-        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-      };
-    },
-    async *streamText() {},
+      yield { type: "finish", finishReason: "stop", structuredOutputText: text, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+      },
   });
 }
 
 function throwingModel(): Model {
   return testModel({
-    async generateText() {
+    streamText() {
       throw new Error("selector failed");
     },
-    async *streamText() {},
   });
 }
 
-function testModel(executor: Pick<Model, "generateText" | "streamText">): Model {
+function testModel(executor: Pick<Model, "streamText">): Model {
   return {
     ...testModelSelection(),
     properties: {
@@ -866,6 +856,7 @@ function testModel(executor: Pick<Model, "generateText" | "streamText">): Model 
     bind() {
       return this;
     },
+    async generateText() { throw new Error("selector must not call generateText"); },
     ...executor,
   };
 }

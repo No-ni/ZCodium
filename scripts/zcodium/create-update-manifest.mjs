@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const versionPart = "(?:0|[1-9][0-9]*)";
 const namePattern = new RegExp(
-  "^ZCodium-(Trial-)?(" +
+  "^ZCodium-(" +
     versionPart +
     "\\." +
     versionPart +
@@ -20,7 +20,7 @@ export async function createUpdateManifest(path) {
   const name = basename(path);
   const match = namePattern.exec(name);
   if (!match) throw new Error("invalid-release-asset-name");
-  const [, trial, version, platform, arch, extension] = match;
+  const [, version, platform, arch, extension] = match;
   if (extension !== (platform === "win" ? "exe" : "dmg"))
     throw new Error("invalid-release-asset-type");
   // 只能对发布时的最终资产生成；此命令不签名、不上传或替换任何文件。
@@ -41,10 +41,7 @@ export async function createUpdateManifest(path) {
     const final = await file.stat();
     if (size !== initial.size || final.size !== size || final.mtimeMs !== initial.mtimeMs)
       throw new Error("release-asset-changed");
-    return {
-      version, platform, arch, name, size, sha512: hash.digest("base64"),
-      ...(trial ? { distribution: "trial" } : {}),
-    };
+    return { version, platform, arch, name, size, sha512: hash.digest("base64") };
   } finally {
     await file.close();
   }

@@ -660,96 +660,57 @@ describe("AgentRuntime manual compact", () => {
     expect(requests.find((request) => request.isCompact)?.maxOutputTokens).toBe(21_000);
   });
 
-  it("runs compact stream-first, links the non-stream fallback, and keeps the stream hidden", async () => {
-    const sessionId = createSessionId("runtime-compact-stream-first-fallback");
+  it("fails a hidden manual compact stream without a second request or replacing history", async () => {
+    const sessionId = createSessionId("runtime-compact-stream-only");
     const eventStore = createTestSessionEventStore();
-    const compactCalls: Array<{
-      invocationContext: ReturnType<typeof getCurrentModelInvocationContext>;
-      request: ModelRequest;
-      transport: "http" | "sse";
-    }> = [];
-    const modelImplementation = {
-      async generateText(request: ModelRequest): Promise<ModelResult> {
-        const isCompact = providerContentToText(request.messages.at(-1)?.content).includes(
-          "create a detailed summary",
-        );
-        if (isCompact) {
-          compactCalls.push({
-            invocationContext: getCurrentModelInvocationContext(),
-            request,
-            transport: "http",
-          });
-        }
-        return {
-          finishReason: "stop",
-          text: isCompact ? "<summary>Fallback compact summary.</summary>" : "normal response",
-          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-        };
+    const compactCalls: Array<ReturnType<typeof getCurrentModelInvocationContext>> = [];
+    const modelFactory = createTestModelFactory({
+      async generateText() {
+        throw new Error("Runtime must not call generateText");
       },
       async *streamText(request: ModelRequest): AsyncGenerator<ModelStreamEvent> {
         const isCompact = providerContentToText(request.messages.at(-1)?.content).includes(
           "create a detailed summary",
         );
-        if (isCompact) {
-          compactCalls.push({
-            invocationContext: getCurrentModelInvocationContext(),
-            request,
-            transport: "sse",
-          });
-          throw new Error("compact stream transport failed");
-        }
-        yield { id: "main-text", type: "text_start" };
-        yield { id: "main-text", text: "normal response", type: "text_delta" };
-        yield { id: "main-text", type: "text_end" };
+        if (isCompact) compactCalls.push(getCurrentModelInvocationContext());
+        yield { id: "text", type: "text_start" };
         yield {
-          finishReason: "stop",
-          type: "finish",
-          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          id: "text",
+          text: isCompact ? "uncommitted compact summary" : "normal response",
+          type: "text_delta",
         };
+        if (isCompact) throw new Error("compact stream transport failed");
+        yield { id: "text", type: "text_end" };
+        yield { finishReason: "stop", type: "finish", usage: { inputTokens: 1, outputTokens: 1 } };
       },
-    };
+    });
     const runtime = createTestAgentRuntime(
       sessionId,
-      { systemPrompt: "You are a compact transport test agent." },
-      { eventStore, modelFactory: createTestModelFactory(modelImplementation as never) },
+      { modelStreaming: "off", systemPrompt: "You are a compact transport test agent." },
+      { eventStore, modelFactory },
     );
 
     await runtime.executeTurn("first compact transport setup");
     await runtime.executeTurn("second compact transport setup");
-    await runtime.executeTurn("/compact");
+    await expect(runtime.executeTurn("/compact")).rejects.toThrow("Compact failed");
 
-    expect(compactCalls.map((call) => call.transport)).toEqual(["sse", "http"]);
-    const streamRequest = compactCalls[0]?.request;
-    const fallbackRequest = compactCalls[1]?.request;
-    expect(streamRequest).toBeDefined();
-    expect(fallbackRequest).toBeDefined();
-    expect(compactCalls[0]?.invocationContext?.modelRequestSessionType).toBe("main");
-    expect(compactCalls[1]?.invocationContext?.modelRequestSessionType).toBe("main");
-    expect(streamRequest).toEqual(fallbackRequest);
-    const streamModelCall = compactCalls[0]?.invocationContext?.modelCall;
-    const fallbackModelCall = compactCalls[1]?.invocationContext?.modelCall;
-    expect(streamModelCall?.logicalCallId).toBeTruthy();
-    expect(fallbackModelCall).toMatchObject({
-      callCause: "fallback_replacement",
-      previousLogicalCallId: streamModelCall?.logicalCallId,
-    });
-    expect(fallbackModelCall?.logicalCallId).not.toBe(streamModelCall?.logicalCallId);
+    expect(compactCalls).toHaveLength(1);
+    expect(compactCalls[0]?.modelRequestSessionType).toBe("main");
+    expect(compactCalls[0]?.modelCall?.logicalCallId).toBeTruthy();
     const events = await eventStore.getEvents(sessionId);
-    expect(
-      events.filter(
-        (event) =>
-          event.type === SessionEventType.ModelRequest && event.payload?.querySource === "compact",
-      ),
-    ).toHaveLength(1);
     expect(
       events.filter(
         (event) =>
           event.type === SessionEventType.ModelComplete && event.payload?.querySource === "compact",
       ),
-    ).toHaveLength(1);
-    expect(events.filter((event) => event.type === SessionEventType.ModelStreaming)).toHaveLength(
-      0,
-    );
+    ).toHaveLength(0);
+    expect(
+      events
+        .filter((event) => event.type === SessionEventType.ModelStreaming)
+        .some((event) => JSON.stringify(event.payload).includes("uncommitted compact summary")),
+    ).toBe(false);
+    expect(JSON.stringify(events)).not.toContain("uncommitted compact summary");
+    expect((await runtime.getProjection()).lastCompact?.boundaryId).toBeUndefined();
   });
 
   it("queues background notifications behind manual compact prompt commands", async () => {
@@ -4716,17 +4677,17 @@ describe("AgentRuntime manual compact", () => {
       bind() {
         return this;
       },
-      async generateText(request: ModelRequest): Promise<ModelResult> {
+      async generateText() {
+        throw new Error("Must use the streaming request");
+      },
+      async *streamText(request: ModelRequest) {
         mainRequestMaxOutputTokens = request.options?.maxOutputTokens;
-        return {
+        yield { type: "text_delta", text: "done" };
+        yield {
+          type: "finish",
           finishReason: "stop",
-          model: { providerId: this.providerId, modelId: this.modelId },
-          text: "done",
           usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
         };
-      },
-      streamText() {
-        throw new Error("not used");
       },
     };
     const runtime = createTestAgentRuntime(

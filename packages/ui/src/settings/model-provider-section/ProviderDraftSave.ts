@@ -61,7 +61,8 @@ export function resolvePendingProviderDraftSave({
     draft.requestCompression !== (provider.config.api?.requestCompression ?? "auto");
   const statefulChanged =
     !readOnlyEndpoints &&
-    draft.responsesStateful !== (provider.config.api?.responsesStateful ?? true);
+    draft.responsesStateful !==
+      (provider.config.api?.responsesStateful ?? false);
   const keyChanged =
     isApiKeyAccess(provider.config.access) &&
     draft.apiKeyValue !== (provider.config.access.apiKey ?? "");

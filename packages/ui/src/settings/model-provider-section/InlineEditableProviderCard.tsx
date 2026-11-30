@@ -197,7 +197,7 @@ export function InlineEditableProviderCard({
     provider.config.api?.requestCompression ?? "auto",
   );
   const [responsesStateful, setResponsesStateful] = useState(
-    provider.config.api?.responsesStateful ?? true,
+    provider.config.api?.responsesStateful ?? false,
   );
   const [baseUrlValue, setBaseUrlValue] = useState(provider.config.api?.baseUrl ?? "");
   const [apiKeyValue, setApiKeyValue] = useState(getProviderFormApiKey(provider));
@@ -241,7 +241,8 @@ export function InlineEditableProviderCard({
     nameValue: getProviderFormLabel(provider),
     apiFormat: provider.config.api?.type ?? "anthropic-messages",
     requestCompression: provider.config.api?.requestCompression ?? "auto",
-    responsesStateful: provider.config.api?.responsesStateful ?? true,
+    responsesStateful:
+      provider.config.api?.responsesStateful ?? false,
     baseUrlValue: provider.config.api?.baseUrl ?? "",
     apiKeyValue: getProviderFormApiKey(provider),
   });
@@ -277,7 +278,11 @@ export function InlineEditableProviderCard({
       provider.config.api?.requestCompression ?? "auto",
       setRequestCompression,
     );
-    syncField("responsesStateful", provider.config.api?.responsesStateful ?? true, setResponsesStateful);
+    syncField(
+      "responsesStateful",
+      provider.config.api?.responsesStateful ?? false,
+      setResponsesStateful,
+    );
     syncField("baseUrlValue", resolvedBaseUrl, setBaseUrlValue);
     syncField("apiKeyValue", resolvedApiKey, setApiKeyValue);
   }, [provider]);

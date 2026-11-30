@@ -141,6 +141,7 @@ export interface AgentRuntimeConfig {
   genUiOutputRoot?: string;
   mode?: CollaborationMode;
   planEnabled?: boolean;
+  /** 兼容旧 Runtime 配置，仅控制提前工具执行；Provider 请求始终流式。 */
   modelStreaming?: "off" | "on";
   streamingToolExecution?: "off" | "readOnly";
   /** Session 创建时固定；缺省使用共享的模型上下文预算默认策略。 */

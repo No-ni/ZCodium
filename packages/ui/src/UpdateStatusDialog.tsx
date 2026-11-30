@@ -73,7 +73,6 @@ export function UpdateStatusDialog({
   const isDownloading = phase === "downloading";
   const isDownloaded = phase === "downloaded";
   const releasePageOnly = githubRelease?.delivery === "release-page";
-  const trial = githubRelease?.trial === true;
   const hasReleaseNotes = Boolean(localizedUpdateReleaseNotes?.markdown);
   const showReleaseDetails = Boolean(
     githubRelease && !isDownloading && (hasReleaseNotes || releasePageOnly || githubActionFailed),
@@ -88,7 +87,7 @@ export function UpdateStatusDialog({
     intl,
     titleId: dialogTitleId,
   });
-  const showSkipVersion = isBeforeDownload && !trial && Boolean(skippableVersion);
+  const showSkipVersion = isBeforeDownload && Boolean(skippableVersion);
   const titleClassName =
     "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui-base font-medium leading-5 text-foreground";
   const titleContent = (
@@ -192,12 +191,7 @@ export function UpdateStatusDialog({
       ) : null}
 
       <div className={cn("[app-region:no-drag]", isDownloading ? "-mt-2" : null)}>
-        {trial ? (
-          <p className="mb-3 text-ui-sm leading-5 text-muted-foreground" role="note">
-            {intl.formatMessage({ id: "updateDialog.trialSafetyNotice" })}
-          </p>
-        ) : null}
-        {isBeforeDownload && !releasePageOnly && !trial ? (
+        {isBeforeDownload && !releasePageOnly ? (
           <label className="mb-4 flex min-w-0 items-center gap-2 text-ui-base leading-5 text-foreground">
             <Checkbox
               checked={autoDownloadAndInstallUpdates}
@@ -277,11 +271,9 @@ export function UpdateStatusDialog({
               >
                 {intl.formatMessage({
                   id:
-                    githubRelease?.delivery === "manual-file"
-                      ? "updateDialog.revealTrialInstaller"
-                      : githubRelease?.delivery === "disk-image"
-                        ? "updateDialog.openDiskImage"
-                        : "updateDialog.restartToUpdate",
+                    githubRelease?.delivery === "disk-image"
+                      ? "updateDialog.openDiskImage"
+                      : "updateDialog.restartToUpdate",
                 })}
               </Button>
             ) : isDownloading ? (
@@ -309,9 +301,7 @@ export function UpdateStatusDialog({
                 {intl.formatMessage({
                   id: releasePageOnly
                     ? "updateDialog.openReleasePage"
-                    : trial
-                      ? "updateDialog.downloadTrial"
-                      : "updateDialog.downloadAndUpdate",
+                    : "updateDialog.downloadAndUpdate",
                 })}
               </Button>
             )}

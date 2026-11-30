@@ -3,10 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createModelId,
   createModelProviderId,
+  createSessionId,
   runWithModelInvocationContext,
   type Model,
   type ModelEvent,
   type ModelInputMessage,
+  type SessionEntryInfo,
+  type SessionStorePort,
 } from "@zcode/contracts";
 import {
   createRegistryModelConfig,
@@ -535,6 +538,20 @@ function invoke(
 
 function fakeOwner() { return {} as Parameters<typeof runWithResponsesContinuation>[0]; }
 
+function fixtureSessionEntries() {
+  const entries = new Map<string, SessionEntryInfo>();
+  const store = {
+    saveSessionEntry: vi.fn(async (entry: SessionEntryInfo) => { entries.set(entry.id, entry); }),
+    sessionEntries: vi.fn(async (query: { sessionID: string; type?: string }) =>
+      [...entries.values()].filter((entry) => entry.sessionID === query.sessionID && entry.type === query.type),
+    ),
+  };
+  return {
+    store,
+    reopen: (id = fixtureSession) => ({ sessionId: createSessionId(id.slice("sess_".length)), sessionStore: store as unknown as SessionStorePort }) as Parameters<typeof runWithResponsesContinuation>[0],
+  };
+}
+
 function jsonWithId(id: string) {
   return async () => Response.json({ ...await jsonResponse().json(), id });
 }
@@ -553,7 +570,7 @@ function mockResponses(responses: Array<() => Response | Promise<Response>>) {
 describe("official Responses continuation wire policy", () => {
   it("uses the returned streaming response ID and sends only the new turn, without re-uploading its old image", async () => {
     const bodies = mockResponses([() => sseResponse(textFrames()), jsonWithId("resp_later")]);
-    const model = await createModel({ baseUrl: officialBase });
+    const model = await createModel({ baseUrl: officialBase, responsesStateful: true });
     const owner = fakeOwner();
     await invoke(owner, model, [seed], true);
     await invoke(owner, model, [seed, answer, nextQuestion]);
@@ -567,7 +584,7 @@ describe("official Responses continuation wire policy", () => {
   it("continues across a tool step, sending only the current tool image and call ID", async () => {
     const bodies = mockResponses([() => sseResponse(reasoningAndToolCallFrames()), jsonWithId("resp_from_tool")]);
     const owner = fakeOwner();
-    const model = await createModel({ baseUrl: officialBase });
+    const model = await createModel({ baseUrl: officialBase, responsesStateful: true });
     const first = await invoke(owner, model, [seed], true);
     expect(first.toolCalls).toHaveLength(1);
     const toolCall = first.toolCalls![0]!;
@@ -586,7 +603,7 @@ describe("official Responses continuation wire policy", () => {
   it("rebuilds when the canonical prefix changes even if a valid ID was received", async () => {
     const bodies = mockResponses([jsonWithId("resp_original"), jsonWithId("resp_new_chain")]);
     const owner = fakeOwner();
-    const model = await createModel({ baseUrl: officialBase });
+    const model = await createModel({ baseUrl: officialBase, responsesStateful: true });
     await invoke(owner, model, [seed]);
     await invoke(owner, model, [{ role: "user", content: "edited" }, answer, nextQuestion]);
     expect(bodies[1]).not.toHaveProperty("previous_response_id");
@@ -601,7 +618,7 @@ describe("official Responses continuation wire policy", () => {
       () => Response.json({ error: { code: "invalid_model", message: "fixture" } }, { status: 400 }),
     ]);
     const owner = fakeOwner();
-    const model = await createModel({ baseUrl: officialBase });
+    const model = await createModel({ baseUrl: officialBase, responsesStateful: true });
     await invoke(owner, model, [seed]);
     await invoke(owner, model, [seed, answer, nextQuestion]);
     expect(bodies[1]).toMatchObject({ previous_response_id: "resp_initial" });
@@ -612,6 +629,94 @@ describe("official Responses continuation wire policy", () => {
     await expect(invoke(owner, model, history)).rejects.toBeDefined();
     expect(bodies).toHaveLength(4);
     expect(bodies[3]).toMatchObject({ previous_response_id: "resp_rebuilt" });
+  });
+
+  const sessionCannotContinue = {
+    type: "invalid_request_error",
+    code: "session_cannot_continue",
+    message: "fixture",
+  };
+
+  it("latches HTTP session rejection through a tool fallback and cold resume, without affecting another session", async () => {
+    const bodies = mockResponses([
+      () => sseResponse(reasoningAndToolCallFrames()),
+      () => Response.json({ error: sessionCannotContinue }, { status: 400 }),
+      jsonWithId("resp_stateless_fallback"),
+      jsonWithId("resp_stateless_next"),
+      jsonWithId("resp_stateless_reopened"),
+      jsonWithId("resp_other_session"),
+    ]);
+    const fixture = fixtureSessionEntries();
+    const owner = fixture.reopen();
+    const model = await createModel({ baseUrl: BASE_URL, responsesStateful: true });
+    const first = await invoke(owner, model, [seed], true);
+    const toolCall = first.toolCalls![0]!;
+    const afterTool: ModelInputMessage[] = [seed,
+      { role: "assistant", content: [], toolCalls: first.toolCalls },
+      { role: "tool", toolCallId: toolCall.id, toolName: toolCall.name, content: "synthetic-result" },
+    ];
+    await invoke(owner, model, afterTool);
+    await invoke(owner, model, [...afterTool, answer, nextQuestion]);
+    const switchedModel = await createModel({ baseUrl: officialBase, responsesStateful: true });
+    await invoke(fixture.reopen(), switchedModel, [...afterTool, answer, nextQuestion]);
+    await invoke(fixture.reopen("sess_other"), model, [seed], false, "sess_other");
+
+    expect(bodies[0]).toMatchObject({ store: true });
+    expect(bodies[1]).toMatchObject({ store: true, previous_response_id: "resp_1" });
+    expect(bodies[1]?.input).toEqual([expect.objectContaining({ type: "function_call_output", call_id: toolCall.id })]);
+    expect(bodies[2]).toMatchObject({ store: false, prompt_cache_key: bodies[1]?.prompt_cache_key });
+    expect(JSON.stringify(bodies[2]?.input)).toContain("input_image");
+    expect(JSON.stringify(bodies[2]?.input)).toContain("synthetic-result");
+    for (const body of bodies.slice(2, 5)) {
+      expect(body.store).toBe(false);
+      expect(body).not.toHaveProperty("previous_response_id");
+    }
+    expect(bodies[5]).toMatchObject({ store: true });
+    expect(bodies[5]).not.toHaveProperty("previous_response_id");
+    expect(fixture.store.saveSessionEntry).toHaveBeenCalledTimes(1);
+    expect(fixture.store.saveSessionEntry).toHaveBeenCalledWith(expect.objectContaining({
+      sessionID: fixtureSession, type: "runtime/responses_stateless", data: true, touchSession: false,
+    }));
+  });
+
+  it.each([false, true])("latches an SSE session rejection after output=%s and only replays before output", async (hasOutput) => {
+    const bodies = mockResponses([
+      jsonWithId("resp_initial"),
+      () => sseResponse([
+        ...textFrames().slice(0, hasOutput ? 3 : 1),
+        { type: "response.failed", response: { error: sessionCannotContinue } },
+      ]),
+      ...(!hasOutput ? [() => sseResponse(textFrames())] : []),
+      jsonWithId("resp_reopened"),
+    ]);
+    const fixture = fixtureSessionEntries();
+    const owner = fixture.reopen();
+    const model = await createModel({ baseUrl: officialBase, responsesStateful: true, maxAttempts: 3 });
+    await invoke(owner, model, [seed]);
+    const history = [seed, answer, nextQuestion];
+    const result = invoke(owner, model, history, true);
+    if (hasOutput) await expect(result).rejects.toBeDefined();
+    else await expect(result).resolves.toMatchObject({ text: "done" });
+    expect(bodies).toHaveLength(hasOutput ? 2 : 3);
+    await invoke(fixture.reopen(), model, history);
+    for (const body of bodies.slice(2)) {
+      expect(body.store).toBe(false);
+      expect(body).not.toHaveProperty("previous_response_id");
+    }
+  });
+
+  it("does not disable stateful mode if session_cannot_continue arrives without a previous ID", async () => {
+    const bodies = mockResponses([
+      () => Response.json({ error: sessionCannotContinue }, { status: 400 }),
+      jsonWithId("resp_reopened"),
+    ]);
+    const fixture = fixtureSessionEntries();
+    const model = await createModel({ baseUrl: officialBase, responsesStateful: true });
+    await expect(invoke(fixture.reopen(), model, [seed])).rejects.toBeDefined();
+    expect(bodies).toHaveLength(1);
+    await invoke(fixture.reopen(), model, [seed]);
+    expect(bodies[1]).toMatchObject({ store: true });
+    expect(fixture.store.saveSessionEntry).not.toHaveBeenCalled();
   });
 
   const previousResponseError = {
@@ -640,7 +745,7 @@ describe("official Responses continuation wire policy", () => {
       () => sseResponse(textFrames()),
     ]);
     const owner = fakeOwner();
-    const model = await createModel({ baseUrl: officialBase, maxAttempts: 3 });
+    const model = await createModel({ baseUrl: officialBase, responsesStateful: true, maxAttempts: 3 });
     await invoke(owner, model, [seed]);
     const result = await invoke(owner, model, [seed, answer, nextQuestion], true);
     expect(result.text).toBe("done");
@@ -664,7 +769,7 @@ describe("official Responses continuation wire policy", () => {
       jsonWithId("resp_next"),
     ]);
     const owner = fakeOwner();
-    const model = await createModel({ baseUrl: officialBase, maxAttempts: 3 });
+    const model = await createModel({ baseUrl: officialBase, responsesStateful: true, maxAttempts: 3 });
     await invoke(owner, model, [seed]);
     await expect(invoke(owner, model, [seed, answer, nextQuestion], true)).rejects.toBeDefined();
     expect(bodies).toHaveLength(2);
@@ -683,7 +788,7 @@ describe("official Responses continuation wire policy", () => {
       },
     ]);
     const owner = fakeOwner();
-    const model = await createModel({ baseUrl: officialBase });
+    const model = await createModel({ baseUrl: officialBase, responsesStateful: true });
     await invoke(owner, model, [seed]);
     await expect(
       invoke(owner, model, [seed, answer, nextQuestion], true, fixtureSession, controller.signal),
@@ -698,7 +803,7 @@ describe("official Responses continuation wire policy", () => {
       () => Response.json({ error: { code: "invalid_model", message: "fixture" } }, { status: 400 }),
     ]);
     const owner = fakeOwner();
-    const model = await createModel({ baseUrl: officialBase, maxAttempts: 3 });
+    const model = await createModel({ baseUrl: officialBase, responsesStateful: true, maxAttempts: 3 });
     await invoke(owner, model, [seed]);
     await expect(invoke(owner, model, [seed, answer, nextQuestion], true)).rejects.toBeDefined();
     expect(bodies).toHaveLength(3);
@@ -711,13 +816,13 @@ describe("official Responses continuation wire policy", () => {
     async (boundary) => {
       const bodies = mockResponses([jsonWithId("resp_old"), jsonWithId("resp_new")]);
       const owner = fakeOwner();
-      const official = await createModel({ baseUrl: officialBase });
+      const official = await createModel({ baseUrl: officialBase, responsesStateful: true });
       await invoke(owner, official, [seed]);
 
       const other = boundary === "session" ? official : await createModel({
         baseUrl: boundary === "compatible endpoint" ? BASE_URL : officialBase,
         apiKey: boundary === "credential" ? "fixture-replaced" : undefined,
-        responsesStateful: boundary === "opt-out" ? false : undefined,
+        responsesStateful: boundary === "credential",
       });
       await invoke(boundary === "session" ? fakeOwner() : owner, other, [seed, answer, nextQuestion],
         false, boundary === "session" ? "sess_other_fixture" : fixtureSession);
@@ -731,7 +836,7 @@ describe("official Responses continuation wire policy", () => {
 
   it("does not chain from a malformed response ID and scopes the cache key by session", async () => {
     const bodies = mockResponses(Array.from({ length: 7 }, () => jsonWithId("invalid-id")));
-    const official = await createModel({ baseUrl: officialBase });
+    const official = await createModel({ baseUrl: officialBase, responsesStateful: true });
     const optOut = await createModel({ baseUrl: officialBase, responsesStateful: false });
     const custom = await createModel();
     const owner = fakeOwner();
@@ -747,5 +852,28 @@ describe("official Responses continuation wire policy", () => {
     expect(bodies[0]?.prompt_cache_key).toBe(bodies[1]?.prompt_cache_key);
     expect(bodies[1]?.prompt_cache_key).not.toBe(bodies[2]?.prompt_cache_key);
     expect(bodies[4]?.prompt_cache_key).toBe(bodies[5]?.prompt_cache_key);
+  });
+
+  it.each([officialBase, BASE_URL])("stays stateless on %s with the saved switch unset", async (baseUrl) => {
+    const bodies = mockResponses([jsonWithId("resp_default"), jsonWithId("resp_default_2")]);
+    const model = await createModel({ baseUrl });
+    const owner = fakeOwner();
+    await invoke(owner, model, [seed]);
+    await invoke(owner, model, [seed, answer, nextQuestion]);
+    for (const body of bodies) {
+      expect(body).toMatchObject({ store: false });
+      expect(body).not.toHaveProperty("previous_response_id");
+      expect(JSON.stringify(body.input)).toContain("input_image");
+    }
+  });
+
+  it.each([officialBase, BASE_URL])("uses the explicit opt-in on %s regardless of the endpoint", async (baseUrl) => {
+    const bodies = mockResponses([jsonWithId("resp_opt_in"), jsonWithId("resp_opt_in_2")]);
+    const model = await createModel({ baseUrl, responsesStateful: true });
+    const owner = fakeOwner();
+    await invoke(owner, model, [seed]);
+    await invoke(owner, model, [seed, answer, nextQuestion]);
+    expect(bodies[0]).toMatchObject({ store: true });
+    expect(bodies[1]).toMatchObject({ store: true, previous_response_id: "resp_opt_in" });
   });
 });

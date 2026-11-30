@@ -823,12 +823,7 @@ interface CreateModelAdapterOptions {
 }
 ```
 
-`responseJsonSchema` 仅作用于非流式 `generateText`；adapter 将 provider object output 还原为既有
-text result。Anthropic transport 收到显式 schema 时使用 native `output_config.format`，避免 Lite
-模型 ID 未命中 SDK 静态能力表后退化为 JSON tool；selector 在现有 compatibility fetch 边界恢复
-SDK 合并掉的 manifest/query 两条 user message。前者只命中非流式显式 schema，后者只命中
-selector 的精确 schema 和文本边界；普通 generate 与 stream request 不变。不得修改
-`@zcode/protocol`。
+`responseJsonSchema` 随流式请求发送；adapter 在流正常结束时返回序列化的完整对象，selector 再按原契约校验、更新召回状态。Anthropic 继续使用原生 `output_config.format`，不退化为 JSON tool；现有 compatibility fetch 只针对 selector 的精确 schema 恢复 SDK 合并的 manifest/query 边界，普通流式请求不变。不修改 `@zcode/protocol`。
 
 以下已知 dynamic system prompt 差异只登记，不在本功能中修改：
 

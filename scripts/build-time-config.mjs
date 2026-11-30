@@ -58,21 +58,6 @@ function parseZCodiumUpdateOrigin(value) {
   }
 }
 
-export function isCertificateFreeTrialBuild(env = process.env) {
-  if (env.ZCODIUM_CERTIFICATE_FREE_TRIAL !== "1") return false;
-  if (
-    env.ZCODE_ENV?.trim().toLowerCase() !== "production" ||
-    env.ZCODE_PREVIEW_IDENTITY?.trim() !== "1" ||
-    env.ZCODIUM_UPDATE_ORIGIN?.trim() ||
-    ["ZCODIUM_REQUIRE_RELEASE_SIGNING", "ZCODE_ENABLE_MAC_SIGN", "ZCODE_ENABLE_WINDOWS_SIGN"]
-      .some((key) => env[key] === "1") ||
-    ["WIN_CSC_LINK", "CSC_LINK"].some((key) => env[key]?.trim())
-  ) {
-    throw new Error("invalid-certificate-free-trial-build-context");
-  }
-  return true;
-}
-
 export async function resolveBuildTimeConfig(
   env = process.env,
   { defaultsPath = PRIVATE_BUILD_DEFAULTS_PATH } = {},
@@ -82,7 +67,6 @@ export async function resolveBuildTimeConfig(
   const zcodiumUpdateOrigin = parseZCodiumUpdateOrigin(env.ZCODIUM_UPDATE_ORIGIN?.trim());
   return {
     zcodiumUpdateOrigin,
-    certificateFreeTrial: isCertificateFreeTrialBuild(env),
     // 官方上报不是本 fork 的可配置能力；不接受私有默认配置或 CI 环境注入。
     armsRumEndpoint: "",
     telemetryReportEndpoint: "",
@@ -97,7 +81,6 @@ export function createBuildTimeConfigDefines(config) {
     __ZCODE_ARMS_RUM_ENDPOINT__: JSON.stringify(config.armsRumEndpoint),
     __ZCODE_TELEMETRY_REPORT_ENDPOINT__: JSON.stringify(config.telemetryReportEndpoint),
     __ZCODIUM_UPDATE_ORIGIN__: JSON.stringify(config.zcodiumUpdateOrigin),
-    __ZCODIUM_CERTIFICATE_FREE_TRIAL__: JSON.stringify(config.certificateFreeTrial === true),
     __ZCODE_AUTO_UPDATE_ENABLED__: JSON.stringify(config.autoUpdateEnabled),
   };
 }

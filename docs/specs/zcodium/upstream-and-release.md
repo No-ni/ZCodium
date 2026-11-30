@@ -15,11 +15,12 @@
 | 要保留的定制 | 合并后重点核对 | 验收与模拟入口 |
 | --- | --- | --- |
 | [渠道请求压缩](provider-and-settings.md#渠道请求压缩) | 渠道设置、保存和 Host 快照是否仍通到传输层；同时核对站点自动识别、显式覆盖与降级后的实际编码。 | `ZC4-COMPRESS-01` · [压缩和实际出站记录模拟](../../../apps/zcode-cli/packages/adapters/tests/request-recording.test.ts) |
-| [缓存与 Responses 续接](provider-and-settings.md#缓存与-responses-续接) | 从模型绑定到最终请求体核对协议原生字段；分别回放有效 ID、缺失 ID、HTTP／SSE 拒绝及已有输出后不重放。 | `ZC4-RESPONSES-01` · [Responses 出站模拟](../../../apps/zcode-cli/packages/adapters/tests/openai-responses-encrypted-reasoning-wire.test.ts)、[Chat／Messages 缓存标记模拟](../../../apps/zcode-cli/packages/adapters/tests/request-recording.test.ts) |
-| [图片请求预算](image-request-policy.md) | 对照 Chat、无状态与有状态 Responses 实际上传的内容，检查设置兼容、低于预算时的无新图淘汰、工具图统计与全量回退。 | [ZC4-IMAGE-01](acceptance.md) · [图片预算模拟](../../../apps/zcode-cli/packages/core/tests/media-budget.test.ts)、[工具图统计模拟](../../../apps/zcode-cli/packages/adapters/tests/request-recording.test.ts) |
+| [缓存与 Responses 续接](provider-and-settings.md#缓存与-responses-续接) | 从模型绑定到最终请求体核对协议原生字段，确认续接开关只按协议显示、任何模板缺省关闭且保留显式选择；分别回放有效 ID、缺失 ID、HTTP／SSE 拒绝及已有输出后不重放。 | `ZC4-RESPONSES-01` · [Responses 出站模拟](../../../apps/zcode-cli/packages/adapters/tests/openai-responses-encrypted-reasoning-wire.test.ts)、[Chat／Messages 缓存标记模拟](../../../apps/zcode-cli/packages/adapters/tests/request-recording.test.ts) |
+| [模型生成只走流式](provider-and-settings.md#模型生成请求只走流式) | 检查生成请求的实际出站标记、语义召回的原生 schema、断流和拒绝时不发非流式补包；主轮与后台辅助结果保持原投影。 | `ZC4-STREAM-01` · [出站模拟](../../../apps/zcode-cli/packages/adapters/tests/model-execution.test.ts)、[压缩流式回归](../../../apps/zcode-cli/packages/core/tests/compact-summary-model-request.test.ts) |
+| [首轮会话标题时序](summary-model.md#首轮会话标题时序) | 自配渠道的标题请求不应因账号鉴权接口存在而被拖到首轮结束，也不阻塞主轮或改变出站鉴权。 | `ZC4-SUM-03` · [运行时回归](../../../apps/zcode-cli/packages/core/tests/runtime-persistence.test.ts)、[桌面受控回放](../../../packages/desktop/test/e2e/conversation-session/task-management/conversation-session-title-generation-timeout.test.ts) |
+| [图片请求预算](image-request-policy.md) | 对照 Chat、无状态与有状态 Responses 实际上传的内容，检查设置兼容、低于预算时的无新图淘汰、工具图统计与全量回退。 | [ZC4-IMAGE-01](acceptance.md#zc4-image-01-图片处理) · [图片预算模拟](../../../apps/zcode-cli/packages/core/tests/media-budget.test.ts)、[工具图统计模拟](../../../apps/zcode-cli/packages/adapters/tests/request-recording.test.ts) |
 | [会话请求记录](model-request-records.md) | 按专题规格核对界面与采集链路，尤其是首字口径、缓存率区分明确零与未上报、实际重发逐条记录，以及新旧行和会话归属的兼容；不能只确认侧栏还在。 | `ZC4-REQUESTS-01` · [记录采集和读取模拟](../../../apps/zcode-cli/packages/adapters/tests/request-recording.test.ts) |
 | Responses 请求联动 | 修改压缩、续接、图片投影或记录任一环节时，必须同时复跑此项。保留 Core → 真实 SDK → 替身 transport → 落盘记录读回的整条链；只断言请求体或只构造记录行都不能替代。 | `ZC4-COMPRESS-01`、`ZC4-RESPONSES-01`、`ZC4-IMAGE-01`、`ZC4-REQUESTS-01` · [Responses 联动模拟](../../../apps/zcode-cli/packages/adapters/tests/responses-request-recording.test.ts) |
-| 桌面身份与发包边界 | 正式、Preview、开发身份保持隔离；打包配置只允许 Windows NSIS exe 与 macOS dmg，明确拒绝 Linux 桌面目标。 | [身份回归](../../../packages/desktop/test/desktopProductIdentity.test.ts)、[平台目标回归](../../../packages/desktop/test/electronBuilderLinuxPackageTargets.test.ts) |
 | [自有更新](network-and-storage.md#自有更新) | 分开检查 GitHub 正式版检查/下载和显式自有清单；保持资产校验、确认退出与出网边界，不恢复官方回退。 | `ZC4-GH-01`、`ZC4-NET-01` · [GitHub 发布检查模拟](../../../scripts/test/zcodium-github-release-check.test.mjs)、[Windows 主进程隔离回归](../../../scripts/test/zcodium-github-update-main.test.mjs)、[构建开关模拟](../../../scripts/test/build-time-config.test.mjs) |
 | [手机远控](remote-and-bots.md#手机远控) | 无环境变量时默认 LAN、内置 Web 资源、弹窗 HTTPS 中继、旧配对撤销和同 Host 恢复。合并后执行 `corepack pnpm test:zcodium-remote-control`，再按矩阵验证桌面、手机和包体；任何失败不得当作已保留。 | `ZC4-RC-01` 至 `ZC4-RC-04` · [联动覆盖矩阵](../../testing/zcodium-mobile-remote-control-coverage.md) |
 
@@ -53,28 +54,15 @@ corepack pnpm --dir apps/zcode-cli exec vitest run packages/adapters/tests/respo
    gh workflow run desktop.yml --repo No-ni/ZCodium --ref <默认分支> -f version=<X.Y.Z> -f source_sha=<完整提交SHA>
    ```
 
-4. 门禁校验版本、新旧关系、提交、锁文件和本地指令文件边界；工程检查通过才构建矩阵。锁定工具、Actions 提交和依赖；Windows 出签名 exe，macOS 出签名并公证的 DMG。工作流只上传 Actions Artifacts，另签发可公开验证的来源证明；不创建 tag，不写入或发布 GitHub Release。失败或尚未运行时不宣称包已可用。
-5. 获准提交正式 Release 时，核对通过的 run 对应版本和完整提交。只使用该 run 的目标平台产物、清单和 SHA-256，用 `gh attestation verify <文件> --repo No-ni/ZCodium` 验证安装包和清单；在 Release 正文附 run 链接。tag 必须指向该构建提交，最后才公开为 Latest。来源证明可核对“这些字节由该仓库的哪个工作流构建”，不等于源码没有漏洞或已经过真机验收。
+4. 门禁校验版本、新旧关系、提交、锁文件和本地指令文件边界；工程检查通过才构建矩阵。锁定工具、Actions 提交和依赖；只构建 Windows x64 签名 exe 和 macOS Apple Silicon（arm64）签名并公证的 DMG。工作流只上传 Actions Artifacts，另签发可公开验证的来源证明；不创建 tag，不写入或发布 GitHub Release。失败或尚未运行时不宣称包已可用。
+5. 获准提交正式 Release 时，核对通过的 run 对应版本和完整提交。只使用该 run 的目标平台产物、清单和 SHA-256，用 `gh attestation verify <文件> --repo No-ni/ZCodium` 验证安装包和清单；以[更新日志](../../../CHANGELOG.md)对应版本的条目为 Release 正文，发布前附上实际 run 链接和校验信息。tag 必须指向该构建提交，最后才公开为 Latest。来源证明可核对“这些字节由该仓库的哪个工作流构建”，不等于源码没有漏洞或已经过真机验收。
 6. 按[预装工具发包检查](acceptance.md#预装工具发包检查)和目标平台验收确认候选包；签名、校验或来源证明不能替代验收。首次的两版真实升级/现网链路由维护者后续单独确认，不作为本次流程设计的已验证项。获准覆盖安装时不自动备份、迁移或清理用户数据。
 
 macOS 的本地签名诊断工具默认检查 `/Applications/ZCodium.app` 与 `~/.zcodium/computer-use` 下的独立 Helper；可显式指定路径。Helper bundle 仍用其组件名 `ZCode Computer Use.app`。诊断不安装或迁移数据。
 
-### 构建环境与架构
-
-- 只构建 Windows x64（`windows-2022`）和 Apple Silicon macOS arm64（`macos-15`）。不生成 Windows arm64、Intel macOS 或 Linux 安装包。Node 和 pnpm 使用上游 `mise.toml` 锁定的版本，通过 `pnpm install --frozen-lockfile` 安装依赖。
-- 上游 `v4.0.0` 的 Windows 原生工具使用 CMake 的 `Visual Studio 17 2022` 生成器。保留上游编译脚本，使用 VS 2022、MSVC v143 x64/x86、Windows SDK 10.0.26100 和支持该生成器的 CMake，不依赖会切换到 VS 2026 的 `windows-2025`。
-- 打包 job 在安装依赖前执行工具链检查；macOS 直接检查主机为 arm64。若另获准在本机验证 Windows，可在隔离工作树用 `pwsh -NoProfile -File scripts/zcodium/check-windows-build-tools.ps1 -Architecture x64` 执行同一预检，再按工作流的版本、环境和步骤编译打包。预检不等于打包成功；不运行安装器，不用本机产物作为 GitHub 发布附件。
-- 只手动启动获准的一次构建，失败先定位原因，不自动重试。
-
-### 免证书试用构建
-
-与正式版分开。确认为「发版（免证书试用）」后，仍从受保护默认分支手动运行 Desktop Release Build，输入同样的版本和 SHA，另选 `release_mode=trial`（默认 `signed`）。试用 job 不读取签名 secret；Windows 输出未签名 NSIS exe，macOS 为应用做临时（ad-hoc）签名以检查包体完整性，输出未公证 DMG。两者都不具有系统认可的发布者身份，系统可能阻止安装；不改变系统拦截或要求用户绕过。仍须复核许可证材料，按实际平台验收安装，不能用来源证明替代系统签名。
-
-核对 `desktop-trial-*` Artifacts、SHA-256、GitHub 来源证明与 Preview 安装身份。只有另行获准才把同次构建的平台包和清单附到 **Pre-release** `trial-vX.Y.Z`，不能标为正式 Latest；试用附件形如 `ZCodium-Trial-X.Y.Z-win-x64.exe`、`ZCodium-Trial-X.Y.Z-mac-arm64.dmg`，清单增加 `"distribution": "trial"`。禁止混用正式资格、tag 或资产；两个序列各自递增。下载安装第一版试用包后，后续只在试用包内收取试用更新并定位文件，用户自己安装，不覆盖正式身份。参见[试用更新](network-and-storage.md#免证书试用更新)。
-
 ## GitHub 应用内更新资产
 
-1. 核对应用版本、所发 tag `vX.Y.Z` 和包体来自同一构建版本；准备正式 `ZCodium-X.Y.Z-win-x64.exe` 和 `ZCodium-X.Y.Z-mac-arm64.dmg`。Windows 先完成 Authenticode 签名，再针对最终文件生成清单；不发布 Linux 包或 macOS 更新 ZIP。
+1. 核对应用版本、所发 tag `vX.Y.Z` 和包体来自同一构建版本；为 Windows x64 和 macOS Apple Silicon（arm64）分别准备正式资产 `ZCodium-X.Y.Z-win-x64.exe` 和 `ZCodium-X.Y.Z-mac-arm64.dmg`。Windows 先完成 Authenticode 签名，再针对最终文件生成清单；不发布 Linux 包或 macOS 更新 ZIP。
 2. 清单与安装包一起作为同一 Release 的附件，命名去掉安装包扩展名再加 `.update.json`。内容为 `{ "version": "X.Y.Z", "platform": "win" | "mac", "arch": "x64" | "arm64", "name": "<安装包完整文件名>", "size": <字节数>, "sha512": "<SHA-512 Base64>" }`，摘要和大小取上传的最终文件，不取未签名/公证前的中间文件。
    在工作树内为最终安装包生成清单（例中版本、路径和架构换成当次产物）：
 

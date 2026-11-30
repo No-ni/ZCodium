@@ -325,10 +325,7 @@ export function createDefaultSubagentPort(
             workspaceKey: this.config.workspaceKey,
             // 执行模型只由 child Active Model 投影进 Context；envInfo 不保存第二份模型事实。
             envInfo: childRuntimeEnvInfo,
-            // Explore 子运行时之前没有继承主会话的流式配置，Protocol 桌面端虽已默认
-            // 开启 modelStreaming，子请求仍会退回 generateText。部分 OpenAI-compatible 端点在
-            // 非流式请求里也返回 SSE `data:` 帧，generateText 会按普通 JSON 解析并报
-            // Invalid JSON response；继承父配置可让子 agent 与主链路走同一 streamText 语义。
+            // Provider 请求始终流式；子任务只继承父任务的提前工具执行门控。
             modelStreaming: this.config.modelStreaming,
             bashTimeoutPolicy: this.config.bashTimeoutPolicy,
             midConversationSystem: this.config.midConversationSystem,

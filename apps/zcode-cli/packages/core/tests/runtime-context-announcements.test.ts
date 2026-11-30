@@ -857,14 +857,23 @@ describe("runtime context announcements", () => {
       ],
       [null, "- Use the user's primary language."],
     ] as const)(
-      "writes the session title in the latest announced language (%s)",
+      "uses the first main request language for the title before the main reply finishes (%s)",
       async (language, rule) => {
+        const languageGate = Promise.withResolvers<string | null>();
+        const mainGate = Promise.withResolvers<void>();
+        const readReplyLanguage = vi.fn<ReadReplyLanguage>(() => languageGate.promise);
+        const titlePrompt = (request: ModelRequest) => String(request.messages[0]?.content);
+        const isTitle = (request: ModelRequest) =>
+          titlePrompt(request).startsWith("Generate a concise title");
+        respond.mockImplementation(async (request) => {
+          if (!isTitle(request)) await mainGate.promise;
+          return result;
+        });
         runtime = createRuntime(
           {
             now,
             skillPort,
-            readReplyLanguage: async () => language,
-            // Host 端口在场时标题推迟到首轮结束，这时历史里已有语言公告。
+            readReplyLanguage,
             providerRuntimeHeadersPort: {
               shouldRefreshBeforeModelRequest: () => true,
               refreshBeforeModelRequest: async () => ({ headersApplied: true }),
@@ -872,18 +881,55 @@ describe("runtime context announcements", () => {
           },
           { ...config, titleGeneration: { enabled: true } },
         );
-        await runtime.executeTurn("please fix the mobile login button");
-        const titleSystem = () =>
-          requests
-            .map((request) => String(request.messages[0]?.content))
-            .find((content) => content.startsWith("Generate a concise title"));
-        await vi.waitFor(() => expect(titleSystem()).toBeDefined());
-        expect(titleSystem()).toContain(rule);
-        expect(
-          titleSystem()?.match(/^- (Write the title in|Use the user's primary language)/gmu),
-        ).toHaveLength(1);
+        const pending = runtime.executeTurn("please fix the mobile login button");
+        try {
+          await vi.waitFor(() => expect(readReplyLanguage).toHaveBeenCalledTimes(1));
+          expect(requests).toHaveLength(0);
+          languageGate.resolve(language);
+          await vi.waitFor(() => expect(requests).toHaveLength(2));
+          const titleRequest = requests.find(isTitle);
+          expect(titleRequest).toBeDefined();
+          const system = titlePrompt(titleRequest!);
+          expect(system).toContain(rule);
+          expect(system.match(/^- (Write the title in|Use the user's primary language)/gmu)).toHaveLength(1);
+          expect(readReplyLanguage).toHaveBeenCalledTimes(1);
+        } finally {
+          languageGate.resolve(language);
+          mainGate.resolve();
+          await pending;
+        }
       },
     );
+
+    it("releases the pending title if the first turn is stopped during language preparation", async () => {
+      const abort = new AbortController();
+      const readReplyLanguage = vi.fn<ReadReplyLanguage>(({ signal }) =>
+        new Promise((_, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+        }),
+      );
+      runtime = createRuntime(
+        { now, skillPort, readReplyLanguage },
+        { ...config, titleGeneration: { enabled: true } },
+      );
+      const pending = runtime.executeTurn("please review the first user query", undefined, {
+        abortSignal: abort.signal,
+      });
+      const cancelled = expect(pending).rejects.toBeDefined();
+      try {
+        await vi.waitFor(() => expect(readReplyLanguage).toHaveBeenCalledTimes(1));
+        expect(requests).toHaveLength(0);
+      } finally {
+        abort.abort(new Error("test stopped during language preparation"));
+        await cancelled;
+      }
+      await vi.waitFor(() => {
+        expect(requests).toHaveLength(1);
+        const system = String(requests[0]?.messages[0]?.content);
+        expect(system).toMatch(/^Generate a concise title/u);
+        expect(system).toContain("Use the user's primary language.");
+      });
+    });
   });
 
   it("derives the plan-mode exit reminder from history after resume", async () => {

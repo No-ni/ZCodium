@@ -21,9 +21,10 @@ import {
   type ModelProviderId,
   type ModelRequestAuth,
   type ModelResponsesContinuation,
+  type ModelResponsesRejection,
   type ProviderEndpointRoutingPort,
 } from "@zcode/contracts";
-import { isOfficialOpenAIResponsesApi, type ProviderRequestCompression, type RegistryProviderConfig } from "@zcode/provider";
+import type { ProviderRequestCompression, RegistryProviderConfig } from "@zcode/provider";
 import {
   createRequestCompressionFetch,
   resolveRequestCompression,
@@ -128,7 +129,7 @@ export interface ProviderBusinessErrorFetchOptions {
   providerId: string;
   providerKind: AiSdkProviderKind;
   streamTiming?: { firstContentAt?: number };
-  onPreviousResponseRejected?: () => void;
+  onPreviousResponseRejected?: ModelResponsesContinuation["onRejected"];
   onFirstStreamOutput?: () => void;
   fetch?: ProviderFetch;
   httpProxy?: string;
@@ -313,7 +314,7 @@ export class AiSdkModelExecution {
       snapshot.supportsJsonSchemaOutput,
       snapshot.providerConfig.access?.type === "zhipu-account" ? requestAuth?.apiKeyId : undefined,
       requestRecording,
-      { ...requestPolicy, responsesStore: responsesScope !== undefined },
+      { ...requestPolicy, responsesStore: responsesScope !== undefined && !requestPolicy?.responsesContinuation?.stateless },
     );
     return {
       baseURL: providerConfig.baseURL,
@@ -396,7 +397,7 @@ export class AiSdkModelExecution {
       streamTiming,
       onFirstStreamOutput: requestRecording ? () => requestRecording.markOutput() : undefined,
       onPreviousResponseRejected: continuation?.previousResponseId
-        ? () => continuation.onRejected()
+        ? (reason, canReplay) => continuation.onRejected(reason, canReplay)
         : undefined,
     });
     const policyFetch = createModelWirePolicyFetch(fetch, providerConfig.kind, wirePolicy, rawRequestBodyCapture);
@@ -500,8 +501,11 @@ function toAiSdkProviderConfig(
       : {}),
     baseURL: config.api.baseUrl,
     ...(config.api.requestCompression ? { requestCompression: config.api.requestCompression } : {}),
-    responsesStateful: config.api.responsesStateful !== false && config.access.type !== "zhipu-account" &&
-      isOfficialOpenAIResponsesApi(config.api.type, config.api.baseUrl),
+    // 远端保存必须显式开启；模板、端点和旧配置中的缺省字段都不表示同意保存。
+    responsesStateful:
+      config.access.type !== "zhipu-account" &&
+      config.api.type === "openai-responses" &&
+      config.api.responsesStateful === true,
     ...(config.api.headers ? { headers: { ...config.api.headers } } : {}),
     providerOptions: { apiFormat: config.api.type },
     access: config.access,
@@ -601,11 +605,14 @@ function createModelWirePolicyFetch(
     capture.body = body as JsonObject; // 已从 JSON 解析，此处只写入 JSON 标量或字面对象。
     const headers = new Headers(init.headers);
     headers.delete("content-length");
+    // 回退会改发完整上下文；关闭保存不应放宽原来续接请求的重定向限制。
+    const blockRedirects = kind === "openai" &&
+      (policy?.responsesStore || policy?.responsesContinuation?.stateless);
     return send(input, {
       ...init,
       headers,
       body: JSON.stringify(body),
-      ...(kind === "openai" && policy?.responsesStore ? { redirect: "error" as const } : {}),
+      ...(blockRedirects ? { redirect: "error" as const } : {}),
     });
   };
 }
@@ -626,10 +633,10 @@ function applyDefaultMessagesCache(body: Record<string, unknown>): boolean {
   return true;
 }
 
-async function rejectedPreviousResponse(response: Response): Promise<boolean> {
-  if (response.status !== 400 && response.status !== 404) return false;
+async function rejectedPreviousResponse(response: Response): Promise<ModelResponsesRejection | undefined> {
+  if (response.status !== 400 && response.status !== 404) return undefined;
   const reader = response.clone().body?.getReader();
-  if (!reader) return false;
+  if (!reader) return undefined;
   const decoder = new TextDecoder();
   let text = "";
   let bytes = 0;
@@ -638,20 +645,24 @@ async function rejectedPreviousResponse(response: Response): Promise<boolean> {
       const next = await reader.read();
       if (next.done) break;
       bytes += next.value.byteLength;
-      if (bytes > 16_384) return false;
+      if (bytes > 16_384) return undefined;
       text += decoder.decode(next.value, { stream: true });
     }
     const error = asRecord(asRecord(JSON.parse(text + decoder.decode()))?.error);
-    return isRejectedPreviousResponseError(error);
+    return previousResponseRejection(error);
   } catch {
-    return false;
+    return undefined;
   } finally {
     void reader.cancel().catch(() => undefined);
   }
 }
 
-function isRejectedPreviousResponseError(error: Record<string, unknown> | undefined): boolean {
-  return error?.code === "previous_response_not_found" || error?.param === "previous_response_id";
+function previousResponseRejection(error: Record<string, unknown> | undefined): ModelResponsesRejection | undefined {
+  if (error?.code === "session_cannot_continue") return "session_cannot_continue";
+  if (error?.code === "previous_response_not_found" || error?.param === "previous_response_id") {
+    return "previous_response_not_found";
+  }
+  return undefined;
 }
 
 export function openAIResponseIdFromMetadata(metadata: unknown): unknown {
@@ -749,8 +760,9 @@ export function createProviderBusinessErrorFetch(
     // AI SDK，流式请求可能以空 completion 结束，core 最终误报 suspicious empty。
     if (!response.ok) {
       // 在业务错误包装前识别明确的 ID 拒绝；只有持有上一条 ID 的请求才需要检查。
-      if (options.onPreviousResponseRejected && await rejectedPreviousResponse(response)) {
-        options.onPreviousResponseRejected();
+      if (options.onPreviousResponseRejected) {
+        const rejection = await rejectedPreviousResponse(response);
+        if (rejection) options.onPreviousResponseRejected(rejection, true);
       }
       const nonOkBusinessError = await detectProviderBusinessError(response, options);
       if (nonOkBusinessError) {
@@ -1199,14 +1211,15 @@ function emitProviderBusinessSseFrame(
 function observePreviousResponseSseFailure(
   body: Record<string, unknown> | undefined,
   sse: { data?: string; event?: string },
-  onRejected: (() => void) | undefined,
+  onRejected: ModelResponsesContinuation["onRejected"] | undefined,
   state: ProviderSseState,
 ): ProviderSseFailure | undefined {
   if (!onRejected) return undefined;
   // SDK 会丢弃 response.failed 的错误字段；在共用的分帧边界识别，避免误报空完成或重发旧 ID。
-  if (isRejectedPreviousResponseSseFrame(body, sse.event)) {
-    if (state.canReplayPreviousResponse) onRejected();
-    return { providerCode: "previous_response_not_found", statusCode: 400 };
+  const rejection = previousResponseSseRejection(body, sse.event);
+  if (rejection) {
+    onRejected(rejection, state.canReplayPreviousResponse);
+    return { providerCode: rejection, statusCode: 400 };
   }
   // 除明确的控制帧外，任何可能已产生输出或触发工具的帧都禁止全量重放。
   if (
@@ -1220,17 +1233,15 @@ function observePreviousResponseSseFailure(
   return undefined;
 }
 
-function isRejectedPreviousResponseSseFrame(
+function previousResponseSseRejection(
   body: Record<string, unknown> | undefined,
   event: string | undefined,
-): boolean {
+): ModelResponsesRejection | undefined {
   if (body?.type === "response.failed") {
-    return isRejectedPreviousResponseError(asRecord(asRecord(body.response)?.error));
+    return previousResponseRejection(asRecord(asRecord(body.response)?.error));
   }
-  if (body?.type !== "error" && event?.toLowerCase() !== "error") return false;
-  return (
-    isRejectedPreviousResponseError(asRecord(body?.error)) || isRejectedPreviousResponseError(body)
-  );
+  if (body?.type !== "error" && event?.toLowerCase() !== "error") return undefined;
+  return previousResponseRejection(asRecord(body?.error)) ?? previousResponseRejection(body);
 }
 
 function providerSseFrameHasContent(

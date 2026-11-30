@@ -3,7 +3,6 @@ import {
   ZCODE_ENV,
   ZCODE_AUTO_UPDATE_ENABLED,
   ZCODIUM_UPDATE_ORIGIN,
-  ZCODIUM_CERTIFICATE_FREE_TRIAL,
   type ZCodeProductFlavor,
   type UpdateStatePayload,
 } from "@zcode/shared";
@@ -12,7 +11,7 @@ import {
 export function shouldShowDesktopUpdateEntry(
   flavor: ZCodeProductFlavor = ZCODE_PRODUCT_FLAVOR,
 ): boolean {
-  return flavor === "production" || (flavor === "preview" && ZCODIUM_CERTIFICATE_FREE_TRIAL);
+  return flavor === "production";
 }
 
 export function getDesktopUpdateSettingsMode({
@@ -22,7 +21,7 @@ export function getDesktopUpdateSettingsMode({
   desktop: boolean;
   supportedGitHubPlatform: boolean;
 }): "github" | "manifest" | null {
-  if (!desktop || !shouldShowDesktopUpdateEntry() || ZCODIUM_CERTIFICATE_FREE_TRIAL) return null;
+  if (!desktop || !shouldShowDesktopUpdateEntry()) return null;
   if (ZCODIUM_UPDATE_ORIGIN) return ZCODE_AUTO_UPDATE_ENABLED ? "manifest" : null;
   return ZCODE_ENV === "production" && supportedGitHubPlatform ? "github" : null;
 }
@@ -36,8 +35,7 @@ export function getUpdateMenuLabelId(state: UpdateStatePayload | null) {
     case "download-progress":
       return "desktopMenu.help.downloadingUpdateProgress";
     case "update-downloaded":
-      return state.githubRelease?.delivery === "disk-image" ||
-        state.githubRelease?.delivery === "manual-file"
+      return state.githubRelease?.delivery === "disk-image"
         ? "desktopMenu.help.updateAvailableVersion"
         : "desktopMenu.help.restartToUpdate";
     case "idle":

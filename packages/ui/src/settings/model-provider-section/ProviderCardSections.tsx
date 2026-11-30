@@ -12,7 +12,7 @@ import type {
   ProviderSettingsFormModel,
 } from "@/lib/providerSettingsFormTypes.js";
 import type { ModelConnectivityResult } from "@zcode/shared";
-import { isApiKeyAccess, isOfficialOpenAIResponsesApi, type ProviderApiType } from "@zcode/provider";
+import { isApiKeyAccess, type ProviderApiType } from "@zcode/provider";
 import {
   TID_MODEL_PROVIDER_ADD_MODEL_BUTTON,
   TID_MODEL_PROVIDER_FETCH_MODELS_BUTTON,
@@ -300,7 +300,7 @@ export function ProviderConnectionSection({
         value={requestCompression}
         onChange={onRequestCompressionChange}
       />
-      {isOfficialOpenAIResponsesApi(apiFormat, baseUrlValue) ? (
+      {apiFormat === "openai-responses" ? (
         <label className="flex items-center gap-3 text-ui-base text-foreground-subtle">
           <Switch checked={responsesStateful} onCheckedChange={onResponsesStatefulChange} />
           {intl.formatMessage({ id: "settings.modelProvider.responsesStateful" })}

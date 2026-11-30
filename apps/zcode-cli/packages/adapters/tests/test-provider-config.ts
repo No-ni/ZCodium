@@ -34,6 +34,7 @@ interface LegacyTestProviderConfig {
   readonly headers?: Readonly<Record<string, string>>;
   readonly kind: "anthropic" | "custom" | "openai" | "openai-compatible";
   readonly name?: string;
+  readonly responsesStateful?: boolean;
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
@@ -263,6 +264,7 @@ function toRegistryProviderConfig(
       baseUrl: source.baseURL ?? "https://adapter.test/v1",
       headers: source.headers,
       type: apiType,
+      responsesStateful: source.responsesStateful,
     }),
     builtinModelIds: [],
     enabled: true,

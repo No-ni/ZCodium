@@ -54,7 +54,7 @@ export function createGenerateTextOptions(input: {
     providerKind: input.resolved.providerKind,
     providerOptions,
   });
-  const requestProviderOptions = withNativeGenerateOutputFormat({
+  const requestProviderOptions = withNativeStructuredOutputFormat({
     providerOptions: providerOptionsWithMetadata,
     responseJsonSchema: input.request.responseJsonSchema,
     resolved: input.resolved,
@@ -117,10 +117,15 @@ export function createStreamTextOptions(input: {
     input.resolved.providerOptions,
     input.request.providerOptions,
   );
-  const requestProviderOptions = mergeAnthropicRequestMetadata({
+  const providerOptionsWithMetadata = mergeAnthropicRequestMetadata({
     metadataUserId: input.anthropicMetadataUserId,
     providerKind: input.resolved.providerKind,
     providerOptions,
+  });
+  const requestProviderOptions = withNativeStructuredOutputFormat({
+    providerOptions: providerOptionsWithMetadata,
+    responseJsonSchema: input.request.responseJsonSchema,
+    resolved: input.resolved,
   });
   return removeUndefined({
     model: input.resolved.model,
@@ -146,6 +151,9 @@ export function createStreamTextOptions(input: {
     frequencyPenalty: input.request.frequencyPenalty,
     stopSequences: input.request.stopSequences,
     seed: input.request.seed,
+    output: input.request.responseJsonSchema
+      ? Output.object({ schema: jsonSchema(input.request.responseJsonSchema) })
+      : undefined,
     providerOptions: requestProviderOptions,
     abortSignal: input.request.abortSignal,
     headers: mergeRequestHeaders(
@@ -196,7 +204,7 @@ function mergeProviderOptions(
   };
 }
 
-function withNativeGenerateOutputFormat(input: {
+function withNativeStructuredOutputFormat(input: {
   providerOptions: Record<string, unknown> | undefined;
   resolved: ResolvedAiSdkModel;
   responseJsonSchema: AiSdkModelTextRequest["responseJsonSchema"];

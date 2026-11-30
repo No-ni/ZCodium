@@ -262,7 +262,7 @@ Agent(SDK)                                    Helper
 
 必要验证命令（按根 AGENTS.md）：`pnpm typecheck`、`pnpm lint`、
 `pnpm architecture:check --changed`、受影响单测；涉及 apps/zcode-cli 的改动另按
-[CLI 规则](../../apps/zcode-cli/AGENTS.md)验证；desktop CUA E2E 按现 case catalog 执行。
+本地 `apps/zcode-cli/AGENTS.md`验证；desktop CUA E2E 按现 case catalog 执行。
 
 ## 七、风险与未验证项
 

@@ -208,9 +208,8 @@ export function UpdateStatusDialogController({
       return;
     }
 
-    const manualHandoff =
-      githubRelease?.delivery === "disk-image" || githubRelease?.delivery === "manual-file";
-    const activity = manualHandoff ? null : await platform.getDesktopSessionActivity?.();
+    const openDiskImage = githubRelease?.delivery === "disk-image";
+    const activity = openDiskImage ? null : await platform.getDesktopSessionActivity?.();
     const runningTaskCount = activity?.runningAgentSessionCount ?? 0;
     if (runningTaskCount > 0) {
       const confirmed = await requestConfirmation({
@@ -240,7 +239,7 @@ export function UpdateStatusDialogController({
     setUpdateActionInFlight("restart");
     try {
       await platform.quitAndInstallUpdate();
-      if (manualHandoff) setUpdateActionInFlight(null);
+      if (openDiskImage) setUpdateActionInFlight(null);
     } catch (error) {
       setUpdateActionInFlight(null);
       if (!githubRelease) throw error;

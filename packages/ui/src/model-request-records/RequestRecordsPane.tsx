@@ -12,9 +12,10 @@ import { useZCodeTaskService } from "@/hooks/useZCodeTaskService.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 
 const EMPTY = "—";
-// 表头和卡片使用同一列宽与间距；空间不足时先换布局，不挤在相邻数值列之间。
-const RECORD_COLUMNS =
-  "@min-[33rem]/requests:grid-cols-[3.75rem_minmax(0,1.5fr)_minmax(6.75rem,1fr)_3.25rem_5rem_4.25rem_.75rem] @min-[33rem]/requests:gap-x-3";
+// 宽栏共享列轨道，让耗时和状态按实际内容占宽，不必为每张卡片预留固定空列。
+// 查询用 em 随界面字号缩放，避免长状态或放大文字时挤没模型列。
+const RECORD_SUBGRID =
+  "@min-[50em]/requests:col-span-full @min-[50em]/requests:grid @min-[50em]/requests:grid-cols-subgrid";
 const SIZE_UNITS = ["B", "KB", "MB", "GB"] as const;
 const SIZE_UNIT_DIVISOR = 1024;
 const SIZE_UNIT_PROMOTION_THRESHOLD = 1_000;
@@ -146,10 +147,10 @@ export function RequestRecordsPane({
         </p>
       ) : null}
       {page?.records.length ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2">
+        <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2 @min-[50em]/requests:grid @min-[50em]/requests:auto-rows-max @min-[50em]/requests:grid-cols-[minmax(5em,max-content)_minmax(0,1fr)_minmax(11em,1fr)_max-content_max-content_fit-content(7em)_calc(1.25rem+1px)] @min-[50em]/requests:gap-x-2.5">
           <div
             aria-hidden="true"
-            className={`sticky top-0 z-10 hidden border-x border-transparent bg-background px-2 py-1.5 text-ui-xs leading-tight font-medium text-foreground-subtle @min-[33rem]/requests:grid ${RECORD_COLUMNS}`}
+            className={`sticky top-0 z-10 hidden border-x border-transparent bg-background px-2 py-1.5 text-ui-xs leading-tight font-medium text-foreground-subtle ${RECORD_SUBGRID}`}
           >
             <span>{t("time")}</span>
             <span className="truncate" title={t("model")}>
@@ -159,15 +160,15 @@ export function RequestRecordsPane({
             <span className="truncate text-right" title={t("cacheRate")}>
               {t("cacheRate")}
             </span>
-            <span className="truncate pl-1 text-right" title={t("timing")}>
+            <span className="text-right" title={t("timing")}>
               {t("timing")}
             </span>
-            <span className="pl-1">{t("status")}</span>
-            <span className="size-3" />
+            <span className="text-right">{t("status")}</span>
+            <span className="size-3 justify-self-end" />
           </div>
-          <ul aria-label={t("title")} className="space-y-1">
+          <ul aria-label={t("title")} className={`space-y-1 ${RECORD_SUBGRID}`}>
             {page.records.map((record) => (
-              <li key={record.id}>
+              <li key={record.id} className={RECORD_SUBGRID}>
                 <RequestRecordRow record={record} format={format} t={t} />
               </li>
             ))}
@@ -244,11 +245,11 @@ function RequestRecordRow({
   // 按整列内容垂直居中，避免双行列把时间、缓存率或单行状态留在卡片上沿。
   return (
     <details
-      className="group/request overflow-hidden rounded-lg border border-border/60 bg-card open:border-border"
+      className={`group/request overflow-hidden rounded-lg border border-border/60 bg-card open:border-border @min-[50em]/requests:[&::details-content]:col-span-full ${RECORD_SUBGRID}`}
       data-testid="session-request-record-row"
     >
       <summary
-        className={`grid min-h-9 w-full cursor-interaction list-none grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 rounded-[inherit] px-2 py-2 text-left leading-tight tabular-nums hover:bg-hover focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring group-open/request:bg-hover @min-[33rem]/requests:gap-y-0 @min-[33rem]/requests:py-1 [&::-webkit-details-marker]:hidden ${RECORD_COLUMNS}`}
+        className={`grid min-h-9 w-full cursor-interaction list-none grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 rounded-[inherit] px-2 py-2 text-left leading-tight tabular-nums hover:bg-hover focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring group-open/request:bg-hover @min-[50em]/requests:gap-x-[normal] @min-[50em]/requests:gap-y-0 @min-[50em]/requests:py-1 [&::-webkit-details-marker]:hidden ${RECORD_SUBGRID}`}
         data-testid="session-request-record-summary"
       >
         <time
@@ -258,7 +259,7 @@ function RequestRecordRow({
         >
           {format.time(record.startedAt)}
         </time>
-        <span className="order-4 col-span-3 min-w-0 @min-[33rem]/requests:order-2 @min-[33rem]/requests:col-span-1">
+        <span className="order-4 col-span-3 min-w-0 @min-[50em]/requests:order-2 @min-[50em]/requests:col-span-1">
           <span className="block truncate font-medium" title={record.model}>
             {record.model}
           </span>
@@ -266,21 +267,24 @@ function RequestRecordRow({
             {provider}
           </span>
         </span>
-        <span className="order-5 col-span-3 grid min-w-0 grid-cols-[minmax(0,1.8fr)_minmax(0,.8fr)_minmax(0,1fr)] gap-x-3 border-t border-border/60 pt-1.5 @min-[33rem]/requests:contents">
-          <span className="min-w-0 @min-[33rem]/requests:order-3">
-            <span className="block truncate text-ui-xs text-foreground-subtle @min-[33rem]/requests:sr-only">
+        <span className="order-5 col-span-3 grid min-w-0 grid-cols-[minmax(0,1fr)_fit-content(23%)_fit-content(30%)] gap-x-3 border-t border-border/60 pt-1.5 @min-[50em]/requests:contents">
+          <span className="min-w-0 @min-[50em]/requests:order-3">
+            <span className="block text-ui-xs wrap-anywhere text-foreground-subtle @min-[50em]/requests:sr-only">
               {t("body")}
             </span>
-            <span className="block truncate" title={requestSize}>
+            <span className="block wrap-anywhere" title={requestSize}>
               {requestSize}
             </span>
-            <span className="block truncate text-ui-xs text-foreground-subtle" title={compression}>
+            <span
+              className="block text-ui-xs wrap-anywhere text-foreground-subtle"
+              title={compression}
+            >
               {compression}
             </span>
           </span>
-          <span className="min-w-0 text-right @min-[33rem]/requests:order-4">
+          <span className="min-w-0 text-right @min-[50em]/requests:order-4">
             <span
-              className="block truncate text-ui-xs text-foreground-subtle @min-[33rem]/requests:sr-only"
+              className="block truncate text-ui-xs text-foreground-subtle @min-[50em]/requests:sr-only"
               title={t("cacheRate")}
             >
               {t("cacheRate")}
@@ -293,9 +297,9 @@ function RequestRecordRow({
               {cacheRate}
             </span>
           </span>
-          <span className="min-w-0 text-right @min-[33rem]/requests:order-5 @min-[33rem]/requests:pl-1">
+          <span className="min-w-0 text-right @min-[50em]/requests:order-5">
             <span
-              className="block truncate text-ui-xs text-foreground-subtle @min-[33rem]/requests:sr-only"
+              className="block truncate text-ui-xs text-foreground-subtle @min-[50em]/requests:sr-only"
               title={t("timing")}
             >
               {t("timing")}
@@ -308,7 +312,7 @@ function RequestRecordRow({
             </span>
           </span>
         </span>
-        <span className="order-2 flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 text-right @min-[33rem]/requests:order-6 @min-[33rem]/requests:flex-col @min-[33rem]/requests:items-start @min-[33rem]/requests:pl-1 @min-[33rem]/requests:text-left">
+        <span className="order-2 flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 text-right @min-[50em]/requests:order-6 @min-[50em]/requests:flex-col @min-[50em]/requests:items-end">
           <span className="flex min-w-0 max-w-full items-center gap-1">
             <span
               className={typeof status === "number" ? "shrink-0" : "min-w-0 truncate"}
@@ -336,12 +340,12 @@ function RequestRecordRow({
           ) : null}
         </span>
         <ChevronRightIcon
-          className="order-3 size-3 self-center justify-self-end text-foreground-subtle transition-transform motion-reduce:transition-none group-open/request:rotate-90 @min-[33rem]/requests:order-7"
+          className="order-3 size-3 self-center justify-self-end text-foreground-subtle transition-transform motion-reduce:transition-none group-open/request:rotate-90 @min-[50em]/requests:order-7"
           aria-hidden="true"
         />
       </summary>
       <div
-        className="mx-2 mt-0.5 border-t border-border/60 px-0.5 pt-1.5 pb-2"
+        className="mx-2 mt-0.5 border-t border-border/60 px-0.5 pt-1.5 pb-2 @min-[50em]/requests:col-span-full"
         data-testid="session-request-record-details"
       >
         <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 tabular-nums @min-[30rem]/requests:grid-cols-4">

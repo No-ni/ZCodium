@@ -113,11 +113,11 @@ BREAKING CHANGE: legacy agent providers before v2 can no longer connect.
 - 提交标题符合 `Conventional Commits`
 - 标题与正文能解释“为什么要改”
 - 变更范围与 `scope` 一致
-- 已通过[根 AGENTS.md](../../AGENTS.md)中适用于本次变更的必要验证；纯文档按文档检查，代码按代码检查，CLI/E2E 按各自范围验证
+- 已通过本地根 `AGENTS.md`中适用于本次变更的必要验证；纯文档按文档检查，代码按代码检查，CLI/E2E 按各自范围验证
 - 必要验证阻塞或失败时保留工作区改动，不自动提交；已有失败与本次引入的问题分开报告
 
 ## 参考
 
 - [Conventional Commits](https://www.conventionalcommits.org/)
 - [Electron Commit Message Guidelines](../electron/docs/development/pull-requests.md#commit-message-guidelines)
-- 项目规则：[AGENTS.md](../../AGENTS.md)
+- 项目规则：本地根 `AGENTS.md`（不随公开源码提交）

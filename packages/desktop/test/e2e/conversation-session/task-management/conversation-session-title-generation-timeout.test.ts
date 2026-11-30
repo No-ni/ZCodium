@@ -1,4 +1,5 @@
 import { TID_TASK_ITEM, TID_WORKSPACE_TITLE, testId } from "@zcode/shared/test-ids";
+import { releaseControlledReplay, waitForControlledReplay } from "#e2e/helpers/controlled-replay";
 import { clearAppData } from "#e2e/helpers/desktop-app";
 import {
   prepareV4ConversationE2E,
@@ -12,6 +13,8 @@ import {
 const PROMPT_MARKER = "E2E_TITLE_SIDECAR_TIMEOUT";
 const SKILL_LINK =
   "[$e2e-case-lifecycle](/Users/dev/workspace/z-code/.agents/skills/e2e-case-lifecycle/SKILL.md)";
+const MAIN_FIXTURE = "title-generation-timeout-main-response";
+const TITLE_FIXTURE = "title-generation-timeout-delayed-title";
 const FINAL_TOKEN = "e2e-title-timeout-ok";
 const GENERATED_TITLE = "e2e-case-lifecycle 技能说明";
 
@@ -21,7 +24,7 @@ describe("conversation session title generation timeout", () => {
     await clearAppData();
   });
 
-  it("消息以技能链接开头且标题 sidecar 慢于 15s 但小于 60s 时仍应回写任务标题", async function () {
+  it("技能链接首发的标题请求在主轮结束前发出，慢标题也不阻塞主轮", async function () {
     this.timeout(120000);
 
     await prepareV4ConversationE2E();
@@ -42,6 +45,14 @@ describe("conversation session title generation timeout", () => {
       throw new Error("标题超时 case 缺少 taskId，无法断言标题回写");
     }
 
+    // 标题请求必须在假 Provider 放行主轮前到达，不从列表显示时间推断出站顺序。
+    await waitForControlledReplay(MAIN_FIXTURE);
+    try {
+      await waitForControlledReplay(TITLE_FIXTURE);
+    } finally {
+      await releaseControlledReplay(MAIN_FIXTURE);
+    }
+
     await waitForV4AssistantMessageContaining(FINAL_TOKEN);
     await waitForV4ConversationState(
       (snapshot) => snapshot.state === "idle" && snapshot.queueCount === 0,
@@ -49,7 +60,9 @@ describe("conversation session title generation timeout", () => {
       90000,
     );
 
-    // 运行录像已显示标题更新；旧 taskListCache 在 V4 中不再持有该任务，改查真实 Header 与侧栏。
+    // 主轮已经 idle，标题仍扣在关卡；放行后再保留原有的慢标题回写断言。
+    await releaseControlledReplay(TITLE_FIXTURE);
+    // 旧 taskListCache 在 V4 中不再持有该任务，直接查真实 Header 与侧栏。
     await waitForHeaderTitle(GENERATED_TITLE);
     await waitForTaskItemTitle(taskId, GENERATED_TITLE);
   });
