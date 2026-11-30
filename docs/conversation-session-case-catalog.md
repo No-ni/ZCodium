@@ -2,7 +2,7 @@
 
 ZCodium 模型渠道候选场景：[ZC4-RESPONSES-01 与 ZC4-IMAGE-01](specs/zcodium/acceptance.md)，验证所有 Responses 模板缺省关闭、显式设置保留、续接链隔离、`session_cannot_continue` 会话级无状态回退（含冷恢复、新会话隔离、渠道更新与协议往返）、图片预算与无新图步骤的实际出站；[ZC4-COMPRESS-01 与 ZC4-GH-01](specs/zcodium/acceptance.md) 验证渠道草稿和手动检查。
 
-ZCodium 定制场景：[ZC4-REQUESTS-01 会话请求记录](specs/zcodium/acceptance.md)，验证独立侧页、按会话归属的逐次出站记录及缓存率。
+ZCodium 定制场景：[ZC4-REQUESTS-01 会话请求记录](specs/zcodium/acceptance.md)，验证独立侧页、按会话归属的逐次出站记录及缓存率。[ZC4-REQUESTS-02](specs/zcodium/acceptance.md) 验证可见时实时窗口、顶部入场、辅助筛选、限量、首读恢复与连接隔离；Fork 仍是新会话，不验继承或回填。
 
 2026-11-12：本轮 33 个候选文件完成正式独立夹具与默认回放后转正；当前状态与逐文件证据见[覆盖矩阵](testing/conversation-session-e2e-coverage-matrix.md#2026-11-12-对话与会话候选转正)。旧日期的 pending 记录仅表示当时状态。
 

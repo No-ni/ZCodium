@@ -1,3 +1,4 @@
+import type { ModelRequestActiveRecord } from "@zcode/shared/model-request-records";
 import type {
   V4SessionDeletionParams,
   V4SessionDeletionExecuteParams,
@@ -759,6 +760,7 @@ export interface IZCodeAgentService {
    */
   supportsConversationQuoteComment?(target: ZCodeAgentWorkspaceTarget): Promise<boolean>;
   getTaskTokenUsage(params: ZCodeAgentTaskTokenUsageParams): Promise<ZCodeTaskTokenUsageResult>;
+  readActiveModelRequestRecords(params: ZCodeAgentWorkspaceTarget & { sessionId: string }): Promise<readonly ModelRequestActiveRecord[]>;
   readSession(params: ZCodeAgentReadSessionParams): Promise<ZCodeSessionStateSnapshot>;
   readSessionMessages(
     params: ZCodeAgentReadSessionMessagesParams,

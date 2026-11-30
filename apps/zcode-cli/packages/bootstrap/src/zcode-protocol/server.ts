@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { resolveWorkspaceHookTrustIdentityForWorkspace } from "@zcode/adapters/config";
+import { readActiveModelRequestRecords } from "@zcode/adapters/model";
 import type { SessionId } from "@zcode/contracts";
 import {
   sessionLifecycleActivationParamsSchema,
@@ -605,7 +606,8 @@ export class ZCodeProtocolAgentServer {
       request.method === V4_METHODS.sessionDeletionPreview ||
       request.method === V4_METHODS.sessionDeletionPreviewBatch ||
       request.method === V4_METHODS.sessionDeletionExecute;
-    const requestSessionIds = deletionRequest ? [] : collectResidencySessionIds(request.params);
+    const recordObservation = request.method === zcodeProtocolMethods.runtimeActiveModelRequestRecords;
+    const requestSessionIds = deletionRequest || recordObservation ? [] : collectResidencySessionIds(request.params);
     const requestCounts = (this.context.sessionRequestCounts ??= new Map<string, number>());
     // 运行态还未进入 busy 的异步请求也必须阻止删除，避免确认期间恢复与删除交错。
     for (const id of requestSessionIds) requestCounts.set(id, (requestCounts.get(id) ?? 0) + 1);
@@ -622,7 +624,7 @@ export class ZCodeProtocolAgentServer {
         request.method === zcodeProtocolMethods.sessionLifecycleRestart;
       // 查询不能续期或触发回收。生命周期变更使用进程 lease，按 session 的互斥由 owner 管理。
       const sessionIds = lifecycleMutation ? [] : collectResidencySessionIds(request.params);
-      if (!lifecycleQuery) {
+      if (!lifecycleQuery && !recordObservation) {
         // 若先一步取得自动重载资格，新请求等新实例就绪才获取租约，不能在旧 Inbox 留下输入。
         for (const id of sessionIds) {
           const flight = this.context.sessionLifecycle?.idleRestartInProgress(id);
@@ -631,7 +633,7 @@ export class ZCodeProtocolAgentServer {
         releaseResidencyOperation =
           await this.context.sessionResidentPool?.acquireOperation(sessionIds);
       }
-      if (!deletionRequest)
+      if (!deletionRequest && !recordObservation)
         for (const id of collectResidencySessionIds(request.params))
           await this.context.deps.sessionStore?.assertSessionNotDeleting?.(id as SessionId);
       const result = await this.dispatchRequest(request);
@@ -968,6 +970,10 @@ export class ZCodeProtocolAgentServer {
         return await getPluginsOverview(this.context, request.params);
       case zcodeProtocolMethods.processChildProcesses:
         return listChildProcesses(this.context.deps.mcpTelemetry?.listProcesses() ?? []);
+      case zcodeProtocolMethods.runtimeActiveModelRequestRecords: {
+        const { sessionId } = parseParams(sessionLifecycleParamsSchema, request.params);
+        return readActiveModelRequestRecords(sessionId);
+      }
       case zcodeProtocolMethods.runtimeCapabilities: {
         const params = zcodeRuntimeCapabilitiesParamsSchema.parse(request.params ?? {});
         // 旧 Host 的严格 schema 不接收新增字段；先协商，再发布目录来源。
@@ -977,6 +983,7 @@ export class ZCodeProtocolAgentServer {
           params.hostCapabilities?.sessionWorkspaceRouting === true;
         return {
           sessionLifecycleWorkspace: true,
+          activeModelRequestRecords: true,
           sessionWorkspaceRouting: true,
           independentPlanState: true,
           highspeedCardOwner: true,

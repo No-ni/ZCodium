@@ -214,6 +214,33 @@ describe("ZCodeProtocolAgentServer", () => {
     }
   });
 
+  it("advertises active request observation without acquiring a session operation", async () => {
+    const createZCodeApp = vi.fn(async () => {
+      throw new Error("Observation must not create a Runtime");
+    });
+    const server = new ZCodeProtocolAgentServer({
+      createZCodeApp,
+      cwd: process.cwd(),
+      version: "test-version",
+      env: {},
+    });
+    await expect(
+      requestResult(server, { id: 1, method: zcodeProtocolMethods.runtimeCapabilities, params: {} }),
+    ).resolves.toMatchObject({ activeModelRequestRecords: true });
+
+    const { context } = server as unknown as { context: ZCodeProtocolAgentServerContext };
+    const acquire = vi.spyOn(context.sessionResidentPool!, "acquireOperation");
+    await expect(
+      requestResult(server, {
+        id: 2,
+        method: zcodeProtocolMethods.runtimeActiveModelRequestRecords,
+        params: { sessionId: "sess_request_observation_cold" },
+      }),
+    ).resolves.toEqual([]);
+    expect(acquire).not.toHaveBeenCalled();
+    expect(createZCodeApp).not.toHaveBeenCalled();
+  });
+
   it("uses the Host managed policy for no-session Settings pretrust", async () => {
     const policyProvider = new InMemoryWorkspaceHookPolicyProvider({
       mode: "deny",

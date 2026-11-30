@@ -386,6 +386,19 @@
 - 从该次正式 Windows EXE 解包，使用其内置 Electron 44.7.0 与 Worker：空库启动成功，合成同形旧账本可复现 sql_failed 和 SQLite 主码 1。4.1.2 保留 tag 与构建证据，标记非正式并从 Release 移除两个安装包及其更新清单。
 - 4.1.3 在写锁内沿用原有时间列，不改历史 checksum、数据库基线或用户任务。源码回归先红后绿，覆盖旧 ID 兼容复制、新迁移、重复重开及任务保留；新库与 CLI 库的 schema 基线仍一致。正式打包前新增同一真实 SQLite 门禁，不复用已公开的版本号。
 
+## 2026-11-30 请求记录实时窗口
+
+- 基线：本地 `main`（`b9b52f8ee`）上的 4.1.4 工作树改动。按 [ZC4-REQUESTS-02](acceptance.md) 验证实际出站、在途原位收口、顶部入场、辅助筛选和最近窗口；Fork 流程与旧数据不动，父子仅验证记录按各自会话 ID 隔离。
+- CLI 定向回归 3 个套件 **53/53**，另有 1 个 Bootstrap 定向协议用例通过。Provider 替身与真实日志读写覆盖出站前取消、并发、失败／取消、Brotli 415 已结束而 Gzip 重发仍在途、缓存用量归属，以及筛选分页、增量追加、残行、日志替换／截断／删除。冷会话观察不会启动 Runtime 或取得操作租约。修正 Windows 夹具覆盖式 rename 的偶发失败后重新执行通过。未跑全量 CLI 用例。
+- [隔离 Chromium 候选](../../../packages/web/test/e2e/remote-control/transport/manual-review/pending/request-records-live.mjs) 4/4：本地复跑证据为 `.tmp/request-records-live-7kc5IJ/results.json`。生产侧页用 TaskService 替身，覆盖顶部批次入场和旧卡下移、同 ID 保留展开、有新记录时的滚动与分页游标、辅助小按钮和条数、窄屏与减少动效、隐藏时停止查询、断连恢复、旧 Host 和迟到结果隔离。用工作树现有 Chromium 空壳，不启动产品 Electron/Host/CLI；作为浏览器证据，不算桌面或手机远控 E2E 通过。
+- 工程检查：根与 CLI Lint 无错误，仍有存量告警；请求侧页 Hooks 专项零诊断，变更架构检查零违规。Shared／Host services／CLI Adapter 和 Bootstrap 分别通过源码 no-emit 类型检查（Bootstrap 用源码别名）；UI 包类型检查在本轮与基线均命中 `V4InteractionDialogs.tsx:457` 的同一处既有类型错误，无新增诊断。使用工作树隔离目录和已安装工具链；不构建产品、不安装、不迁移真实数据。
+- 完整 Electron 场景、真实手机远控／远端网络与真实 Provider 仍待验收；不把替身、窄屏夹具或会话 ID 隔离当作真机与完整 Fork 界面验证。
+
+## 2026-11-30 请求记录提交前复核
+
+- 沿用[请求记录实时窗口](#2026-11-30-请求记录实时窗口)的本地基线。隔离浏览器先复现首次查询断线后未重新读取；修复后可在连接恢复时自动读取，并验证明确缺少查询方法的旧 Host 不持续重试。补齐[上游同步回归索引](upstream-and-release.md#升级定制回归)及原验收和覆盖矩阵。
+- 复跑 CLI 53 项、Bootstrap 只读协议 1 项及隔离 Chromium 5 项均通过；浏览器证据为 `.tmp/request-records-live-9y4Eq5/results.json`。根 Lint 无错误，侧页 Hooks 专项零诊断，变更架构检查零违规。UI 包源码 no-emit 仍只有基线中的 `V4InteractionDialogs.tsx:457` 类型错误；未构建产品、未验证完整 Electron、真实手机远控和真实 Provider。
+
 ## 2026-11-30 Windows/macOS 安装器覆盖保护
 
 - 基线为本地 9cf8dc0e2；在锁定的 NSIS 模板前置检查并校验落盘 EXE／app.asar，正式 Apple Silicon DMG 接入独立安装器。保持 GitHub 更新只下载、只定位和既有签名策略。

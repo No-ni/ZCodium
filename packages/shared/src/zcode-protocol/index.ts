@@ -142,6 +142,7 @@ export const ZCODE_PROTOCOL_VERSION = 1 as const;
 // V4 wire 与 legacy 主协议并存；禁止为了 V4 physical framing 改写 legacy 版本。
 export const ZCODE_PROTOCOL_V4_WIRE_VERSION = 3 as const;
 export const zcodeRuntimeCapabilitiesSchema = z.object({
+  activeModelRequestRecords: z.boolean().optional(),
   highspeedCardOwner: z.boolean().optional(),
   pluginDiscoveryUi: z.boolean().optional(),
   sessionLifecycleWorkspace: z.boolean().optional(),
@@ -4432,6 +4433,7 @@ export const zcodeProtocolMethods = {
   sessionLifecycleStop: "session/lifecycle/stop",
   sessionLifecycleRestart: "session/lifecycle/restart",
   runtimeCapabilities: "runtime/capabilities",
+  runtimeActiveModelRequestRecords: "runtime/activeModelRequestRecords",
   computerUseOperationEvent: "computer-use/operation-event",
   sessionCreate: "session/create",
   sessionResume: "session/resume",

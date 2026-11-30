@@ -153,8 +153,9 @@ import type {
   ZCodeTaskIndexTerminalEvent,
 } from "./zcodeTaskIndexSyncer.js";
 import {
+  createModelRequestHistoryReader,
+  mergeActiveModelRequestRecords,
   projectLegacyModelRequestProviderNames,
-  readModelRequestRecords,
 } from "@zcode/shared/model-request-records/node";
 import { readModelTrajectory } from "./modelTrajectory.js";
 import {
@@ -277,6 +278,7 @@ export function createZCodeTaskServiceAdapter(
   const taskEmitters = new Map<string, Emitter<ZCodeStreamEvent>>();
   const globalTaskEmitters = new Map<string, Emitter<ZCodeStreamEvent>>();
   const taskTargets = new Map<string, TaskTarget>();
+  const modelRequestHistory = createModelRequestHistoryReader();
   const topicAdmission = createBotTopicAdmission();
   const runtimeCommands = new Map<string, ZCodeTaskRuntimeCommand[]>();
   const runtimeCommandDrains = new Map<string, Promise<void>>();
@@ -2961,12 +2963,34 @@ export function createZCodeTaskServiceAdapter(
       return trajectory;
     },
 
-    async getModelRequestRecords({ taskId, before }) {
-      const page = await readModelRequestRecords(
-        join(getZCodeDataRootDir(), "cli"),
-        taskId,
-        before,
-      );
+    async getModelRequestRecords({ taskId, workspacePath, workspaceIdentity, ifNoneMatch, ...window }) {
+      const target = taskTargets.get(taskId);
+      if (target && workspacePath && taskKey(target) !== taskKey({ taskId, workspacePath, workspaceIdentity })) {
+        throw new Error("Request record workspace mismatch");
+      }
+      // 先取在途，再读终态：并发收口时终态优先，不能在两个快照之间丢掉一行。
+      const page = await (async () => {
+        const active = !window.before && workspacePath
+          ? await options.zcodeAgentService.readActiveModelRequestRecords({
+              workspacePath,
+              workspaceIdentity,
+              sessionId: taskId,
+            })
+          : [];
+        const stored = await modelRequestHistory.read(join(getZCodeDataRootDir(), "cli"), taskId, window);
+        if (window.before) return stored;
+        const projected = mergeActiveModelRequestRecords(stored, active, window);
+        const revision = createHash("sha256")
+          .update(JSON.stringify([stored.revision, projected.active, projected.activeCount]))
+          .digest("hex");
+        return { ...projected, revision };
+      })().catch(() => {
+        // RPC 的错误和诊断日志不携带文件路径、底层 transport 异常或原始请求内容。
+        throw new Error("Request records unavailable");
+      });
+      if (page.revision && page.revision === ifNoneMatch) {
+        return { records: [], summary: page.summary, revision: page.revision, unchanged: true };
+      }
       if (
         !options.getModelRequestProviderNames ||
         !page.records.some((row) => row.providerName === undefined && row.provider !== "—")

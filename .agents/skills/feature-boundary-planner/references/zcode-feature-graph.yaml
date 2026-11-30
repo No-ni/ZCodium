@@ -87,6 +87,17 @@ nodes:
       - "Only modelContent supplies model context; privateContent restores widget UI."
       - "Changing widget state alone does not start an Agent turn."
       - "Canonical input owns the snapshot; CLI derives a model-only reminder and decodes legacy tails at input/read boundaries."
+  - id: "surface.conversation-request-records"
+    kind: "ui-surface"
+    label: "Conversation request records side pane"
+    codeSeeds:
+      - file: "packages/ui/src/model-request-records/RequestRecordsPane.tsx"
+        symbol: "RequestRecordsPane"
+      - file: "packages/ui/src/model-request-records/useRequestRecordPages.ts"
+        symbol: "useRequestRecordPages"
+    invariants:
+      - "Auto-refresh only while visible. Scope changes discard late results; older pages and scroll anchors do not chase the latest page."
+
   - id: "surface.gen-ui-conversation-input"
     kind: "ui-surface"
     label: "Conversation send and Gen UI follow-up input"
@@ -1808,6 +1819,21 @@ nodes:
         symbol: "ProviderConnectionSection"
       - file: "packages/ui/src/settings/model-provider-section/ProviderDraftSave.ts"
         symbol: "resolvePendingProviderDraftSave"
+
+  - id: "capability.zcodium-request-records"
+    kind: "capability"
+    label: "Per-session model transport request records"
+    aliases: ["请求记录", "在途请求", "辅助请求过滤"]
+    docs: ["docs/specs/zcodium/model-request-records.md", "docs/specs/zcodium/acceptance.md"]
+    codeSeeds:
+      - file: "apps/zcode-cli/packages/adapters/src/model/request-recording/index.ts"
+        symbol: "ModelRequestRecording"
+      - file: "packages/shared/src/model-request-records/node.ts"
+        symbol: "createModelRequestHistoryReader"
+      - file: "packages/services/src/zcode-agent/zcodeTaskServiceAdapter.ts"
+        symbol: "getModelRequestRecords"
+    invariants:
+      - "CLI owns in-flight and writes one terminal row per actual transport ID. The Host's bounded history reader is a projection, not a second owner. A fork starts its own request history."
 
   - id: "capability.zcodium-github-release-check"
     kind: "capability"
@@ -5688,6 +5714,20 @@ nodes:
       - "An in-flight directory publication finishes or rolls back before releasing its lock; late results cannot restore capabilities."
 
 edges:
+  - from: "capability.zcodium-request-records"
+    to: "surface.conversation-request-records"
+    type: "renders-in"
+    rank: "must-inspect"
+  - from: "capability.zcodium-request-records"
+    to: "capability.zcodium-model-wire-policy"
+    type: "observes-actual-transport"
+    rank: "must-inspect"
+    condition: "Actual retries count separately; diagnostic state never modifies provider, fallback or Responses continuation decisions."
+  - from: "capability.zcodium-request-records"
+    to: "capability.remote-delivery"
+    type: "preserves-shared-host-routing"
+    rank: "must-inspect"
+    condition: "The independent read observes the selected Host/CLI without using conversation replay or starting a process."
   - from: "capability.zcodium-model-wire-policy"
     to: "capability.provider-registry"
     type: "uses-bound-execution-config"

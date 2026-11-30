@@ -236,7 +236,7 @@ modules:
   - id: conversation-request-records-ui
     roots: [packages/ui/src/model-request-records]
     managed: true
-    requires: [ui, model-request-records-contract]
+    requires: [ui, model-request-records-contract, rpc]
     publicEntrypoints: [packages/ui/src/model-request-records/RequestRecordsPane.tsx]
     layers: {ui: .}
     owner: conversation

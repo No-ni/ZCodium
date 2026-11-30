@@ -1,3 +1,4 @@
+import { activeModelRequestRecordsSchema } from "@zcode/shared/model-request-records";
 import {
   V4_SESSION_DELETION_PREVIEW_BATCH_MAX,
   v4SessionDeletionPreviewSchema,
@@ -1706,6 +1707,7 @@ export function createZCodeAgentService(
   const waitingWorkspaceStartups = new Map<string, WaitingWorkspaceStartup>();
   /** 在 runtime/capabilities 中声明 worktreeCwd 的 CLI 连接（docs/git/worktree.md §9.3）。 */
   const worktreeCwdClients = new WeakSet<ZCodeProtocolClient>();
+  const activeModelRequestRecordClients = new WeakSet<ZCodeProtocolClient>();
   /**
    * 在 runtime/capabilities 中声明 extensionInputSource 的 CLI 连接
    * （apps/zcode-cli/docs/design/v2/conversation-input-source.md §7）。
@@ -4132,6 +4134,7 @@ export function createZCodeAgentService(
         // worktree 任务只在 CLI 声明该能力时启用：旧 CLI 会静默丢弃 cwd / targetCwd，
         // 把会话建在 workspace 目录（docs/git/worktree.md §9.3），所以 Host 不能盲发。
         if (capabilities.worktreeCwd === true) worktreeCwdClients.add(client);
+        if (capabilities.activeModelRequestRecords) activeModelRequestRecordClients.add(client);
         // 扩展来源只发给声明该能力的 CLI：旧 CLI 对 sendText 整条拒绝，对 createSession.firstInput
         // 静默剥掉来源，消息会被当成用户亲自输入。
         if (capabilities.extensionInputSource === true) extensionInputSourceClients.add(client);
@@ -5110,6 +5113,18 @@ export function createZCodeAgentService(
         getPluginManagementClient(),
       );
       return client.request(V4_METHODS.sessionDataPurge, params, v4SessionDataPurgeResultSchema);
+    },
+
+    async readActiveModelRequestRecords(params) {
+      // 诊断页只观察已经初始化的连接；不唤醒冷会话、不创建或续期 CLI。
+      const client = processManager.getExistingClient(params);
+      if (!client || client.isDisposed || !activeModelRequestRecordClients.has(client)) return [];
+      return client.request(
+        zcodeProtocolMethods.runtimeActiveModelRequestRecords,
+        { sessionId: params.sessionId },
+        activeModelRequestRecordsSchema,
+        { lifecycle: "observation", timeoutMs: 3_000 },
+      );
     },
 
     async getTaskTokenUsage(params: ZCodeAgentTaskTokenUsageParams) {

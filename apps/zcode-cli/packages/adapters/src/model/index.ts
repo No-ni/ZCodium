@@ -12,3 +12,5 @@ export type { ProviderEndpointRoutingFactoryOptions } from "./provider-endpoint-
 export * from "./provider-endpoint-routing-fetch.js";
 export { createModelRequestSecurityState } from "./request-security-edition/index.js";
 export type { ModelRequestSecurityState } from "./request-security.js";
+
+export { readActiveModelRequestRecords } from "./request-recording/index.js";

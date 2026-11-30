@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ModelRequestPurpose, ModelRequestRecord } from "@zcode/shared/model-request-records";
+import type { ModelRequestActiveRecord, ModelRequestPurpose, ModelRequestRecord } from "@zcode/shared/model-request-records";
 import {
   appendModelRequestRecords,
   safeModelRequestRecordLabel,
@@ -14,6 +14,11 @@ type ProviderFetch = typeof globalThis.fetch;
 type ObserveBodySend = (onBodySent: () => void, send: () => Promise<Response>) => Promise<Response>;
 type RecordSink = (records: readonly ModelRequestRecord[]) => Promise<void>;
 type RequestRow = Omit<ModelRequestRecord, "outcome" | "totalMs">;
+type AttemptResult = {
+  ok: boolean;
+  cancelled?: boolean;
+  usage?: { inputTokens?: number; cacheReadTokens?: number; outputTokens?: number };
+};
 
 interface Attempt {
   row: RequestRow;
@@ -27,7 +32,15 @@ interface Attempt {
   transportFailed?: boolean;
 }
 
+// Runtime 查询只读当前 CLI 进程；进程退出时不会遗留无法收口的在途记录。
+const activeRecords = new Map<string, Map<string, ModelRequestActiveRecord>>();
+
+export function readActiveModelRequestRecords(sessionId: string): readonly ModelRequestActiveRecord[] {
+  return [...(activeRecords.get(sessionId)?.values() ?? [])];
+}
+
 export interface ModelRequestRecordTarget {
+  begin?(row: ModelRequestActiveRecord): void;
   readonly purpose?: ModelRequestPurpose;
   nextIsRetry(): boolean;
   write: RecordSink;
@@ -54,14 +67,31 @@ export function createModelRequestRecordTarget(
       dispatched = true;
       return retry;
     },
-    write: (rows) => appendModelRequestRecords(directory, sessionId, rows),
+    begin(row) {
+      let session = activeRecords.get(sessionId);
+      if (!session) activeRecords.set(sessionId, (session = new Map()));
+      session.set(row.id, row);
+    },
+    async write(rows) {
+      try {
+        await appendModelRequestRecords(directory, sessionId, rows);
+      } finally {
+        // 先让终态可读，再撤下在途；写失败也不能留下幽灵请求。
+        const session = activeRecords.get(sessionId);
+        if (session) {
+          for (const row of rows) session.delete(row.id);
+          if (!session.size) activeRecords.delete(sessionId);
+        }
+      }
+    },
   };
 }
 
 /** 单个 SDK attempt，最多包含初次出站和压缩降级；不跨 session 或并发调用共享。 */
 export class ModelRequestRecording {
-  private readonly attempts: Attempt[] = [];
+  private current?: Attempt;
   private finished = false;
+  private writeTail?: Promise<void>;
 
   constructor(
     private readonly target: ModelRequestRecordTarget,
@@ -105,7 +135,11 @@ export class ModelRequestRecording {
         attempt.transportFailed = !signal?.aborted;
         attempt.end ??= this.now();
       };
-      this.attempts.push(attempt);
+      // 同一 SDK attempt 的降级/重发已取代上一条物理请求；不让旧行等新响应结束才收口。
+      const superseded = this.current;
+      if (superseded) void this.persist(this.toTerminal(superseded, { ok: false }));
+      this.current = attempt;
+      this.target.begin?.({ ...attempt.row, outcome: "pending" });
       try {
         const send = () => fetch(input, init);
         const response = await (observeBodySend
@@ -128,84 +162,93 @@ export class ModelRequestRecording {
   }
 
   markOutput(): void {
-    const current = this.attempts.at(-1);
+    const current = this.current;
     if (!current) return;
     current.firstOutput ??= this.now();
   }
 
   markOutputEnd(): void {
-    const current = this.attempts.at(-1);
+    const current = this.current;
     if (current) current.outputEnd ??= this.now();
   }
 
-  async finish(result: {
-    ok: boolean;
-    cancelled?: boolean;
-    usage?: { inputTokens?: number; cacheReadTokens?: number; outputTokens?: number };
-  }): Promise<void> {
+  async finish(result: AttemptResult): Promise<void> {
     if (this.finished) return;
     this.finished = true;
-    if (!this.attempts.length) return;
-    const now = this.now();
-    const rows = this.attempts.map((attempt, index): ModelRequestRecord => {
-      const last = index === this.attempts.length - 1;
-      const outputMs =
-        attempt.firstOutput !== undefined && attempt.outputEnd !== undefined
-          ? attempt.outputEnd - attempt.firstOutput
-          : undefined;
-      const outcome =
-        attempt.status !== undefined && attempt.status >= 400
-          ? "http-error"
-          : attempt.transportFailed
-            ? "failed"
-            : last && result.cancelled
-              ? "cancelled"
-              : last && result.ok
-                ? "ok"
-                : "failed";
-      // SDK 只交付最终响应的 usage，不能把它分摊到压缩拒绝或其他重发行上。
-      const usage = outcome === "ok" ? result.usage : undefined;
-      const { inputTokens, cacheReadTokens, outputTokens } = usage ?? {};
-      const cacheHitRate =
-        inputTokens !== undefined &&
-        Number.isFinite(inputTokens) &&
-        inputTokens > 0 &&
-        cacheReadTokens !== undefined &&
-        Number.isFinite(cacheReadTokens) &&
-        cacheReadTokens >= 0 &&
-        cacheReadTokens <= inputTokens
-          ? cacheReadTokens / inputTokens
-          : undefined;
-      // 底层可能先读完一批字节，SDK 稍后才交付正文/finish；总时长不能早于已观测到的输出。
-      const end = Math.max(
-        attempt.end ?? now,
-        attempt.bodySent ?? 0,
-        attempt.firstOutput ?? 0,
-        attempt.outputEnd ?? 0,
-      );
-      const tokensPerSecond =
-        outputMs !== undefined &&
-        outputMs > 0 &&
-        outputTokens !== undefined &&
-        Number.isFinite(outputTokens) &&
-        outputTokens >= 0
-          ? (outputTokens * 1_000) / outputMs
-          : undefined;
-      return {
-        ...attempt.row,
-        httpStatus: attempt.status,
-        outcome,
-        responseBytes: attempt.responseBytes,
-        sendMs: attempt.bodySent === undefined ? undefined : attempt.bodySent - attempt.start,
-        totalMs: Math.max(0, end - attempt.start),
-        firstTextMs:
-          attempt.firstOutput === undefined ? undefined : attempt.firstOutput - attempt.start,
-        tokensPerSecond,
-        cacheHitRate,
-      };
-    });
+    const attempt = this.current;
+    this.current = undefined;
+    if (attempt) await this.persist(this.toTerminal(attempt, result));
+  }
+
+  private persist(row: ModelRequestRecord): Promise<void> {
     // 记录是旁路；权限、磁盘、退出等问题不应影响模型返回，也不应泄露原始异常。
-    await this.target.write(rows).catch(() => undefined);
+    const append = async () => {
+      try {
+        await this.target.write([row]);
+      } catch {
+        // 记录失败不能阻断后续真实出站的诊断收口。
+      }
+    };
+    const pending = this.writeTail ? this.writeTail.then(append) : append();
+    this.writeTail = pending;
+    return pending;
+  }
+
+  private toTerminal(attempt: Attempt, result: AttemptResult): ModelRequestRecord {
+    const outputMs =
+      attempt.firstOutput !== undefined && attempt.outputEnd !== undefined
+        ? attempt.outputEnd - attempt.firstOutput
+        : undefined;
+    const outcome =
+      attempt.status !== undefined && attempt.status >= 400
+        ? "http-error"
+        : attempt.transportFailed
+          ? "failed"
+          : result.cancelled
+            ? "cancelled"
+            : result.ok
+              ? "ok"
+              : "failed";
+    // SDK 只交付最终响应的 usage，不能把它分摊到压缩拒绝或其他重发行上。
+    const usage = outcome === "ok" ? result.usage : undefined;
+    const { inputTokens, cacheReadTokens, outputTokens } = usage ?? {};
+    const cacheHitRate =
+      inputTokens !== undefined &&
+      Number.isFinite(inputTokens) &&
+      inputTokens > 0 &&
+      cacheReadTokens !== undefined &&
+      Number.isFinite(cacheReadTokens) &&
+      cacheReadTokens >= 0 &&
+      cacheReadTokens <= inputTokens
+        ? cacheReadTokens / inputTokens
+        : undefined;
+    // 底层可能先读完一批字节，SDK 稍后才交付正文/finish；总时长不能早于已观测到的输出。
+    const end = Math.max(
+      attempt.end ?? this.now(),
+      attempt.bodySent ?? 0,
+      attempt.firstOutput ?? 0,
+      attempt.outputEnd ?? 0,
+    );
+    const tokensPerSecond =
+      outputMs !== undefined &&
+      outputMs > 0 &&
+      outputTokens !== undefined &&
+      Number.isFinite(outputTokens) &&
+      outputTokens >= 0
+        ? (outputTokens * 1_000) / outputMs
+        : undefined;
+    return {
+      ...attempt.row,
+      httpStatus: attempt.status,
+      outcome,
+      responseBytes: attempt.responseBytes,
+      sendMs: attempt.bodySent === undefined ? undefined : attempt.bodySent - attempt.start,
+      totalMs: Math.max(0, end - attempt.start),
+      firstTextMs:
+        attempt.firstOutput === undefined ? undefined : attempt.firstOutput - attempt.start,
+      tokensPerSecond,
+      cacheHitRate,
+    };
   }
 
   private observeBody(response: Response, attempt: Attempt, failTransport: () => void): Response {

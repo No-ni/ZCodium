@@ -10,6 +10,7 @@ import {
   readFile,
   realpath,
   rm,
+  writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,10 @@ import { gunzipSync, brotliDecompressSync, zstdDecompressSync } from "node:zlib"
 import { describe, expect, it, vi } from "vitest";
 import { runWithModelInvocationContext } from "@zcode/contracts";
 import { TestAiSdkModelAdapter, TestProviderConfigFixture } from "./test-provider-config.js";
-import type { ModelRequestRecord } from "@zcode/shared/model-request-records";
+import type {
+  ModelRequestActiveRecord,
+  ModelRequestRecord,
+} from "@zcode/shared/model-request-records";
 import {
   appendModelRequestRecords,
   projectLegacyModelRequestProviderNames,
@@ -33,6 +37,7 @@ import { measureRequestImages } from "../src/model/request-recording/images.js";
 import {
   createModelRequestRecordTarget,
   ModelRequestRecording,
+  readActiveModelRequestRecords,
 } from "../src/model/request-recording/index.js";
 
 const fixtureUrl = "https://provider.invalid/model";
@@ -57,8 +62,10 @@ const request = {
 function recordingHarness() {
   let time = 0;
   let dispatched = false;
+  const active: ModelRequestActiveRecord[] = [];
   const rows: ModelRequestRecord[] = [];
   const target = {
+    begin: (row: ModelRequestActiveRecord) => active.push(row),
     nextIsRetry: () => {
       const retry = dispatched;
       dispatched = true;
@@ -69,6 +76,7 @@ function recordingHarness() {
     },
   };
   return {
+    active,
     rows,
     setTime: (value: number) => {
       time = value;
@@ -429,7 +437,7 @@ describe("model request recording", () => {
   });
 
   it("records Brotli rejection and successful Gzip fallback as distinct physical requests", async () => {
-    const { rows, recorder, setTime } = recordingHarness();
+    const { active, rows, recorder, setTime } = recordingHarness();
     const calls: { encoding: string | null; bytes: number }[] = [];
     const transport: typeof fetch = async (_input, init) => {
       const encoding = new Headers(init?.headers).get("content-encoding");
@@ -455,6 +463,11 @@ describe("model request recording", () => {
         }),
     });
     const response = await send(fixtureUrl, request);
+    expect(active).toEqual([
+      expect.objectContaining({ encoding: "brotli", retry: false, outcome: "pending" }),
+      expect.objectContaining({ encoding: "gzip", retry: true, outcome: "pending" }),
+    ]);
+    expect(active[0]?.id).not.toBe(active[1]?.id);
     setTime(115);
     recorder.markOutput();
     setTime(165);
@@ -468,7 +481,7 @@ describe("model request recording", () => {
     });
     await recorder.finish({ ok: true });
     expect(calls.map((call) => call.encoding)).toEqual(["br", "gzip"]);
-    expect(rows).toHaveLength(2);
+    expect(rows.map(({ id }) => id)).toEqual(active.map(({ id }) => id));
     expect(rows[0]).toMatchObject({
       encoding: "brotli",
       httpStatus: 415,
@@ -497,6 +510,86 @@ describe("model request recording", () => {
       responseBytes: Buffer.byteLength("答复"),
     });
     expect(JSON.stringify(rows)).not.toMatch(/正文|provider\.invalid|YWJjZA|答复/u);
+  });
+
+  it("retires the first 415 while the compression fallback is still in-flight", async () => {
+    await withFixture(async (dir) => {
+      const sessionId = "session-slow-compression-fallback";
+      const target = createModelRequestRecordTarget(join(dir, "rollout"), sessionId)!;
+      const recorder = new ModelRequestRecording(target, { model: "fixture", provider: "fixture" });
+      const initial = Promise.withResolvers<void>();
+      const fallback = Promise.withResolvers<void>();
+      const encodings: string[] = [];
+      const transport: typeof fetch = async (_input, init) => {
+        const encoding = new Headers(init?.headers).get("content-encoding");
+        if (encoding === "br") {
+          encodings.push(encoding);
+          await initial.promise;
+          return new Response(null, { status: 415 });
+        }
+        if (encoding === "gzip") {
+          encodings.push(encoding);
+          await fallback.promise;
+          return new Response("fixture answer");
+        }
+        throw new Error("Unexpected fixture encoding");
+      };
+      const send = createRequestCompressionFetch({
+        algorithm: "brotli",
+        providerId: "fixture",
+        fetch: transport,
+        observeAttempt: (metadata) => recorder.wrap(transport, metadata),
+      });
+      const response = send(fixtureUrl, request);
+      void response.catch(() => undefined);
+      try {
+        await vi.waitFor(() => expect(encodings).toEqual(["br"]));
+        const [first] = readActiveModelRequestRecords(sessionId);
+        expect(first).toMatchObject({ encoding: "brotli", outcome: "pending", retry: false });
+        expect((await readModelRequestRecords(dir, sessionId)).records).toEqual([]);
+
+        initial.resolve();
+        await vi.waitFor(() => expect(encodings).toEqual(["br", "gzip"]));
+        const activeRetry = readActiveModelRequestRecords(sessionId).find(({ retry }) => retry);
+        expect(activeRetry).toMatchObject({ encoding: "gzip", outcome: "pending", retry: true });
+        expect(activeRetry!.id).not.toBe(first!.id);
+        // 等待后台记录写盘即可，不能等降级出站拿到响应，更不能附上后续成功的 usage。
+        const rejected = await vi.waitFor(async () => {
+          const { records } = await readModelRequestRecords(dir, sessionId);
+          expect(records).toEqual([
+            expect.objectContaining({
+              id: first!.id,
+              startedAt: first!.startedAt,
+              outcome: "http-error",
+              httpStatus: 415,
+            }),
+          ]);
+          expect(records[0]?.cacheHitRate).toBeUndefined();
+          expect(readActiveModelRequestRecords(sessionId)).toEqual([activeRetry]);
+          return records[0]!;
+        });
+
+        fallback.resolve();
+        expect(await (await response).text()).toBe("fixture answer");
+        await recorder.finish({ ok: true, usage: { inputTokens: 20, cacheReadTokens: 5 } });
+        expect(readActiveModelRequestRecords(sessionId)).toEqual([]);
+        const { records, summary } = await readModelRequestRecords(dir, sessionId);
+        expect(records).toHaveLength(2);
+        expect(records.find(({ id }) => id === first!.id)).toEqual(rejected);
+        expect(records.find(({ id }) => id === activeRetry!.id)).toMatchObject({
+          startedAt: activeRetry!.startedAt,
+          outcome: "ok",
+          retry: true,
+          cacheHitRate: 0.25,
+        });
+        expect(summary).toMatchObject({ requests: 2, retries: 1 });
+      } finally {
+        initial.resolve();
+        fallback.resolve();
+        await response.catch(() => undefined);
+        await recorder.finish({ ok: false });
+      }
+    });
   });
 
   it("keeps the HTTP status when transport throws a structured 415 before Gzip fallback", async () => {
@@ -563,40 +656,129 @@ describe("model request recording", () => {
     expect(rows[0]?.cacheHitRate).toBeUndefined();
   });
 
-  it("skips pre-aborted and routing-failed calls, and records a cancelled read after dispatch", async () => {
-    const { rows, recorder } = recordingHarness();
-    const transport = vi.fn<typeof fetch>(async (_input, init) => {
-      init?.signal?.throwIfAborted();
-      return new Response(
-        new ReadableStream({
-          start(controller) {
-            controller.enqueue(new Uint8Array([1, 2]));
-          },
+  it("skips pre-aborted and routing-failed calls, and settles a dispatched read as cancelled", async () => {
+    await withFixture(async (dir) => {
+      const sessionId = "session-cancelled-read";
+      const target = createModelRequestRecordTarget(join(dir, "rollout"), sessionId)!;
+      const recorder = new ModelRequestRecording(target, { model: "fixture", provider: "fixture" });
+      const transport = vi.fn<typeof fetch>(async (_input, init) => {
+        init?.signal?.throwIfAborted();
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array([1, 2]));
+            },
+          }),
+        );
+      });
+      const aborted = AbortSignal.abort(new Error("synthetic cancellation"));
+      const metadata = { encoding: "off" as const };
+      await expect(
+        recorder.wrap(transport, metadata)(fixtureUrl, { signal: aborted }),
+      ).rejects.toThrow("synthetic cancellation");
+      const failBeforeRoute = createRequestCompressionFetch({
+        algorithm: "off",
+        providerId: "demo-provider",
+        fetch: transport,
+        observeAttempt: () => async () => {
+          throw new Error("synthetic route failure");
+        },
+      });
+      await expect(failBeforeRoute(fixtureUrl, request)).rejects.toThrow("synthetic route failure");
+      expect(readActiveModelRequestRecords(sessionId)).toEqual([]);
+      expect((await readModelRequestRecords(dir, sessionId)).records).toEqual([]);
+
+      const response = await recorder.wrap(transport, metadata)(fixtureUrl);
+      const [pending] = readActiveModelRequestRecords(sessionId);
+      expect(pending).toMatchObject({ outcome: "pending", retry: false });
+      const reader = response.body!.getReader();
+      expect((await reader.read()).value?.byteLength).toBe(2);
+      await reader.cancel();
+      await recorder.finish({ ok: false, cancelled: true });
+      const { records } = await readModelRequestRecords(dir, sessionId);
+      expect(records).toEqual([
+        expect.objectContaining({
+          id: pending?.id,
+          outcome: "cancelled",
+          retry: false,
+          responseBytes: 2,
         }),
-      );
+      ]);
+      expect(records[0]?.originalBytes).toBeUndefined();
+      expect(readActiveModelRequestRecords(sessionId)).toEqual([]);
     });
-    const aborted = AbortSignal.abort(new Error("synthetic cancellation"));
-    const metadata = { encoding: "off" as const };
-    await expect(
-      recorder.wrap(transport, metadata)(fixtureUrl, { signal: aborted }),
-    ).rejects.toThrow("synthetic cancellation");
-    const failBeforeRoute = createRequestCompressionFetch({
-      algorithm: "off",
-      providerId: "demo-provider",
-      fetch: transport,
-      observeAttempt: () => async () => {
-        throw new Error("synthetic route failure");
-      },
+  });
+
+  it("keeps overlapping requests in the same session isolated when one settles first", async () => {
+    await withFixture(async (dir) => {
+      const sessionId = "session-overlapping-requests";
+      const rollout = join(dir, "rollout");
+      const first = new ModelRequestRecording(createModelRequestRecordTarget(rollout, sessionId)!, {
+        model: "fixture-one",
+        provider: "fixture",
+      });
+      const second = new ModelRequestRecording(createModelRequestRecordTarget(rollout, sessionId)!, {
+        model: "fixture-two",
+        provider: "fixture",
+      });
+      const encoding = { encoding: "off" } as const;
+      const ok = await first.wrap(async () => new Response("fixture"), encoding)(fixtureUrl);
+      const reply = Promise.withResolvers<void>();
+      const failed = second.wrap(async () => {
+        await reply.promise;
+        return new Response(null, { status: 503 });
+      }, encoding)(fixtureUrl);
+      void failed.catch(() => undefined);
+      try {
+        const active = readActiveModelRequestRecords(sessionId);
+        expect(active).toHaveLength(2);
+        const a = active.find(({ model }) => model === "fixture-one");
+        const b = active.find(({ model }) => model === "fixture-two");
+        expect(a).toMatchObject({ outcome: "pending", retry: false });
+        expect(b).toMatchObject({ outcome: "pending", retry: false });
+        expect(a!.id).not.toBe(b!.id);
+
+        expect(await ok.text()).toBe("fixture");
+        await first.finish({ ok: true });
+        expect(readActiveModelRequestRecords(sessionId)).toEqual([b]);
+        expect((await readModelRequestRecords(dir, sessionId)).records).toEqual([
+          expect.objectContaining({ id: a!.id, outcome: "ok" }),
+        ]);
+        reply.resolve();
+        expect((await failed).status).toBe(503);
+        await second.finish({ ok: false });
+        expect(readActiveModelRequestRecords(sessionId)).toEqual([]);
+        const { records } = await readModelRequestRecords(dir, sessionId);
+        expect(records).toHaveLength(2);
+        expect(records).toContainEqual(
+          expect.objectContaining({ id: b!.id, outcome: "http-error", httpStatus: 503 }),
+        );
+      } finally {
+        reply.resolve();
+        await failed.catch(() => undefined);
+        await Promise.all([first.finish({ ok: false }), second.finish({ ok: false })]);
+      }
     });
-    await expect(failBeforeRoute(fixtureUrl, request)).rejects.toThrow("synthetic route failure");
-    const response = await recorder.wrap(transport, metadata)(fixtureUrl);
-    const reader = response.body!.getReader();
-    expect((await reader.read()).value?.byteLength).toBe(2);
-    await reader.cancel();
-    await recorder.finish({ ok: false, cancelled: true });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ outcome: "cancelled", retry: false, responseBytes: 2 });
-    expect(rows[0]?.originalBytes).toBeUndefined();
+  });
+
+  it("withdraws its in-flight row when terminal recording cannot write to disk", async () => {
+    await withFixture(async (dir) => {
+      const blockedDirectory = join(dir, "not-a-directory");
+      await writeFile(blockedDirectory, "fixture sentinel", { flag: "wx" });
+      const sessionId = "session-record-write-failure";
+      const target = createModelRequestRecordTarget(blockedDirectory, sessionId)!;
+      const recorder = new ModelRequestRecording(target, { model: "fixture", provider: "fixture" });
+      const response = await recorder.wrap(async () => new Response("fixture"), {
+        encoding: "off",
+      })(fixtureUrl);
+      expect(readActiveModelRequestRecords(sessionId)).toEqual([
+        expect.objectContaining({ outcome: "pending" }),
+      ]);
+      expect(await response.text()).toBe("fixture");
+      await expect(recorder.finish({ ok: true })).resolves.toBeUndefined();
+      expect(readActiveModelRequestRecords(sessionId)).toEqual([]);
+      expect(await readFile(blockedDirectory, "utf8")).toBe("fixture sentinel");
+    });
   });
 
   it("binds concurrent SDK streams of one model to the correct session and observes its text and usage", async () => {
@@ -630,8 +812,10 @@ describe("model request recording", () => {
           .map((frame) => `data: ${JSON.stringify(frame)}\n\n`)
           .join("") + "data: [DONE]\n\n";
       const calls: number[] = [];
+      const reply = Promise.withResolvers<void>();
       const transport: typeof fetch = async (_input, init) => {
         calls.push(Buffer.byteLength(init?.body as string));
+        await reply.promise;
         return new Response(payload, { headers: { "content-type": "text/event-stream" } });
       };
       const registry = new TestProviderConfigFixture({
@@ -667,11 +851,34 @@ describe("model request recording", () => {
             expect(events).toContain("finish");
           },
         );
-      await Promise.all([
+      const completion = Promise.all([
         stream("session-one", "session_title_generation"),
         stream("session-two", "project_memory_extract"),
       ]);
-      expect(calls).toHaveLength(2);
+      void completion.catch(() => undefined);
+      const pending = await (async () => {
+        try {
+          await vi.waitFor(() => expect(calls).toHaveLength(2));
+          const a = readActiveModelRequestRecords("session-one");
+          const b = readActiveModelRequestRecords("session-two");
+          expect(a).toEqual([
+            expect.objectContaining({ outcome: "pending", purpose: "title-generation" }),
+          ]);
+          expect(b).toEqual([
+            expect.objectContaining({ outcome: "pending", purpose: "memory-summary" }),
+          ]);
+          expect(a[0]?.id).not.toBe(b[0]?.id);
+          expect(JSON.stringify([a, b])).not.toMatch(/provider\.invalid|fixture-key|test session/u);
+          expect((await readModelRequestRecords(dir, "session-one")).records).toEqual([]);
+          // Fork 使用全新会话 ID；父会话在途和终态都不能经隐式回退出现在新 ID。
+          expect(readActiveModelRequestRecords("session-one-fork")).toEqual([]);
+          expect((await readModelRequestRecords(dir, "session-one-fork")).records).toEqual([]);
+          return [a[0]!, b[0]!] as const;
+        } finally {
+          reply.resolve();
+          await completion;
+        }
+      })();
       // 模型完成不会等待旁路文件 I/O，读回验证以终态写入为准。
       const a = await vi.waitFor(async () => {
         const page = await readModelRequestRecords(dir, "session-one");
@@ -683,7 +890,11 @@ describe("model request recording", () => {
         expect(page.summary.requests).toBe(1);
         return page.records[0]!;
       });
-      expect(a.id).not.toBe(b.id);
+      expect(a).toMatchObject({ id: pending[0].id, startedAt: pending[0].startedAt });
+      expect(b).toMatchObject({ id: pending[1].id, startedAt: pending[1].startedAt });
+      expect(readActiveModelRequestRecords("session-one")).toEqual([]);
+      expect(readActiveModelRequestRecords("session-two")).toEqual([]);
+      expect((await readModelRequestRecords(dir, "session-one-fork")).records).toEqual([]);
       expect(a.purpose).toBe("title-generation");
       expect(b.purpose).toBe("memory-summary");
       for (const row of [a, b]) {

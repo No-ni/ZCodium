@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
-import { ChevronRightIcon, RefreshCwIcon } from "lucide-react";
-import type {
-  ModelRequestRecord,
-  ModelRequestRecordCursor,
-  ModelRequestRecordPage,
+import { useMemo, useRef, useState } from "react";
+import { ArrowUpIcon, ChevronRightIcon, ListFilterIcon, RefreshCwIcon } from "lucide-react";
+import {
+  compareModelRequestRecords,
+  type ModelRequestRecordCursor,
+  type ModelRequestRecordEntry,
 } from "@zcode/shared/model-request-records";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
 import { ControlHintTooltip } from "@/ControlHintTooltip.js";
 import { useZCodeTaskService } from "@/hooks/useZCodeTaskService.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { requestRecordRows, useRequestRecordPages } from "./useRequestRecordPages.js";
+import { useRequestRecordMotion } from "./useRequestRecordMotion.js";
 
 const EMPTY = "—";
 // 宽栏共享列轨道，让耗时和状态按实际内容占宽，不必为每张卡片预留固定空列。
@@ -52,60 +54,117 @@ function makeFormatters(locale: string) {
   };
 }
 
-type Seek = { stack: readonly ModelRequestRecordCursor[] };
-type Result = {
-  taskId: string;
-  service: ReturnType<typeof useZCodeTaskService>;
-  seek: Seek;
-  page: ModelRequestRecordPage | null;
-};
-
-export function RequestRecordsPane({
-  taskId,
-  workspacePath,
-  workspaceIdentity,
-  remoteSessionId,
-  visible,
-}: {
+type Props = {
   taskId: string;
   workspacePath: string;
   workspaceIdentity?: string;
   remoteSessionId?: string;
   visible: boolean;
-}) {
-  const { intl, locale } = useZCodeIntl();
+};
+type TaskService = ReturnType<typeof useZCodeTaskService>;
+const serviceGenerations = new WeakMap<TaskService, number>();
+let nextGeneration = 0;
+
+function serviceGeneration(service: TaskService): number {
+  if (!service) return -1;
+  const current = serviceGenerations.get(service);
+  if (current !== undefined) return current;
+  const next = nextGeneration++;
+  serviceGenerations.set(service, next);
+  return next;
+}
+
+export function RequestRecordsPane(props: Props) {
+  const { taskId, workspacePath, workspaceIdentity, remoteSessionId } = props;
   const service = useZCodeTaskService(workspacePath, remoteSessionId, workspaceIdentity);
-  const [seek, setSeek] = useState<Seek>({ stack: [] });
-  const [result, setResult] = useState<Result | null>(null);
-  // 远端连接换代与 effect cleanup 之间可能先渲染一帧；旧 Host 的结果不能作为新连接的投影。
-  const current =
-    result?.taskId === taskId && result.seek === seek && result.service === service ? result : null;
-  const page = current?.page;
-  const format = makeFormatters(locale);
+  // 连接换代时重建整个视口，旧的游标、滚动和投影不能在新连接渲染一帧。
+  const key = JSON.stringify([
+    taskId,
+    workspacePath,
+    workspaceIdentity,
+    remoteSessionId,
+    serviceGeneration(service),
+  ]);
+  return <RequestRecordsView key={key} {...props} service={service} />;
+}
+
+function RequestRecordsView({
+  taskId,
+  workspacePath,
+  workspaceIdentity,
+  visible,
+  service,
+}: Props & { service: TaskService }) {
+  const { intl, locale } = useZCodeIntl();
+  const [includeAuxiliary, setIncludeAuxiliary] = useState(false);
+  const [limit, setLimit] = useState(30);
+  const [seek, setSeek] = useState<readonly ModelRequestRecordCursor[]>([]);
+  const [frozen, setFrozen] = useState<{
+    rows: readonly ModelRequestRecordEntry[];
+    next?: ModelRequestRecordCursor;
+  }>();
+  const view = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const query = useMemo(
+    () => ({ taskId, workspacePath, workspaceIdentity, includeAuxiliary, limit }),
+    [taskId, workspacePath, workspaceIdentity, includeAuxiliary, limit],
+  );
+  const before = seek.at(-1);
+  const { latest, history, refresh } = useRequestRecordPages(service, query, before, visible);
+  const latestRows = useMemo(() => requestRecordRows(latest.page), [latest.page]);
+  const currentRows = useMemo(() => new Map(latestRows.map((row) => [row.id, row])), [latestRows]);
+  const historyRows = useMemo(() => requestRecordRows(history.page), [history.page]);
+  const frozenRows = useMemo(
+    () => frozen?.rows.map((row) => currentRows.get(row.id) ?? row),
+    [currentRows, frozen],
+  );
+  const rows = before ? historyRows : (frozenRows ?? latestRows);
+  const current = before ? history : latest;
+  const nextCursor = before ? history.page?.next : frozen ? frozen.next : latest.page?.next;
+  const summary =
+    latest.page && (latest.page.revision || includeAuxiliary) ? latest.page.summary : undefined;
+  const phasePaused = latest.error && Boolean(latest.page?.revision);
+  const format = useMemo(() => makeFormatters(locale), [locale]);
   const t = (name: string, values?: Record<string, string | number>) =>
     intl.formatMessage({ id: `requestRecords.${name}` }, values);
+  const refreshLabel = t("refresh");
+  const auxiliaryLabel = t(includeAuxiliary ? "hideAuxiliary" : "showAuxiliary");
+  const frozenFirst = frozen?.rows[0];
+  const newCount =
+    frozen && !latest.error
+      ? latestRows.filter((row) => !frozenFirst || compareModelRequestRecords(row, frozenFirst) < 0)
+          .length
+      : 0;
+  useRequestRecordMotion(
+    list,
+    rows,
+    visible && !before && !frozen && !latest.error,
+    query,
+    latest.animate,
+  );
 
-  useEffect(() => {
-    if (!visible) return;
-    let active = true;
-    // 旧 Host 的缺失方法与网络失败用同一净化后的错误状态。
-    void Promise.resolve()
-      .then(() => service.getModelRequestRecords({ taskId, before: seek.stack.at(-1) }))
-      .then(
-        (value) => {
-          if (active) setResult({ taskId, service, seek, page: value });
-        },
-        () => {
-          if (active) setResult({ taskId, service, seek, page: null });
-        },
-      );
-    return () => {
-      active = false;
-    };
-  }, [service, seek, taskId, visible]);
+  function scrollToTop() {
+    if (view.current) view.current.scrollTop = 0;
+  }
 
-  const summary = page?.summary;
-  const refresh = t("refresh");
+  function showLatest() {
+    setSeek([]);
+    setFrozen(undefined);
+    scrollToTop();
+  }
+
+  function freezeLatest() {
+    // 阅读窗口和游标一起冻结；头部更新不能令“较早”跳过或重读屏上已经看到的行。
+    setFrozen((snapshot) => snapshot ?? { rows: latestRows, next: latest.page?.next });
+  }
+
+  function seekOlder() {
+    if (!nextCursor) return;
+    freezeLatest();
+    setSeek((stack) => [...stack, nextCursor]);
+    scrollToTop();
+  }
+
   return (
     <section
       aria-label={t("title")}
@@ -122,88 +181,184 @@ export function RequestRecordsPane({
             <span className="font-medium text-foreground">
               {t("requests", { count: format.number(summary.requests) })}
             </span>
+            {latest.page?.activeCount ? (
+              <span>{t("active", { count: format.number(latest.page.activeCount) })}</span>
+            ) : null}
             <span>{t("retries", { count: format.number(summary.retries) })}</span>
             <span>{t("sent", { size: format.size(summary.sentBytes) })}</span>
             <span>{t("saved", { size: format.size(summary.savedBytes) })}</span>
           </div>
         ) : (
-          <span role="status">{current ? t("error") : t("loading")}</span>
+          <span role="status">
+            {latest.page ? t("legacyFiltered") : t(latest.error ? "error" : "loading")}
+          </span>
         )}
-        <ControlHintTooltip title={refresh} side="bottom">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={refresh}
-            onClick={() => setSeek({ stack: [] })}
-          >
-            <RefreshCwIcon className="size-3" aria-hidden="true" />
-          </Button>
-        </ControlHintTooltip>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <ControlHintTooltip title={auxiliaryLabel} side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={auxiliaryLabel}
+              aria-pressed={includeAuxiliary}
+              className="aria-pressed:bg-selected aria-pressed:text-foreground"
+              onClick={() => {
+                showLatest();
+                setIncludeAuxiliary(!includeAuxiliary);
+              }}
+            >
+              <ListFilterIcon className="size-3" aria-hidden="true" />
+            </Button>
+          </ControlHintTooltip>
+          <ControlHintTooltip title={refreshLabel} side="bottom">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={refreshLabel}
+              onClick={refresh}
+            >
+              <RefreshCwIcon className="size-3" aria-hidden="true" />
+            </Button>
+          </ControlHintTooltip>
+        </div>
       </div>
-      {summary?.incomplete ? (
+      {phasePaused ? (
+        <p role="status" className="px-3 py-1 text-foreground-subtle">
+          {t("paused")}
+        </p>
+      ) : null}
+      {summary?.incomplete || current.page?.summary.incomplete ? (
         <p role="status" className="px-3 py-1 text-foreground-subtle">
           {t("incomplete")}
         </p>
       ) : null}
-      {page?.records.length ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2 @min-[50em]/requests:grid @min-[50em]/requests:auto-rows-max @min-[50em]/requests:grid-cols-[minmax(5em,max-content)_minmax(0,1fr)_minmax(11em,1fr)_max-content_max-content_fit-content(7em)_calc(1.25rem+1px)] @min-[50em]/requests:gap-x-2.5">
-          <div
-            aria-hidden="true"
-            className={`sticky top-0 z-10 hidden border-x border-transparent bg-background px-2 py-1.5 text-ui-xs leading-tight font-medium text-foreground-subtle ${RECORD_SUBGRID}`}
-          >
-            <span>{t("time")}</span>
-            <span className="truncate" title={t("model")}>
-              {t("model")}
-            </span>
-            <span>{t("body")}</span>
-            <span className="truncate text-right" title={t("cacheRate")}>
-              {t("cacheRate")}
-            </span>
-            <span className="text-right" title={t("timing")}>
-              {t("timing")}
-            </span>
-            <span className="text-right">{t("status")}</span>
-            <span className="size-3 justify-self-end" />
-          </div>
-          <ul aria-label={t("title")} className={`space-y-1 ${RECORD_SUBGRID}`}>
-            {page.records.map((record) => (
-              <li key={record.id} className={RECORD_SUBGRID}>
-                <RequestRecordRow record={record} format={format} t={t} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : page ? (
-        <p className="px-3 py-5 text-foreground-subtle">{t("empty")}</p>
-      ) : null}
-      {seek.stack.length || page?.next ? (
-        <nav
-          aria-label={t("pagination")}
-          className="flex items-center justify-end gap-1 border-t px-2 py-1"
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={view}
+          data-testid="session-request-records-scroll"
+          onScroll={(event) => {
+            if (before || !latest.page) return;
+            if (event.currentTarget.scrollTop > 6) freezeLatest();
+            else if (frozen) setFrozen(undefined);
+          }}
+          className="h-full min-h-0 overflow-y-auto px-2.5 pb-2 [overflow-anchor:none] @min-[50em]/requests:grid @min-[50em]/requests:auto-rows-max @min-[50em]/requests:grid-cols-[minmax(5em,max-content)_minmax(0,1fr)_minmax(11em,1fr)_max-content_max-content_fit-content(7em)_calc(1.25rem+1px)] @min-[50em]/requests:gap-x-2.5"
         >
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={!seek.stack.length}
-            onClick={() => setSeek({ stack: seek.stack.slice(0, -1) })}
-          >
-            {t("newer")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={!page?.next}
-            onClick={() => {
-              if (page?.next) setSeek({ stack: [...seek.stack, page.next] });
+          {rows.length ? (
+            <>
+              <div
+                aria-hidden="true"
+                className={`sticky top-0 z-10 hidden border-x border-transparent bg-background px-2 py-1.5 text-ui-xs leading-tight font-medium text-foreground-subtle ${RECORD_SUBGRID}`}
+              >
+                <span>{t("time")}</span>
+                <span className="truncate" title={t("model")}>
+                  {t("model")}
+                </span>
+                <span>{t("body")}</span>
+                <span className="truncate text-right" title={t("cacheRate")}>
+                  {t("cacheRate")}
+                </span>
+                <span className="text-right" title={t("timing")}>
+                  {t("timing")}
+                </span>
+                <span className="text-right">{t("status")}</span>
+                <span className="size-3 justify-self-end" />
+              </div>
+              <ul
+                ref={list}
+                aria-label={t("title")}
+                className={`relative space-y-1 ${RECORD_SUBGRID}`}
+              >
+                {rows.map((record) => (
+                  <li key={record.id} className={RECORD_SUBGRID}>
+                    <RequestRecordRow
+                      record={record}
+                      format={format}
+                      t={t}
+                      unconfirmed={Boolean(
+                        frozen &&
+                        record.outcome === "pending" &&
+                        !currentRows.has(record.id) &&
+                        !phasePaused,
+                      )}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : current.page || before ? (
+            <p className="px-1 py-4 text-foreground-subtle @min-[50em]/requests:col-span-full">
+              {t(current.error ? "error" : current.page ? "empty" : "loading")}
+            </p>
+          ) : null}
+        </div>
+        {newCount ? (
+          <div className="pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="pointer-events-auto bg-background shadow-sm"
+              data-testid="session-request-records-new"
+              onClick={showLatest}
+            >
+              {newCount === limit
+                ? t("newOverflow")
+                : t("newRequests", { count: format.number(newCount) })}
+              <ArrowUpIcon className="size-3" aria-hidden="true" />
+            </Button>
+          </div>
+        ) : null}
+      </div>
+      <nav
+        aria-label={t("pagination")}
+        className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t px-2.5 py-1"
+      >
+        <label className="flex items-center gap-1 text-ui-xs text-foreground-subtle">
+          {t("pageSize")}
+          <select
+            value={limit}
+            className="rounded border border-border bg-background px-1 py-0.5 text-foreground"
+            onChange={(event) => {
+              showLatest();
+              setLimit(Number(event.target.value));
             }}
           >
-            {t("older")}
-          </Button>
-        </nav>
-      ) : null}
+            <option value={30}>30</option>
+            <option value={50}>50</option>
+            <option value={100}>100</option>
+          </select>
+        </label>
+        <div className="flex items-center gap-1">
+          {before ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                if (seek.length === 1) showLatest();
+                else {
+                  setSeek(seek.slice(0, -1));
+                  scrollToTop();
+                }
+              }}
+            >
+              {t(seek.length === 1 ? "latest" : "newer")}
+            </Button>
+          ) : null}
+          {before || nextCursor ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={!nextCursor}
+              onClick={seekOlder}
+            >
+              {t("older")}
+            </Button>
+          ) : null}
+        </div>
+      </nav>
     </section>
   );
 }
@@ -212,8 +367,10 @@ function RequestRecordRow({
   record,
   format,
   t,
+  unconfirmed,
 }: {
-  record: ModelRequestRecord;
+  record: ModelRequestRecordEntry;
+  unconfirmed: boolean;
   format: ReturnType<typeof makeFormatters>;
   t: (name: string, values?: Record<string, string | number>) => string;
 }) {
@@ -228,7 +385,7 @@ function RequestRecordRow({
       ? encoding
       : `${encoding} · ${change > 0 ? "+" : ""}${format.number(change)}%`;
   const requestSize = `${format.size(originalBytes)} → ${format.size(sentBytes)}`;
-  const outcome = t(`outcome.${record.outcome}`);
+  const outcome = t(unconfirmed ? "unconfirmed" : `outcome.${record.outcome}`);
   const status =
     record.outcome === "ok" || record.outcome === "http-error"
       ? (record.httpStatus ?? outcome)
@@ -247,6 +404,8 @@ function RequestRecordRow({
     <details
       className={`group/request overflow-hidden rounded-lg border border-border/60 bg-card open:border-border @min-[50em]/requests:[&::details-content]:col-span-full ${RECORD_SUBGRID}`}
       data-testid="session-request-record-row"
+      data-request-record-id={record.id}
+      data-request-record-outcome={unconfirmed ? "unconfirmed" : record.outcome}
     >
       <summary
         className={`grid min-h-9 w-full cursor-interaction list-none grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 rounded-[inherit] px-2 py-2 text-left leading-tight tabular-nums hover:bg-hover focus-visible:outline focus-visible:-outline-offset-1 focus-visible:outline-ring group-open/request:bg-hover @min-[50em]/requests:gap-x-[normal] @min-[50em]/requests:gap-y-0 @min-[50em]/requests:py-1 [&::-webkit-details-marker]:hidden ${RECORD_SUBGRID}`}
@@ -315,7 +474,13 @@ function RequestRecordRow({
         <span className="order-2 flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 text-right @min-[50em]/requests:order-6 @min-[50em]/requests:flex-col @min-[50em]/requests:items-end">
           <span className="flex min-w-0 max-w-full items-center gap-1">
             <span
-              className={typeof status === "number" ? "shrink-0" : "min-w-0 truncate"}
+              className={
+                typeof status === "number"
+                  ? "shrink-0"
+                  : record.outcome === "pending" && !unconfirmed
+                    ? "min-w-0 truncate text-foreground"
+                    : "min-w-0 truncate"
+              }
               title={outcome}
             >
               {status}

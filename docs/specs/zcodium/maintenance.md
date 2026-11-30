@@ -22,6 +22,6 @@
 | 官方插件市场 | 源码已恢复公开目录刷新和按需 ZIP 安装。仍需按 [ZC4-MARKET-01](acceptance.md) 做桌面页面、断网回退与显式更新验收；现网目录检查不代表生产插件已安装。 |
 | 数据路径验收 | `ZC4-STORAGE-01` 的共用 runner 和 `CDD01` 夹具已对齐 `.zcodium`，仍待真实 Electron 冷重启与 Windows 覆盖安装；已有活跃路径门禁和隔离数据根验证，未逐案 Electron 回放；外部远端和历史兼容用例按目标版本另验，见[全面复核记录](maintenance-history.md#2026-11-28-本机数据路径全面复核)。默认 CLI 会话库随新数据根切换但不复制，接续策略待另行确认，不能由显式固定 CLI 库的 `CDD01` 代替验收。 |
 | 模型与提示词 | 仍需核验渠道编辑保存、切换、真实应用中的模型请求与辅助生成、最终组装的提示词。辅助模型拆分及首轮标题时序已完成定向回归；桌面设置交互、标题 Electron 受控回放、远端工作区、手机及真实 Provider 尚未验收，见 `ZC4-SUM-01`、`ZC4-SUM-03`。 |
-| 会话请求记录 | 缓存率不回填旧记录，也不从会话汇总反推。桌面、手机远控及真实 Provider 仍待按 [ZC4-REQUESTS-01](acceptance.md) 验收；见[覆盖矩阵](../../testing/conversation-session-e2e-coverage-matrix.md#zcodium-会话请求记录)。 |
+| 会话请求记录 | 4.1.4 方案已落地：实时在途、限量顶部入场、默认隐藏辅助请求，Fork 不继承。CLI 和隔离 Chromium 有[提交前定向证据](maintenance-history.md#2026-11-30-请求记录提交前复核)；桌面、手机远控与真实 Provider 仍待 [ZC4-REQUESTS-01／02](acceptance.md) 完整验收。缓存率不回填或从会话汇总反推。 |
 | 图片处理 | 图片上限和无新图步数的[定向代码回归已通过](maintenance-history.md#2026-11-29-图片请求按步数淘汰)；桌面/手机设置交互、真实 Provider 请求及缓存命中待实机验证，见 `ZC4-IMAGE-01`。 |
 | 手机远控与 AstrBot | 手机远控已纳入基线升级回归；[覆盖矩阵](../../testing/zcodium-mobile-remote-control-coverage.md)标明仍待 Electron、实际 SSH/WSL 与手机联动、独立 HTTPS 和安装包验收。不用回环替代实机或真实 AstrBot 验证。 |

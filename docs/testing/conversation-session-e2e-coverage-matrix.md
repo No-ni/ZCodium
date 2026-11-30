@@ -6,6 +6,8 @@
 
 ## ZCodium 会话请求记录
 
+[ZC4-REQUESTS-02](../specs/zcodium/acceptance.md)（4.1.4，已接受／部分覆盖）：CLI 53 项定向回归及 1 项只读协议用例通过；5 项[隔离 Chromium 候选](../../packages/web/test/e2e/remote-control/transport/manual-review/pending/request-records-live.mjs)通过，见[本轮证据](../specs/zcodium/maintenance-history.md#2026-11-30-请求记录提交前复核)。覆盖顶部入场、在途原位收口、冻结游标、辅助筛选、限量、首读断线恢复与连接换代；Fork 保留会话 ID 隔离负例、不增继承路径。完整 Electron／真实手机远控／真实 Provider 与 Fork 界面仍待验收，不叉乘 Provider、主题或每个窗口大小。
+
 [ZC4-RESPONSES-01、ZC4-IMAGE-01、ZC4-COMPRESS-01、ZC4-GH-01](../specs/zcodium/acceptance.md)：候选。Responses 验证各模板缺省关闭与显式设置保留；用替身覆盖纯文本或工具结果续接被拒、输出前无状态补发、输出后不重放、同一会话冷恢复仍无状态与新会话隔离、端点或凭据更新、Chat/Messages 往返、存储故障恢复与重定向限制；不记作 Electron/手机 E2E 通过。真实网关及 GitHub 出网不属于本轮回归。
 
 [ZC4-IMAGE-01](../specs/zcodium/acceptance.md) 图片处理：设置默认值、旧配置、自定义阈值与关闭，以及低于预算时的步数淘汰纳入候选，桌面和手机仍待端到端验收。
