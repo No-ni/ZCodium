@@ -42,12 +42,12 @@ corepack pnpm --dir apps/zcode-cli exec vitest run packages/adapters/tests/respo
 ## GitHub 手动构建
 
 ```text
-维护者明确授权发版 → 自家受保护默认分支 + 预期版本 / 完整提交 SHA → 手动运行
+维护者明确授权构建 → 自家受保护默认分支 + 预期版本 / 完整提交 SHA → 手动运行
      → 静态工程门禁 → GitHub Windows / macOS runner 构建 → 核对最终文件并生成摘要
      → 为最终资产生成 GitHub 来源证明 → 等维护者核对、打 tag 并发布 Release
 ```
 
-1. 仅在明确获准发版后操作。确认目标提交已存在于 `No-ni/ZCodium` 的受保护默认分支，GitHub Actions 已启用且其中包含 [Desktop Release Build](../../../.github/workflows/desktop.yml)。不合并旧维护线，不用本机产物代替公开构建。推送、PR、tag 和 Release 事件均不触发本工作流；必须由仓库所有者手动运行，输入应用版本及要构建的完整 SHA。
+1. 仅在明确获准构建后操作；该授权不包含创建 tag 或发布 Release。确认目标提交已存在于 `No-ni/ZCodium` 的受保护默认分支，GitHub Actions 已启用且其中包含 [Desktop Release Build](../../../.github/workflows/desktop.yml)。不合并旧维护线，不用本机产物代替公开构建。推送、PR、tag 和 Release 事件均不触发本工作流；必须由仓库所有者手动运行，输入应用版本及要构建的完整 SHA。
 2. 正式包不使用 Windows Authenticode、macOS Developer ID 或 Apple 公证，不配置签名 Environment 或凭据。Windows CI 用官方 `windows-2022` runner 对齐上游固定的 VS 2022/v143/Windows SDK 和 CMake，macOS 用官方 `macos-15` Apple Silicon runner。复用上游原生编译、封装入口与锁定 Node/pnpm；macOS 应用保留仅满足装载要求的 ad-hoc 签名，它不是发行者签名，不承诺绕过系统提示。
 3. 首次使用前核对 `THIRD-PARTY-NOTICES.md` 和 `third-party/inventory.json` 与公开源码及锁文件一致。在已准备好冻结依赖的授权工作区用 `node scripts/licenses.mjs notices` 刷新过期清单，另行审阅未闭合的许可记录；不为通过检查而恢复已移除的上报依赖或跳过清单门禁。确认这些前置条件就绪后，在 Actions 选 **Desktop Release Build → Run workflow**，或在明确获准后执行（在 PowerShell 中用实际值替换占位）：
 

@@ -1,7 +1,7 @@
 name: Desktop Release Build
 run-name: Desktop release build • ${{ inputs.version }} • ${{ inputs.source_sha }}
 
-# 发布授权后才手动启动；push、PR、tag、Release 和定时均不触发。
+# 构建授权后才手动启动；只产出测试附件，不发布 Release。
 on:
   workflow_dispatch:
     inputs:
