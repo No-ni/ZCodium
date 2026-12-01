@@ -8,6 +8,7 @@ import test from "node:test";
 import { patchNsisExtractSource } from "../../packages/desktop/scripts/patch-nsis-install-section.mjs";
 import {
   WINDOWS_INSTALL_MANIFEST_NAME,
+  WINDOWS_NSIS_ELEVATE_FILE,
   verifyWindowsInstallManifest,
   writeWindowsInstallManifest,
 } from "../zcodium/windows-install-manifest.mjs";
@@ -32,14 +33,25 @@ test("Windows payload ownership is complete with or without optional helpers", a
   await writeFile(join(dir, "app.asar"), "payload");
   const manifest = join(work, manifestName);
   await assert.rejects(verifyWindowsInstallManifest(work), /missing or unreadable/);
-  await writeWindowsInstallManifest(work);
-  await verifyWindowsInstallManifest(work);
-  assert.equal(await readFile(manifest, "utf8"), manifestText);
+  await writeWindowsInstallManifest(work, [WINDOWS_NSIS_ELEVATE_FILE]);
+  await verifyWindowsInstallManifest(work, [WINDOWS_NSIS_ELEVATE_FILE]);
+  const elevateEntry = WINDOWS_NSIS_ELEVATE_FILE.replaceAll("/", "\\");
+  assert.equal(await readFile(manifest, "utf8"), manifestText + elevateEntry + "\r\n");
   await writeFile(join(dir, "cua.exe"), "optional payload");
-  await assert.rejects(verifyWindowsInstallManifest(work), /does not match/);
-  await writeWindowsInstallManifest(work);
-  await verifyWindowsInstallManifest(work);
-  assert.equal(await readFile(manifest, "utf8"), manifestText + "resources\\cua.exe\r\n");
+  await assert.rejects(
+    verifyWindowsInstallManifest(work, [WINDOWS_NSIS_ELEVATE_FILE]),
+    /does not match/,
+  );
+  await writeWindowsInstallManifest(work, [WINDOWS_NSIS_ELEVATE_FILE]);
+  await verifyWindowsInstallManifest(work, [WINDOWS_NSIS_ELEVATE_FILE]);
+  assert.equal(
+    await readFile(manifest, "utf8"),
+    manifestText + "resources\\cua.exe\r\n" + elevateEntry + "\r\n",
+  );
+  await assert.rejects(
+    writeWindowsInstallManifest(work, ["..\\outside.exe"]),
+    /safe relative path/,
+  );
   assert.equal((await readFile(manifest, "utf8")).includes(manifestName), false);
 });
 

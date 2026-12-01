@@ -8,7 +8,10 @@ import { HELPER_APP_NAME } from "@zcode/zcode-cua/broker/helperConstants";
 import { runCommand, runCommandAndReadStdout } from "../../scripts/spawn-command.mjs";
 import { loadBuiltinProviderConfig } from "../../scripts/builtin-provider-config.mjs";
 import { macInstallerName, stageMacInstaller } from "../../scripts/zcodium/macos-installer.mjs";
-import { writeWindowsInstallManifest } from "../../scripts/zcodium/windows-install-manifest.mjs";
+import {
+  WINDOWS_NSIS_ELEVATE_FILE,
+  writeWindowsInstallManifest,
+} from "../../scripts/zcodium/windows-install-manifest.mjs";
 import { noticesFileName, stageElectronNotices } from "../../scripts/third-party-notices.mjs";
 import { resolveNativeSearchReleasePlan } from "../../scripts/native-search-tools-config.mjs";
 import { getBuildMetadata } from "./scripts/build-metadata.mjs";
@@ -765,8 +768,9 @@ export default {
     }
     if (context.electronPlatformName === "win32") {
       // 未签名的 Windows 包不会收到 afterSign；清单属于载荷，不取决于 CUA 或签名。
+      // NSIS 会在 afterPack 后注入 elevate.exe，因此显式把它写入清单。
       await runTimedAsync("afterPack:writeWindowsInstallManifest", () =>
-        writeWindowsInstallManifest(context.appOutDir),
+        writeWindowsInstallManifest(context.appOutDir, [WINDOWS_NSIS_ELEVATE_FILE]),
       );
       // 普通打包没有 APP_DIR_* 宏；makensis 前落盘按架构的 helper define（见函数注释）。
       await writeInstallerProcessHelperDefine(

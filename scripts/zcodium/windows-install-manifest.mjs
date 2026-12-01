@@ -2,8 +2,19 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export const WINDOWS_INSTALL_MANIFEST_NAME = ".zcode-install-manifest";
+// electron-builder 的 NSIS 目标在 afterPack 之后注入 elevate.exe 并回写 win-unpacked，
+// 清单必须包含这个最终载荷文件；它不是 afterPack 时可由目录枚举得到的。
+export const WINDOWS_NSIS_ELEVATE_FILE = "resources\\elevate.exe";
 
-async function collectWindowsPayloadFiles(root) {
+function normalizeExtraFile(file) {
+  const normalized = file.replaceAll("/", "\\");
+  if (!normalized || normalized.startsWith("\\") || normalized.split("\\").includes("..")) {
+    throw new Error("Windows install manifest extra file must be a safe relative path");
+  }
+  return normalized;
+}
+
+async function collectWindowsPayloadFiles(root, extraFiles = []) {
   const files = [];
   const visit = async (directory, relativeDirectory = "") => {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -19,6 +30,10 @@ async function collectWindowsPayloadFiles(root) {
     }
   };
   await visit(root);
+  for (const file of extraFiles) {
+    const normalized = normalizeExtraFile(file);
+    if (!files.includes(normalized)) files.push(normalized);
+  }
   files.sort();
   return files;
 }
@@ -27,13 +42,13 @@ function formatManifest(files) {
   return `${files.join("\r\n")}\r\n`;
 }
 
-export async function writeWindowsInstallManifest(root) {
-  const files = await collectWindowsPayloadFiles(root);
+export async function writeWindowsInstallManifest(root, extraFiles = []) {
+  const files = await collectWindowsPayloadFiles(root, extraFiles);
   await writeFile(join(root, WINDOWS_INSTALL_MANIFEST_NAME), formatManifest(files), "utf8");
 }
 
-export async function verifyWindowsInstallManifest(root) {
-  const expected = formatManifest(await collectWindowsPayloadFiles(root));
+export async function verifyWindowsInstallManifest(root, extraFiles = []) {
+  const expected = formatManifest(await collectWindowsPayloadFiles(root, extraFiles));
   const actual = await readFile(join(root, WINDOWS_INSTALL_MANIFEST_NAME), "utf8").catch(() => {
     throw new Error("Windows install manifest is missing or unreadable");
   });
