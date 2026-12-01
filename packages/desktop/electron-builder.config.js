@@ -1,6 +1,6 @@
 /* eslint-disable max-lines -- Electron Builder config keeps related packaging hooks together so build order stays explicit. */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -8,6 +8,7 @@ import { HELPER_APP_NAME } from "@zcode/zcode-cua/broker/helperConstants";
 import { runCommand, runCommandAndReadStdout } from "../../scripts/spawn-command.mjs";
 import { loadBuiltinProviderConfig } from "../../scripts/builtin-provider-config.mjs";
 import { macInstallerName, stageMacInstaller } from "../../scripts/zcodium/macos-installer.mjs";
+import { writeWindowsInstallManifest } from "../../scripts/zcodium/windows-install-manifest.mjs";
 import { noticesFileName, stageElectronNotices } from "../../scripts/third-party-notices.mjs";
 import { resolveNativeSearchReleasePlan } from "../../scripts/native-search-tools-config.mjs";
 import { getBuildMetadata } from "./scripts/build-metadata.mjs";
@@ -170,30 +171,6 @@ const REQUIRED_ASAR_RUNTIME_MODULES = [
   // 自动更新链路直接崩。ms 是叶子包，显式注入即可让 debug 在 app.asar 内稳定解析。
   "ms",
 ];
-const WINDOWS_INSTALL_MANIFEST_NAME = ".zcode-install-manifest";
-
-async function writeWindowsInstallManifest(context) {
-  if (context.electronPlatformName !== "win32") return;
-
-  const root = context.appOutDir;
-  const files = [];
-  const visit = async (directory, relativeDirectory = "") => {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name;
-      const absolutePath = join(directory, entry.name);
-      if (entry.isDirectory()) {
-        await visit(absolutePath, relativePath);
-      } else if (entry.isFile() || entry.isSymbolicLink()) {
-        files.push(relativePath.replaceAll("/", "\\"));
-      }
-    }
-  };
-
-  await visit(root);
-  files.sort();
-  await writeFile(join(root, WINDOWS_INSTALL_MANIFEST_NAME), `${files.join("\r\n")}\r\n`, "utf8");
-}
-
 function resolveElectronDownloadMirror(env = process.env) {
   const existingMirror =
     env.ZCODE_ELECTRON_RUNTIME_MIRROR ||
@@ -785,11 +762,12 @@ export default {
           electronVersion: desktopElectronVersion,
         }),
       );
-      await runTimedAsync("afterPack:writeWindowsInstallManifest", () =>
-        writeWindowsInstallManifest(context),
-      );
     }
     if (context.electronPlatformName === "win32") {
+      // 未签名的 Windows 包不会收到 afterSign；清单属于载荷，不取决于 CUA 或签名。
+      await runTimedAsync("afterPack:writeWindowsInstallManifest", () =>
+        writeWindowsInstallManifest(context.appOutDir),
+      );
       // 普通打包没有 APP_DIR_* 宏；makensis 前落盘按架构的 helper define（见函数注释）。
       await writeInstallerProcessHelperDefine(
         context,
@@ -841,6 +819,7 @@ export default {
           executableName: context.packager.appInfo.productFilename,
         }),
       );
+      // publisher 只更新 app-update.yml 内容，不改变载荷文件集合，无需刷新清单。
     }
   },
   extraResources: [

@@ -6,9 +6,42 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { patchNsisExtractSource } from "../../packages/desktop/scripts/patch-nsis-install-section.mjs";
+import {
+  WINDOWS_INSTALL_MANIFEST_NAME,
+  verifyWindowsInstallManifest,
+  writeWindowsInstallManifest,
+} from "../zcodium/windows-install-manifest.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const tools = ["NSIS_SIM_MAKENSIS", "NSIS_SIM_PLUGINS", "NSIS_SIM_7Z", "NSIS_SIM_CSC"];
+const manifestName = WINDOWS_INSTALL_MANIFEST_NAME;
+const manifestText = "ZCodium.exe\r\nresources\\app.asar\r\n";
+
+test("Windows payload ownership is complete with or without optional helpers", async (t) => {
+  const scratch = join(root, ".tmp");
+  assert.equal(await realpath(scratch), scratch);
+  const work = await mkdtemp(join(scratch, "win-manifest-test-"));
+  t.after(async () => {
+    assert.equal(await realpath(work), work);
+    assert.equal(dirname(work), scratch);
+    await rm(work, { recursive: true });
+  });
+  const dir = join(work, "resources");
+  await mkdir(dir);
+  await writeFile(join(work, "ZCodium.exe"), "app");
+  await writeFile(join(dir, "app.asar"), "payload");
+  const manifest = join(work, manifestName);
+  await assert.rejects(verifyWindowsInstallManifest(work), /missing or unreadable/);
+  await writeWindowsInstallManifest(work);
+  await verifyWindowsInstallManifest(work);
+  assert.equal(await readFile(manifest, "utf8"), manifestText);
+  await writeFile(join(dir, "cua.exe"), "optional payload");
+  await assert.rejects(verifyWindowsInstallManifest(work), /does not match/);
+  await writeWindowsInstallManifest(work);
+  await verifyWindowsInstallManifest(work);
+  assert.equal(await readFile(manifest, "utf8"), manifestText + "resources\\cua.exe\r\n");
+  assert.equal((await readFile(manifest, "utf8")).includes(manifestName), false);
+});
 
 const helper = String.raw`
 using System;

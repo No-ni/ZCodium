@@ -4,6 +4,7 @@
 // 该脚本聚合了打包入口、重试策略、计时与产物校验逻辑，短期内拆文件会影响 CI 稳定性。
 // 先保留集中实现，后续再按“参数解析/构建执行/产物校验”拆分模块。
 
+import { verifyWindowsInstallManifest } from "../../../scripts/zcodium/windows-install-manifest.mjs";
 import { spawn } from "node:child_process";
 import { readdirSync, statSync } from "node:fs";
 import { existsSync } from "node:fs";
@@ -791,6 +792,9 @@ async function main() {
   runTimedSync("bundle:verify-runtime-dependencies", () =>
     verifyPackagedRuntimeDependencies(os, arch),
   );
+  if (os === "win") {
+    await verifyWindowsInstallManifest(resolve(dirname(resolveAppAsarPath(os, arch)), ".."));
+  }
 
   const artifactPath = findBuiltArtifact(os, arch);
   runTimedSync("bundle:audit-bundle-size", () =>
