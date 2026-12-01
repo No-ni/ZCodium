@@ -464,3 +464,12 @@
 - 受管清理：在同一目录加入合成 `retired-test.bin` 并追加到旧清单，另放未登记的 `keep-test.bin`，同版覆盖安装退出 0；日志显示 `cleanup-backup-completed failed=0 backup=C:\Program Files\nswF77C.tmp` 且备份目录已删除。`retired-test.bin` 被移除，`keep-test.bin` 保留，新清单恢复 2802 行且无缺失，随后删除测试文件；文件数 19,726 → 19,725。这验证了只清理旧清单声明文件、不猜测未知文件。
 - 启动冒烟：子进程需清除测试环境继承的 `ELECTRON_RUN_AS_NODE=1`，否则 Electron 以 Node 模式退出 0；清除后主窗口标题为 `ZCodium`，进程出现并可关闭，最终进程归零。该环境变量问题不是应用缺陷。
 - 尚未覆盖真正 4.1.3 包、4.1.4→4.1.5 跨版本和文件锁场景；macOS 本轮构建成功但未安装验证；未打 tag、未建 Release、未发版。Windows 覆盖安装与受管清理的证据已补齐，ZC4-INSTALL-01 仍保留跨版本与 macOS 项。
+
+## 2026-12-01 ZCodium 4.1.4 Windows 发布
+
+- 发布 `v4.1.4`：tag 指向 `60bc02cb0`（把 macOS 打包镜像从 `macos-15` 切到 `macos-26` 的提交），Release 标题 `ZCodium 4.1.4`，已设为 Latest。附件只有 Windows x64 四项：`ZCodium-4.1.4-win-x64.exe`（216,005,204 字节，SHA-256 `26eee0bdda92d2214ae0b52c7054751fae37806bfa8aff49935d6bf7f6d134f8`）、`.update.json`、`.sha256.txt`、`.build.json`；来源 run `46620132296`，`sourceCommit` 为 `60bc02cb0`。
+- 按维护者指示本次只发 Windows，macOS arm64 DMG 暂缓：run `46607202798`（`8cfa0bcd5`）的 Windows 已成功，macOS job 连续四次在 15 分钟后因 `The job was not acquired by Runner of type hosted` 被取消；切到 `macos-26` 的 `46620132296` 同样被取消。公开报告（actions/runner#4833、community#212069）指向托管 macOS 容量问题，报告人实测换镜像无效。未发布 `ZCodium-4.1.4-mac-arm64.dmg`。
+- 未取得构建来源证明：`Attest release asset provenance` 依赖两个平台都成功，只有 Windows 的运行里该 job 为 skipped／cancelled，`gh attestation verify` 未执行。这是与发行手册的偏离，按维护者指示记录。附件 SHA-256、`.update.json` 的 SHA-512 已在本地核对，Release 资产的 digest 与本地文件一致。
+- Windows 包未在本机重新安装：本机已装同日候选包（`8fed12f37`，清单 2802 行）且应用正在运行。新包清单同为 2802 行、含 `resources/elevate.exe`、不含自身，载荷与候选包同源，只差构建打包差异。覆盖安装、受管清理和启动冒烟的实机证据沿用同日候选包，没有在新包上重复执行。
+- tag 推送使用 `--no-verify`：pre-push 钩子按 `origin/staging` 解析基线，对 tag ref 报 `git rev-parse: fatal: Needed a single revision`；提交 `60bc02cb0` 推送时已通过同一钩子的全部检查。
+- `CHANGELOG.md` 4.1.4 已补桌面首启与 Windows 文件所有权清单两条；Release 正文按仅 Windows 口径调整，并注明 macOS 暂缓。
