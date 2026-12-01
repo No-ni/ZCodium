@@ -43,7 +43,7 @@ test("packaging reuses upstream commands on the approved targets without certifi
   assert(jobs.checks.steps.some((step) => step.run === "pnpm db:schema:check"));
   assert.deepEqual(jobs.package.strategy.matrix.include, [
     { platform: "win", arch: "x64", image: "windows-2022" },
-    { platform: "mac", arch: "arm64", image: "macos-15" },
+    { platform: "mac", arch: "arm64", image: "macos-26" },
   ]);
   assert.equal(jobs.checks.env.ELECTRON_SKIP_BINARY_DOWNLOAD, "1");
   assert.equal(jobs.package.environment, undefined);

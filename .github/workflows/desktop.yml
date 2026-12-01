@@ -102,7 +102,7 @@ jobs:
             image: windows-2022
           - platform: mac
             arch: arm64
-            image: macos-15
+            image: macos-26
     runs-on: ${{ matrix.image }}
     timeout-minutes: 120
     env:
