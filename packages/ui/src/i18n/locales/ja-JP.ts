@@ -7520,6 +7520,10 @@ const jaJP: Record<string, string> = {
   "chat.error.collapseDetails": "詳細を非表示",
   "chat.error.feedback": "問題を報告",
   "chat.error.feedbackOpened": "エラーのコンテキストを添付してフィードバックを開きました",
+  "chat.modelSetup.title": "モデルを設定してチャットを始める",
+  "chat.modelSetup.description":
+    "モデルプロバイダーを追加するとメッセージを送信できます。先にプロジェクトを開いたり、下書きを編集したりすることもできます。",
+  "chat.modelSetup.action": "モデルを設定",
   "chat.error.noAvailableModel":
     "利用可能なモデルがありません。アップグレードするか、カスタムモデルを設定してください。",
   "chat.error.remoteNoAvailableModel":

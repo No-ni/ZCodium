@@ -6480,6 +6480,9 @@ export function SessionPane({
       onOpenModelSettings={handleOpenModelSettings}
       onOpenModelUpgrade={handleOpenModelUpgrade}
       modelConfigTarget={modelConfigTarget}
+      showModelSetupGuide={
+        isDesktop && modelConfigTarget === "local" && Boolean(draftModelReadinessError)
+      }
       onOpenCodeViewer={onOpenCodeViewer}
       suppressGoalCommands={selectionSideChat}
       appSlashCommands={appSlashCommands}

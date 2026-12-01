@@ -20,12 +20,13 @@ import { logger } from "@/logger.js";
  * （记录已落盘，本次会话不再触发）。
  */
 export function useOnboardingTrigger(options: {
+  enabled: boolean;
   onboardingRecord: ReturnType<typeof useOnboardingRecordService>;
   userId: string | null;
   loadDeviceMid: () => string;
   update: (patch: Partial<AppSettings>) => Promise<void>;
 }): [boolean | null, () => void] {
-  const { onboardingRecord, userId, loadDeviceMid, update } = options;
+  const { enabled, onboardingRecord, userId, loadDeviceMid, update } = options;
   const [needsOnboarding, setNeedsOnboarding] = useState<boolean | null>(null);
   // 记录上一次判定时的 userId，回填只在身份实际变化后发生（见下方回填条件）。
   const lastSyncedUserIdRef = useRef<string | null | undefined>(undefined);
@@ -37,6 +38,7 @@ export function useOnboardingTrigger(options: {
   // 不再生效——不得把已放行的主界面或进行中的引导翻掉。
   const releaseDeadlineRef = useRef<number | null>(null);
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     // 服务不可用（旧测试 double / 未注册的 host）保守判不引导：老用户一定不弹，
     // 真新用户等装配修复后下次启动补弹或走设置页手动入口。
@@ -122,7 +124,7 @@ export function useOnboardingTrigger(options: {
     // 重跑条件=判定上下文（服务实例 / 身份 / 设备 id）；重跑只刷新判定上下文，不重置
     // 放行预算（见 releaseDeadlineRef）。不依赖 settings：settings 不再参与资格判定
     // （spec §6），仅由调用方用于"存量用户不等判定直接进主界面"的 UI 放行。
-  }, [onboardingRecord, userId, loadDeviceMid]);
+  }, [enabled, onboardingRecord, userId, loadDeviceMid, update]);
   return [
     needsOnboarding,
     () => {

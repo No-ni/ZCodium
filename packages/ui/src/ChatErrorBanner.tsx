@@ -191,6 +191,7 @@ export function ChatErrorBanner({
   onOpenModelSettings,
   onOpenUpgrade,
   modelConfigTarget = "local",
+  showModelSetupGuide = false,
   onReconnect,
   remoteKind,
 }: {
@@ -204,6 +205,7 @@ export function ChatErrorBanner({
   onOpenModelSettings?: () => void;
   onOpenUpgrade?: () => void;
   modelConfigTarget?: ChatErrorBannerModelConfigTarget;
+  showModelSetupGuide?: boolean;
 }) {
   const { intl } = useZCodeIntl();
   const openFeedbackSubmit = useFeedbackStore((state) => state.openSubmit);
@@ -218,6 +220,10 @@ export function ChatErrorBanner({
   );
   const remoteConnectionFailure = Boolean(getRemoteConnectionFailureCode(error));
   const modelConfigMissing = isModelConfigMissingError(error);
+  const modelSetupGuide = modelConfigMissing && showModelSetupGuide;
+  const modelSettingsLabel = intl.formatMessage({
+    id: modelSetupGuide ? "chat.modelSetup.action" : "chat.error.setModels",
+  });
   const hookBlocked = error.code === "fault.runtime.hookBlocked";
   if (shouldSuppressChatErrorBanner(error)) {
     return null;
@@ -293,8 +299,8 @@ export function ChatErrorBanner({
         {/* 配置恢复需要可操作的完整提示；手机横幅若与按钮挤在同一行，正文会只剩省略号。 */}
         <div
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 text-ui-base text-foreground",
-            requestConfigError && "basis-full",
+            "flex min-w-0 grow items-center gap-2 text-ui-base text-foreground",
+            modelSetupGuide ? "basis-40 items-start" : requestConfigError ? "basis-full" : "basis-0",
           )}
         >
           {hookBlocked ? (
@@ -304,21 +310,33 @@ export function ChatErrorBanner({
               data-testid={TID_CHAT_ERROR_HOOK_ICON}
             />
           ) : (
-            <InfoIcon aria-hidden="true" className="size-4 shrink-0" />
+            <InfoIcon
+              aria-hidden="true"
+              className={cn("size-4 shrink-0", modelSetupGuide && "mt-0.5")}
+            />
           )}
-          <div
-            className={cn(
-              "min-w-0 font-medium",
-              requestConfigError ? "whitespace-normal break-words" : "truncate",
-            )}
-          >
-            {localizedErrorMessage}
-          </div>
+          {modelSetupGuide ? (
+            <div className="min-w-0 break-words" role="status">
+              <p className="font-medium">{intl.formatMessage({ id: "chat.modelSetup.title" })}</p>
+              <p className="mt-0.5 text-ui-sm text-foreground-subtle">
+                {intl.formatMessage({ id: "chat.modelSetup.description" })}
+              </p>
+            </div>
+          ) : (
+            <div
+              className={cn(
+                "min-w-0 font-medium",
+                requestConfigError ? "whitespace-normal break-words" : "truncate",
+              )}
+            >
+              {localizedErrorMessage}
+            </div>
+          )}
         </div>
 
         {modelConfigMissing ? (
           <>
-            {onOpenUpgrade ? (
+            {!modelSetupGuide && onOpenUpgrade ? (
               <CodingPlanEntryButton
                 type="button"
                 variant="secondary"
@@ -339,10 +357,10 @@ export function ChatErrorBanner({
               size="sm"
               onClick={onOpenModelSettings}
               className={cn(actionButtonClassName, "gap-1.5")}
-              aria-label={intl.formatMessage({ id: "chat.error.setModels" })}
+              aria-label={modelSettingsLabel}
             >
               <SettingsIcon className="size-3.5" />
-              {intl.formatMessage({ id: "chat.error.setModels" })}
+              {modelSettingsLabel}
             </Button>
           </>
         ) : null}
@@ -425,7 +443,7 @@ export function ChatErrorBanner({
           </Button>
         ) : null}
 
-        {onDismiss ? (
+        {onDismiss && !modelSetupGuide ? (
           <Button
             type="button"
             variant="ghost"

@@ -21,6 +21,7 @@ interface ProviderStartupSyncState {
 }
 
 interface ProviderAvailabilityLoginEntryGuardState {
+  isDesktop?: boolean;
   isWebRemoteControlRoot: boolean;
 }
 
@@ -52,7 +53,8 @@ export function shouldEnableProviderAvailabilityLoginEntryGuard(
 ): boolean {
   // 修复原因：手机 Web 远控只 attachment 到桌面已有 host，不能用本地空 provider
   // 快照触发登录页，否则断连/home-only 首页会被 WelcomeScreen 覆盖。
-  return !state.isWebRemoteControlRoot;
+  // ZCodium 桌面不因缺模型停在欢迎页；草稿走已有 readiness 门禁引导配置。
+  return !state.isDesktop && !state.isWebRemoteControlRoot;
 }
 
 export function shouldResolveProviderStartupState(

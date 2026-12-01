@@ -2750,6 +2750,24 @@ nodes:
       - symbol: "V4ComposerModelControlsImpl"
         file: "packages/ui/src/v4/composer/V4ComposerToolbar.tsx"
 
+  - id: "surface.zcodium-desktop-model-setup"
+    kind: "ui-surface"
+    label: "ZCodium desktop model setup notice"
+    aliases:
+      - "桌面首启模型配置"
+      - "配置模型，开始对话"
+    docs:
+      - "docs/specs/zcodium/provider-and-settings.md#桌面首次进入"
+    codeSeeds:
+      - symbol: "shouldEnableProviderAvailabilityLoginEntryGuard"
+        file: "packages/ui/src/lib/rootStartupGate.ts"
+      - symbol: "useDraftModelReadinessGate"
+        file: "packages/ui/src/v4/composer/useDraftModelReadinessGate.ts"
+      - symbol: "ChatErrorBanner"
+        file: "packages/ui/src/ChatErrorBanner.tsx"
+    invariants:
+      - "Desktop startup does not open the provider welcome screen. Only the local desktop draft with confirmed missing model readiness shows the notice; the notice does not change execution admission, create a provider or store an onboarding flag."
+
   - id: "surface.subagent-session-detail"
     kind: "ui-surface"
     label: "Read-only Subagent session conversation detail"
@@ -7291,6 +7309,17 @@ edges:
     to: "surface.builtin-subagent-model"
     type: "renders-in"
     rank: "must-inspect"
+  - from: "surface.zcodium-desktop-model-setup"
+    to: "service.host-model-selection"
+    type: "projects-readiness-from"
+    rank: "must-inspect"
+    condition: "Use existing draft readiness from the target Local Host; checking, read failure and non-empty candidates do not count as missing. Web and remote workspace presentation stay unchanged."
+  - from: "surface.zcodium-desktop-model-setup"
+    to: "surface.provider-settings"
+    type: "navigates-to"
+    rank: "must-inspect"
+    condition: "The action opens model channel settings without creating a provider or submitting the draft. The saved model updates readiness through the existing service."
+
   - from: "capability.provider-registry"
     to: "surface.provider-settings"
     type: "renders-in"

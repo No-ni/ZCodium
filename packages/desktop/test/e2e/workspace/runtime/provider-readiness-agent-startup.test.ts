@@ -1,5 +1,5 @@
 import { openWorkspaceDraftFromSidebar } from "#e2e/helpers/workspace-agent-warmup";
-import { BUILTIN_PROVIDER_TEMPLATE_IDS, decodeCustomModelValue } from "@zcode/shared";
+import { decodeCustomModelValue } from "@zcode/shared";
 import {
   TID_CHAT_ERROR_BANNER,
   TID_CHAT_MODEL_SELECT_TRIGGER,
@@ -7,9 +7,8 @@ import {
   TID_MODEL_PROVIDER_ADD_PROVIDER_BUTTON,
   TID_MODEL_PROVIDER_TEMPLATE_ITEM,
   TID_MODEL_PROVIDER_NAV_ITEM,
+  TID_LOGIN_API_KEY_INPUT,
   TID_LOGIN_API_KEY_SKIP_BUTTON,
-  TID_LOGIN_USE_API_KEY_BUTTON,
-  TID_SETTINGS_SECTION_NAV,
   TID_SETTINGS_BACK_BUTTON,
   TID_TASK_ITEM,
   TID_V4_COMPOSER_INPUT,
@@ -47,7 +46,8 @@ import {
   waitForResourceManagerReady,
 } from "#e2e/helpers/resource-manager";
 
-const E2E_PROVIDER_API_KEY = "e2e-login-api-key";
+const E2E_PROVIDER_API_KEY = "e2e-model-setup-api-key";
+const E2E_PROVIDER_TEMPLATE_ID = "deepseek";
 
 describe("Provider/model readiness 只门禁模型执行", () => {
   after(async () => {
@@ -58,15 +58,11 @@ describe("Provider/model readiness 只门禁模型执行", () => {
   it("I23/I24: 空配置只启动唯一只读 Agent，保存 API Key provider 后复用并水合草稿模型", async function () {
     this.timeout(120000);
 
-    await waitForTestIdByDom(TID_LOGIN_USE_API_KEY_BUTTON, {
-      timeout: 30000,
-      timeoutMsg: "空 auth/provider 冷启动后没有展示 API Key 配置入口",
-    });
-    await clickTestIdByDom(TID_LOGIN_USE_API_KEY_BUTTON);
-    await clickTestIdByDom(TID_LOGIN_API_KEY_SKIP_BUTTON, {
-      timeout: 15000,
-      timeoutMsg: "API Key 登录页没有可用的暂时跳过入口",
-    });
+    // 通用 workspace helper 会主动关闭职业引导，首启断言必须先等 Composer，自始至终不代点跳过。
+    await $(`[data-testid="${TID_V4_COMPOSER_INPUT}"]`).waitForDisplayed({ timeout: 30000 });
+    expect(await $(`[data-testid="${TID_LOGIN_API_KEY_INPUT}"]`).isExisting()).toBe(false);
+    expect(await $(`[data-testid="${TID_LOGIN_API_KEY_SKIP_BUTTON}"]`).isExisting()).toBe(false);
+    expect(await $('[data-testid="onboarding-page"]').isExisting()).toBe(false);
     await waitForDefaultWorkspaceReady(30000);
     await waitForModelConfigMissingBanner();
 
@@ -182,13 +178,12 @@ async function clickModelSettingsFromMissingBanner() {
 }
 
 async function createApiKeyProviderFromTemplate(): Promise<string> {
-  // API Key 已从 Family 连接菜单迁移到 Template；每次创建都必须跟踪新的 Personal 身份。
-  await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "modelProvider"));
+  // 配置提示应直接定位模型渠道；不代点设置导航。使用可见的第三方模板并跟踪新的 Personal 实例。
   const existingIds = new Set((await readModelProviders()).map((provider) => provider.id));
-  await clickTestIdByDom(TID_MODEL_PROVIDER_ADD_PROVIDER_BUTTON);
-  await clickTestIdByDom(
-    testId(TID_MODEL_PROVIDER_TEMPLATE_ITEM, BUILTIN_PROVIDER_TEMPLATE_IDS.bigmodel),
-  );
+  await clickTestIdByDom(TID_MODEL_PROVIDER_ADD_PROVIDER_BUTTON, {
+    timeoutMsg: "配置提示没有直接打开模型渠道设置",
+  });
+  await clickTestIdByDom(testId(TID_MODEL_PROVIDER_TEMPLATE_ITEM, E2E_PROVIDER_TEMPLATE_ID));
   let providerId = "";
   await browser.waitUntil(
     async () => {
@@ -196,7 +191,7 @@ async function createApiKeyProviderFromTemplate(): Promise<string> {
         (await readModelProviders()).find((provider) => !existingIds.has(provider.id))?.id ?? "";
       return Boolean(providerId);
     },
-    { timeout: 15_000, timeoutMsg: "BigModel Template 没有创建 Personal Provider" },
+    { timeout: 15_000, timeoutMsg: "第三方渠道模板没有创建 Personal Provider" },
   );
   await clickTestIdByDom(testId(TID_MODEL_PROVIDER_NAV_ITEM, `custom:${providerId}`));
   return providerId;
@@ -213,11 +208,11 @@ async function waitForSavedApiKeyProvider(providerId: string) {
     {
       timeout: 15000,
       interval: 250,
-      timeoutMsg: "API Key 登录后没有保存结构可用的 BigModel provider/model",
+      timeoutMsg: "模型渠道设置没有保存 API Key",
     },
   );
   if (!latest) {
-    throw new Error("API Key 登录后没有读取到 BigModel provider");
+    throw new Error("保存后没有读取到 Personal Provider");
   }
   return latest;
 }
@@ -248,12 +243,15 @@ async function waitForModelConfigMissingBanner() {
     timeout: 15000,
     timeoutMsg: "未配置模型的草稿首页没有展示 modelConfigMissing banner",
   });
-  const errorCode = await browser.execute((testId) => {
-    return document
-      .querySelector<HTMLElement>(`[data-testid="${testId}"]`)
-      ?.getAttribute("data-error-code");
+  const guide = await browser.execute((testId) => {
+    const banner = document.querySelector(`[data-testid="${testId}"]`);
+    return {
+      errorCode: banner?.getAttribute("data-error-code"),
+      hasStatus: Boolean(banner?.querySelector('[role="status"]')),
+      buttonCount: banner?.querySelectorAll("button").length,
+    };
   }, TID_CHAT_ERROR_BANNER);
-  expect(errorCode).toBe("model_config_missing");
+  expect(guide).toEqual({ errorCode: "model_config_missing", hasStatus: true, buttonCount: 1 });
 }
 
 async function waitForModelConfigMissingBannerCleared() {

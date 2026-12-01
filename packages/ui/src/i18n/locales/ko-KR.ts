@@ -7347,6 +7347,10 @@ const koKR: Record<string, string> = {
   "chat.error.collapseDetails": "상세 숨기기",
   "chat.error.feedback": "문제 신고",
   "chat.error.feedbackOpened": "오류 컨텍스트가 첨부된 피드백을 열었습니다",
+  "chat.modelSetup.title": "모델을 설정하고 대화 시작하기",
+  "chat.modelSetup.description":
+    "모델 제공업체를 추가하면 메시지를 보낼 수 있습니다. 먼저 프로젝트를 열거나 초안을 편집할 수도 있습니다.",
+  "chat.modelSetup.action": "모델 설정",
   "chat.error.noAvailableModel":
     "사용 가능한 모델이 없습니다. 업그레이드하거나 사용자 지정 모델을 설정하세요.",
   "chat.error.remoteNoAvailableModel":

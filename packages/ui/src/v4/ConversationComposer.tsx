@@ -520,6 +520,7 @@ export interface ConversationComposerProps {
   onOpenModelSettings?: () => void;
   onOpenModelUpgrade?: () => void;
   modelConfigTarget?: ChatErrorBannerModelConfigTarget;
+  showModelSetupGuide?: boolean;
   onOpenCodeViewer?: (source: CodeViewerSource) => void;
   /**
    * 是否监听全局「加入对话」事件（workspace file tree / 画板按钮）。
@@ -635,6 +636,7 @@ function ConversationComposerImpl({
   onOpenModelSettings,
   onOpenModelUpgrade,
   modelConfigTarget = "local",
+  showModelSetupGuide = false,
   onOpenCodeViewer,
   listenAddToChatEvents = true,
   externalTextInsertRequest = null,
@@ -2187,7 +2189,8 @@ function ConversationComposerImpl({
   const visibleError = error && !shouldSuppressChatErrorBanner(error) ? error : null;
 
   useEffect(() => {
-    if (!visibleError || !conversationTelemetry || !telemetryVisible) return;
+    // 确认缺模型时的桌面引导不是一次发送失败，不作为聊天错误曝光。
+    if (showModelSetupGuide || !visibleError || !conversationTelemetry || !telemetryVisible) return;
     const telemetryKey = [
       visibleError.taskId ?? sessionId ?? "",
       visibleError.code ?? "",
@@ -2202,7 +2205,7 @@ function ConversationComposerImpl({
       displayMessage: resolveChatErrorBannerDisplayMessage(visibleError, intl),
       error: visibleError,
     });
-  }, [conversationTelemetry, intl, sessionId, telemetryVisible, visibleError]);
+  }, [conversationTelemetry, intl, sessionId, showModelSetupGuide, telemetryVisible, visibleError]);
 
   const attachmentAction = useMemo(
     () => ({
@@ -2964,6 +2967,7 @@ function ConversationComposerImpl({
             onOpenModelSettings={onOpenModelSettings}
             onOpenUpgrade={onOpenModelUpgrade}
             modelConfigTarget={modelConfigTarget}
+            showModelSetupGuide={showModelSetupGuide}
           />
         </div>
       ) : null}

@@ -596,6 +596,7 @@ function RootInner({
   const isWebRemoteControlRoot = Boolean(webRemoteControlWorkspaceSwitcher);
   const providerAvailabilityLoginEntryGuardEnabled =
     shouldEnableProviderAvailabilityLoginEntryGuard({
+      isDesktop,
       isWebRemoteControlRoot,
     });
   const { startupCheckCompleted: providerAvailabilityStartupCheckCompleted } =
@@ -629,8 +630,8 @@ function RootInner({
     providerAvailabilityStartupCheckCompleted,
   });
   const isStartupProviderLoginEntryOpen = welcomeScreenOpenReason === "startup-provider-required";
-  // 首次安装时 provider 登录入口判定晚于 workspace 注入，ChatView 会先 mount 并触发草稿预热。
-  // 这里把 provider 启动检查纳入 workspace 恢复门禁，避免未连接账号前启动 ZCode session。
+  // 保留启动时的真实配置水合与工作区恢复顺序；桌面缺模型不是登录门禁，
+  // 草稿预热与发送仍由目标 Host 的模型 readiness 决定。
   const canRestoreWorkspaceSession =
     !isResolvingStartupAuthState &&
     !isResolvingProviderStartupState &&
@@ -1522,6 +1523,13 @@ function RootInner({
     user,
   };
 
+  const occupationOnboardingProps = {
+    autoOpen: isDesktop !== true,
+    showWindowControls: Boolean(isWindowsDesktop || (isDesktop && !isMacDesktop)),
+    isMacDesktop,
+    isWindowsDesktop,
+  };
+
   if (credentialRecovery.state) return <CredentialStoreRecovery recovery={credentialRecovery} />;
 
   // 退出中阻断态复用启动画面：与重启后的启动画面视觉连续，且不渲染登录页或工作区。
@@ -1554,19 +1562,28 @@ function RootInner({
   }
 
   if (!workspaceShellPath && isSettingsTabActive) {
+    const settings = (
+      <ScopedErrorBoundary
+        scope="settings-page"
+        resetKeys={["settings-root"]}
+        variant="panel"
+        className="h-full"
+      >
+        <SettingsPage {...settingsLayerProps} />
+      </ScopedErrorBoundary>
+    );
     return (
       <RootShell>
         {rootModelSelectionErrorNode}
         {remoteConnectionDialog}
         {directoryBrowserDialog}
-        <ScopedErrorBoundary
-          scope="settings-page"
-          resetKeys={["settings-root"]}
-          variant="panel"
-          className="h-full"
-        >
-          <SettingsPage {...settingsLayerProps} />
-        </ScopedErrorBoundary>
+        {isDesktop ? (
+          <OccupationOnboarding {...occupationOnboardingProps}>
+            {settings}
+          </OccupationOnboarding>
+        ) : (
+          settings
+        )}
         {onboardingDialog}
       </RootShell>
     );
@@ -1606,12 +1623,7 @@ function RootInner({
       {requestSecurityBridgeNode}
       {remoteConnectionDialog}
       {directoryBrowserDialog}
-      <OccupationOnboarding
-        showWindowControls={Boolean(isWindowsDesktop || (isDesktop && !isMacDesktop))}
-        showChildrenWhileLoading={!workspaceShellPath && isSettingsTabActive}
-        isMacDesktop={isMacDesktop}
-        isWindowsDesktop={isWindowsDesktop}
-      >
+      <OccupationOnboarding {...occupationOnboardingProps}>
         {/* 新引导属于应用级偏好；无项目时也要挂载，才能响应设置页的手动打开请求。 */}
         {!workspaceShellPath ? (
           isSettingsTabActive ? (

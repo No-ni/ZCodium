@@ -7493,6 +7493,10 @@ const ruRU: Record<string, string> = {
   "chat.error.collapseDetails": "Скрыть подробности",
   "chat.error.feedback": "Сообщить о проблеме",
   "chat.error.feedbackOpened": "Открыта форма обратной связи с приложенным контекстом ошибки",
+  "chat.modelSetup.title": "Настройте модель, чтобы начать чат",
+  "chat.modelSetup.description":
+    "Добавьте поставщика моделей, чтобы отправлять сообщения. Пока можно открыть проект или редактировать черновик.",
+  "chat.modelSetup.action": "Настроить модель",
   "chat.error.noAvailableModel":
     "Нет доступной модели. Повысьте тариф или настройте пользовательскую модель.",
   "chat.error.remoteNoAvailableModel":

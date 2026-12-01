@@ -221,7 +221,9 @@ settings 判定而误弹引导。修复只补服务装配；引导触发规则�
   WebGL 不可用或上下文丢失时显示主题静态底色，不能阻塞引导。
   验收覆盖桌面大屏、短窗口及手机宽度的深浅主题，内容不得溢出或遮挡导航。
 
-- 显示 gating：`requested || (needsOnboarding === true && !dismissed)`；
+- ZCodium 桌面为[手动入口](specs/zcodium/provider-and-settings.md#桌面首次进入)，不做以下自动触发判定。
+  手动打开时仍使用同一引导记录来预填和保存设置。
+- 支持自动打开的入口显示条件：`requested || (needsOnboarding === true && !dismissed)`；
   `needsOnboarding` 为异步判定结果。**判定不得无限期拦截主界面**：存量用户
   （settings 已有 `onboardingOccupation`）不等判定直接进主界面；疑似首跑用户最多等
   3 秒。`appendRecord` 同样带 5 秒超时，channel 缺失时不会让保存按钮永久转圈。

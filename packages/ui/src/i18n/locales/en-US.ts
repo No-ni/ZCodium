@@ -7982,6 +7982,10 @@ const enUS: Record<string, string> = {
   "chat.error.collapseDetails": "Hide details",
   "chat.error.feedback": "Report issue",
   "chat.error.feedbackOpened": "Feedback opened with the error context attached",
+  "chat.modelSetup.title": "Set up a model to start chatting",
+  "chat.modelSetup.description":
+    "Add a model provider to send messages. You can open a project or edit your draft in the meantime.",
+  "chat.modelSetup.action": "Set up model",
   "chat.error.noAvailableModel": "No model available. Upgrade or set a custom model.",
   "chat.error.remoteNoAvailableModel":
     "This remote device has no available model yet. Configure models on this computer first; they will sync to the remote device automatically after you save.",
