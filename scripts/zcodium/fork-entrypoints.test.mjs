@@ -88,7 +88,12 @@ test("未配置自有 HTTPS 更新源时关闭更新，拒绝官方域与非 ori
   assert.equal(config.autoUpdateEnabled, true);
   assert.equal(config.zcodiumUpdateOrigin, "https://updates.example.test");
   const main = read("packages/desktop/src/main/index.ts");
-  assert.match(main, /Boolean\(ZCODIUM_UPDATE_ORIGIN\)/);
+  // 守卫对齐 index.ts 的实际门禁写法：官方 4.x 基线用三元表达式按自有源/正式环境决定更新开关，
+  // 旧断言期望的 Boolean(ZCODIUM_UPDATE_ORIGIN) 从未存在于实现中。
+  assert.match(
+    main,
+    /ZCODIUM_UPDATE_ORIGIN \? ZCODE_AUTO_UPDATE_ENABLED : ZCODE_ENV === "production"/,
+  );
   const updater = read("packages/desktop/src/main/autoUpdater.ts");
   assert.doesNotMatch(updater, /DEFAULT_ZCODE_ENDPOINT_ORIGIN|resolveZcodeJwtToken|deviceMid/);
 });

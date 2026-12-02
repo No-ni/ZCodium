@@ -2030,10 +2030,10 @@ case 语义见 catalog `OP` 组（`docs/off-peak-task/spec.md` 为产品真源�
 | Catalog A-J 总 case                 |  195 |
 | accepted case                       |  192 |
 | undefined case                      |    0 |
-| covered                             |  126 |
+| covered                             |  125 |
 | failing probe                       |    0 |
-| partial                             |   17 |
-| missing accepted case               |   66 |
+| partial                             |   18 |
+| missing accepted case               |   67 |
 | 自动化缩写                          |  125 |
 | 被引用自动化缩写                    |   81 |
 | 有测试声明的 spec                   |  125 |

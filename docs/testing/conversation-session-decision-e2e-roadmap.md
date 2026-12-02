@@ -40,11 +40,11 @@
 
 | 范围                        | 数量 |
 | --------------------------- | ---: |
-| Expected roadmap case       |   89 |
-| Roadmap case                |   89 |
+| Expected roadmap case       |   90 |
+| Roadmap case                |   90 |
 | blocked-by-product-decision |   36 |
 | ready-to-write              |   35 |
-| implemented                 |   18 |
+| implemented                 |   19 |
 | ignored                     |    0 |
 | invalid                     |    0 |
 
@@ -70,6 +70,7 @@
 | B16 | 已确认：modal 绑定 queueItemId 集合；跨端增删使旧确认失效，同 ID 编辑/重排仍可执行                                              | `packages/desktop/test/e2e/conversation-session/manual-review/pending/conversation-session-paused-queue-controls.test.ts`         | desktop continuous + mobile replayable command spy / protocol probe                                                 | stale reasonCode、未清新增项、重新确认、workspaceIdentity/session 精确路由                                                                 | ready-to-write |
 | C08 | 已确认：completed success + 暂停队列与 B06 使用同一 modal，不再静默追加                                                         | `packages/desktop/test/e2e/conversation-session/manual-review/pending/conversation-session-paused-queue-controls.test.ts`         | completed success + manual pause + queue                                                                            | 单发送按钮、modal、clear/keep、当前消息只执行一次                                                                                          | implemented    |
 | D11 | 已确认：非最后一轮 real user query 不提供 edit                                                                                  | `packages/desktop/test/e2e/conversation-session/editing/conversation-session-v4-edit.test.ts`                                             | 至少两轮 completed replay                                                                                           | 历史 user row 无 edit、最新 real query 有入口、command 层拒绝旧 target                                                                     | ready-to-write |
+| I23 | 已确认：无 OAuth/API Key 的 desktop local 冷启动保持 provider waiting；跳过欢迎页／职业引导直接进入工作区，模型配置提示非阻塞 | `packages/desktop/test/e2e/workspace/runtime/provider-readiness-agent-startup.test.ts` | desktop local 隔离 HOME 冷启动；预置 interactive CLI 历史与 tasks-index membership | 只读历史与缺模型 banner 已有历史证据；直入工作区与非阻塞配置提示断言待 Electron 重跑；不创建 deferred draft、不执行模型请求 | implemented |
 | I43 | 已确认：旧 model/thought 分离 key 仅在 model 存在时迁移为元组，孤立 thought 清理                                                | `packages/desktop/test/e2e/conversation-session/manual-review/pending/conversation-session-v4-model-preference-migration.test.ts` | 预置旧 localStorage 分离 key；有 model / 孤立 thought 两组 fixture                                                  | 新 schemaVersion=1 元组、旧 key 清理、草稿模型与 thought 同源                                                                              | ready-to-write |
 | I44 | 已确认：浏览历史会话只显示 session 快照，不改写全局上次显式选择元组                                                             | `packages/desktop/test/e2e/conversation-session/manual-review/pending/conversation-session-v4-model-preference-migration.test.ts` | 两个不同 model/thought 历史 session + 预置全局元组                                                                  | 任务间切换的工具条快照、localStorage 元组不变、新草稿仍用全局元组                                                                          | ready-to-write |
 | I45 | 已确认：Root Composer mode 按 workspace scope 隔离                                                                              | `packages/desktop/test/e2e/conversation-session/manual-review/pending/conversation-session-v4-draft-mode-preference.test.ts`      | 两个本地 workspace + 各自 Composer Draft                                                                            | A 切 yolo 后 B 仍按自身 Draft/default 初始化；返回 A 恢复 yolo                                                                             | ready-to-write |

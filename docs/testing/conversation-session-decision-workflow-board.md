@@ -12,12 +12,12 @@ node scripts/audit-conversation-session-case-coverage.mjs --check --workflow-boa
 
 | 指标 | 当前值 |
 | --- | ---: |
-| Workflow case | 89 |
+| Workflow case | 90 |
 | Draft-ready case | 0 |
 | Worksheet-ready case | 0 |
 | Source-backfill-needed case | 0 |
 | Roadmap ready-to-write | 35 |
-| Roadmap implemented | 18 |
+| Roadmap implemented | 19 |
 
 ## Next Action Counts
 
@@ -27,7 +27,7 @@ node scripts/audit-conversation-session-case-coverage.mjs --check --workflow-boa
 | 填写 N02.1 | 1 |
 | 填写 N03.1 | 1 |
 | 填写 N04.1 | 1 |
-| 补齐 | 53 |
+| 补齐 | 54 |
 | 填写 N06.1 | 1 |
 | 填写 N07.1 | 1 |
 | 填写 N08.1 | 1 |
@@ -134,6 +134,7 @@ node scripts/audit-conversation-session-case-coverage.mjs --check --workflow-boa
 | H12 | 未分组 | missing | not-in-decision-protocol | partial | implemented | 补齐 |
 | H15 | 未分组 | missing | not-in-decision-protocol | partial | implemented | 补齐 |
 | H16 | 未分组 | missing | not-in-decision-protocol | partial | implemented | 补齐 |
+| I23 | 未分组 | missing | not-in-decision-protocol | partial | implemented | 补齐 |
 | I43 | 未分组 | missing | not-in-decision-protocol | planned | ready-to-write | 补齐 |
 | I44 | 未分组 | missing | not-in-decision-protocol | planned | ready-to-write | 补齐 |
 | I45 | 未分组 | missing | not-in-decision-protocol | planned | ready-to-write | 补齐 |

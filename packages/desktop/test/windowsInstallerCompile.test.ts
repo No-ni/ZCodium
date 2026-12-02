@@ -124,11 +124,12 @@ it("compiles real UAC calls when the plugin directory follows the custom include
       expect((await stat(join(temp, "official-define.exe"))).size).toBeGreaterThan(0);
       // 生成文件缺失时必须命中明确 !error，而不是回退到 APP_64 压缩包宏。
       await rm(generatedDefine, { force: true });
+      // 对齐 installer.nsh 当前 !error 文案；4.1.x 安装器改造后措辞已变，守卫行为本身不变。
       await expect(
         execFileAsync(compiler, officialDefineArgs, {
           env: { ...process.env, ...makeNsis.env },
         }),
-      ).rejects.toThrow(/ZCODE_INSTALLER_PROCESS_HELPER or generated define/);
+      ).rejects.toThrow(/Installer process helper requires ZCODE_INSTALLER_PROCESS_HELPER/);
     } finally {
       await rm(generatedDir, { recursive: true, force: true });
     }
