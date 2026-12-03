@@ -15,6 +15,8 @@
 
 ## 交互说明
 
+- 任务行右键菜单是**非模态**的（`ContextMenu modal={false}`），对齐项目行菜单先例：不锁外部指针、不给外部内容加 `aria-hidden`，避免退出动画与编辑弹窗交错后残留指针锁。菜单关闭（点外部、选菜单项、`Esc`）时浏览器/Radix 仍可能把焦点交回打开前的任务行；**不依赖拦截这次回焦**，而是由行内操作条只认真实 hover 与 `:focus-visible` 键盘焦点来兜底，鼠标早已离开时操作条不会被重新点亮并常驻。判定口径见[会话行悬浮卡片](task-row-hover-details.md#行内操作条的显示判定)。
+- 行内操作条（置顶/归档等）只在鼠标真的悬停在行上或键盘导航到该行时显示，判定口径见[会话行悬浮卡片](task-row-hover-details.md#行内操作条的显示判定)。
 - `Pin task` 会持久化到 task 元数据，刷新或恢复后仍保持置顶；已置顶项菜单会显示 `Unpin task`
 - 已置顶任务会常驻在列表顶部的独立 `Pinned` 分组里，不再和普通任务混排；折叠态下也始终可见
 - `Rename task` 使用弹窗完成，支持 `Enter` 提交、取消关闭
@@ -26,7 +28,7 @@
 - `Archive task` 会把任务标记为 archived，并从默认任务列表中隐藏
 - 归档只在左侧侧栏提供（行内归档按钮、grouped 行的关闭按钮、两套右键菜单）；Header 更多菜单不展示归档。任务运行中（侧栏转圈的同一判据：sessions-index phase 为 `prewarming` / `running`）时这些入口禁用，提示「任务运行中，请先停止后再归档」。原因：归档只写 task index、不停止 agent turn，运行中归档后 agent 仍会以该任务 sessionId 新建 Browser tab，而任务已离开列表，没有 scope 能显示或关闭这个 tab。Header 的 task meta 来自 tasks-index，没有实时 phase，残留的 `status=running` 会误禁用，所以不在 Header 提供归档。
 - 任务行 hover 时展示行内归档入口；首次点击进入二次确认态。确认态是显式等待用户决策的状态，鼠标移出任务行后仍保持确认按钮可见；点击任务行外空白处或按 `Esc` 取消确认态。
-- `Mark as unread` 会持久化到 task 元数据；重新启动 app 后仍保留蓝点，打开该任务时再自动清除
+- `Mark as unread` 会持久化到 task 元数据；重新启动 app 后仍保留蓝点，点击该会话任意位置（任务行、会话内容区、系统通知）时按同一 CAS 已读合同清除，见[任务未读状态](task-unread-state.md)
 - 重命名会持久化到 `tasks-index.sqlite` 并同步更新运行中 task 的内存 meta；恢复和快照回写必须遵守 [Task Title Authority](./task-title-authority.md)，避免 raw session snapshot 把手动标题还原成自动标题
 - pin / unread / archive 也会同步更新运行中 task 的内存 meta，避免后续 session 持久化把旧状态写回来
 - `Copy path` 指向 task 的持久化快照文件路径

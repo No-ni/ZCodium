@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-sidebar-unread-on-completion",
+  "spec": "./test/e2e/conversation-session/task-management/conversation-session-sidebar-unread-on-completion.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-sidebar-unread-on-completion.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "sidebar-unread-on-completion-title",
+      "description": "未读新口径首发的 case-local 标题生成响应。",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "首发会触发默认 title sidecar；固定 marker 响应避免回退共享 provider fixture。"
+    },
+    {
+      "id": "sidebar-unread-on-completion-seed",
+      "description": "建立一个可由侧栏未读蓝点观察的正式 V4 session。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "该 case 验证完成即未读与点击已读的本地闭环，模型回复只用于确定性建立正式 session。"
+    },
+    {
+      "id": "sidebar-unread-on-completion-open-round",
+      "description": "保持任务打开时再跑一轮，验证完成即未读。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "只需要一轮确定性的终态完成来触发 tasks-index unread_at；回复内容本身不是断言目标。"
+    },
+    {
+      "id": "sidebar-unread-on-completion-content-round",
+      "description": "点会话内容区前制造一轮新的终态未读。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "只需要一轮确定性的终态完成来触发新的 CAS marker；回复内容本身不是断言目标。"
+    },
+    {
+      "id": "sidebar-unread-on-completion-row-round",
+      "description": "点任务行前制造一轮新的终态未读。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "只需要一轮确定性的终态完成来触发新的 CAS marker；回复内容本身不是断言目标。"
+    }
+  ]
+}

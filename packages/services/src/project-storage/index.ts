@@ -1,5 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import { ProjectRepository } from "#src/project-storage/project-repository.js";
+import {
+  ensureTaskSortOrderAtTop,
+  placeTaskAtRegionTop,
+  seedTaskSortOrder,
+} from "#src/project-storage/task-order.js";
 import { sqliteMigrations } from "@zcode/shared/sqlite-migrations";
 import type { ProjectStorageContract } from "#src/project-storage/contract.js";
 import type { ProjectDataRepositoryContract } from "#src/project-storage/purge/contract.js";
@@ -32,6 +37,8 @@ export type {
   ProjectStorageContract,
 } from "#src/project-storage/contract.js";
 export type { ProjectDataRepositoryContract } from "#src/project-storage/purge/contract.js";
+/** 任务组织顺序写入口：新行落顶部与置顶/移动后重新落位共用同一区域规则。 */
+export { ensureTaskSortOrderAtTop, placeTaskAtRegionTop };
 
 /** 彻底删除项目数据的行操作；与 repository() 同一 Host 范围（规格见 purge/contract.ts）。 */
 export function createProjectDataRepository(
@@ -108,6 +115,8 @@ export const projectStorage: ProjectStorageContract = {
       },
     );
     reconcileLegacy(db, context.hostId);
+    // 组织顺序种子与既有启动对账同点执行；没有迁移、不新增账本，只补 sort_order 列。
+    seedTaskSortOrder(db);
     return result;
   },
   admitTaskIdentity,

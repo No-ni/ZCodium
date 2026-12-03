@@ -299,13 +299,81 @@ Grouped 视图支持 task item 之间的直接拖拽移动，交互参考 dnd-ki
   - task over empty group drop zone
   - group over root task
   - group over group
-- 拖拽结束后通过 `applyGroupedTaskViewOrder` 一次性提交最终 root 顺序和 group membership；取消拖拽或保存失败时回滚到拖拽前 view。
+- 拖拽结束后通过单节点移动命令（`ITaskGroupService.move`，`MoveGroupNode` = 当前节点 + 来源父级 + 目标父级 + 一个锚点）提交；Host 在事务内复检来源与锚点，只重排目标父级的子节点，过期提交被拒绝并刷新。取消拖拽或保存失败时回滚到拖拽前 view。不恢复旧的全量 `applyGroupedTaskViewOrder` 写回。
 - 虚拟列表里的 task 以 workspace identity + task id 的稳定 key 作为 draggable/droppable id，避免滚动窗口重挂载时用 index 导致错位。
 - 拖拽 preview 指列表内当前预览落位的 active task row，不是鼠标浮层；root preview 和 group preview 的行样式统一为不可见占位，不显示边框和背景，仅保留所在容器天然的缩进、group 左侧边线等结构差异。
 - 拖拽 overlay 指跟随鼠标的纯展示浮层，通过 portal 挂到 `document.body`，不渲染在 grouped task 的滚动容器内，避免受滚动条和裁剪上下文影响；overlay 使用 `bg-background`，宽度跟随列表内当前 preview row 的实际宽度并在宽度变化时短过渡，不带 tooltip、右键菜单或 hover 操作态，松手后使用短 drop animation 收进最终落点。
 - Grouped task 拖到会话区 Workbench pane 的四个边缘时，复用 Project task 的分屏落点与 session identity 规则；成功分屏不得提交 grouped 排序预览，task 在 grouped 视图中的原有层级与顺序保持不变。拖动 group header 仍只负责 grouped 内部排序，不允许创建分屏。
 - 拖拽移动时对当前已挂载的可见 task row 做 FLIP 让位动画；task 移入/移出 group 时，group 容器高度变化和后续顶层节点位置变化也参与同一节奏的动画；虚拟列表窗口外未挂载的节点不参与动画，并遵守系统 reduced motion 偏好。
 - 拖拽只改变 Grouped 视图的用户组织顺序，不改变 ZCode session、task realtime stream、desktop continuous 或 web remote replayable 的消息恢复语义。
+
+## 组织类区域手动排序（2026-12-03）
+
+手动排序不再只属于按分组视图。**所有组织类区域**各有一条稳定的手动顺序，唯一写者是 Host 的 `tasks-index.tasks.sort_order`（该列是既有加法列，无需新 migration）。
+
+| 区域 | 判定 | 手动排序 |
+| --- | --- | --- |
+| 项目内任务 | `project_id = <该项目>`，非置顶非归档 | 新增 |
+| 未归类「任务」区 | `project_id IS NULL`，非置顶非归档 | 新增 |
+| 全局置顶区（置顶任务） | `pinned && !archived` | 新增 |
+| 按分组视图 | `task_group_members` / `task_group_view_node_orders` | 已有，保持 |
+| 最近更新 / 时间线 / 按未读 | 时间类视图 | **不参与**，仍按 CLI 时间镜像排 |
+
+一个任务行同一时刻只属于一个组织区域：置顶优先于项目归属，`project_id IS NULL` 即未归类任务区。`sort_order` 升序即区域内展示顺序，其值只在同区域内有意义。
+
+### 排序模型
+
+| 规则 | 行为 |
+| --- | --- |
+| 新任务 | 插入所在区域**第一条**（`min(sort_order) - 1`），把已有任务往下挤；同一 session 重复同步幂等，已有值不再置顶 |
+| 运行中 / 已完成 | **待在原位**，取消「运行中自动置顶」 |
+| 时间更新 | **不重排**，取消「按最近更新自动跳顶」 |
+| 手动拖动 | 拖到同区域另一任务的上/下方 → 插入该位置；**唯一改顺序的方式** |
+| 初始播种 | 区域内尚无任何已排序行时，按现有时间序（`cli_updated_at DESC, task_id`）一次性排好并冻结；之后只剩 NULL 行（如迟到冷种子）按时间序追加到已排序行之后，不越过手动顺序 |
+| 删除任务 | 其余任务顺序保持不动 |
+| 移入别的项目 / 新置顶 | 落**目标区域顶部**（`min - 1`）；取消置顶回落到原项目区域顶部。**只有 `project_id` 真实变化才落顶**：拖到自己所在项目的标题、同项目 `moveTask` 重试都不改顺序 |
+| 取消归档 | 归档行保留旧 `sort_order` 但不参与区域 `min`/播种计算，归档期间新建任务会拿到同值；因此 `archived` 1→0 时在同一写事务内重新落**该区域顶部**，避免重号让并列行随时间更新互换 |
+| 同节点提交 | `task` 与 `anchor` 指向同一行时是**无操作**，不报 `stale-anchor`（UI 已排除自拖，Host 兜住直接 RPC） |
+| 跨 Host 聚合 | 全局置顶区聚合多个 Host 的行，但 `sort_order` 只在 Host 自己的区域内有意义：UI **先按 Host 分区**（沿用既有 hostId 决胜方向），区内再按手动顺序，不让各 Host 独立播种的 `0..n-1` 交错 |
+| 只读 / 旧服务 | legacy 单根项目的组织服务整体只读，行内排序与项目标题拖放同一门控直接禁用；Web 远控同样禁用。跨 Host / 跨区落点不接受行内排序，继续冒泡走 `moveTask` 改归属 |
+
+组织类视图的 UI 排序改为按 `sortOrder` 升序（缺失时回退既有时间序），**不再叠加 running-first 层**；时间类视图的比较器不变。项目本身排序与分组视图已有排序不变，项目不被复用为分组容器。
+
+### 事务合同（沿用分组视图的单节点 + 锚点）
+
+```text
+moveTaskOrder({ task, anchor: { task, side: "before" | "after" } })
+  → service zod 校验 + 解析两个引用，拒绝不存在/已删除/已归档
+  → repo BEGIN IMMEDIATE 事务内：
+      复检移动行与锚点行的区域；区域不同 → task-order.stale-source
+      锚点已不在该区域 → task-order.stale-anchor
+      只 splice 当前节点，只重排该区域（dense 0..n-1）
+  → 沿用既有组织态变更广播，其他设备刷新
+```
+
+不做全量 applyOrder 写回，不写其他区域。两端同时整理同一区域时以 Host 事务内复检为准，过期提交被拒绝并刷新。
+
+- **过期 = 当前成员关系不再满足本命令**：事务内按当前行自身列重新派生来源与锚点的组织区域。来源/锚点不存在、已删除、已归档、不属于本 Host，或来源与锚点已不在同一区域才分别报 `task-order.stale-source` / `task-order.stale-anchor`。命令不携带提交时的旧区域或位置版本，因此“来源和锚点一起换区后，旧命令在新区仍同区”仍会被接受并作用于新区。
+- **同区域移动按提交顺序串行生效**：两条仍同区的移动命令各自以提交时锚点 splice；后提交者看到先提交者结果，只要锚点仍在当前区域就按其当前位置插入，不因调用方列表快照落后而拒绝。这属于可合并的同区意图，不是位置版本冲突。
+- 若产品要求拦截持旧区域意图的提交，需要命令携带预期区域；若要求按位置版本拒绝任何同区并发则是更强的规则。两者都改变现有命令形状/事务语义，属独立产品决策，本轮不扩展。
+
+### 数据边界
+
+- 只写 Host 组织态 `sort_order`，**不碰任何 `cli_*` 时间镜像列**，不破坏排序时间不变量（session-management I6）。
+- 行集合仍由 app 库决定，排序不改变哪些行存在。
+- 身份仍用 `workspaceKey = workspaceIdentity?.trim() || workspacePath`；执行路径仍用 `workspacePath` / `root_path`。
+- 拖拽落点区分：同区域另一任务上/下方 = 区内排序；项目标题 = 跨项目移动；任务区任务拖到项目 = 归入该项目。任务行成为放置目标后必须 `stopPropagation`，不再冒泡成「移动到原项目」的无效提交。
+- UI 落点判定：组织类视图的任务行外层容器是放置目标，落点侧由指针在行上半/下半决定（`before`/`after`）。拖动 payload 复用既有 `application/x-zcode-session`（只带 workspace 与 taskId），**不扩展共分屏拖拽合同**；区域归属从本区域已有行还原，只有 `hostId`、`pinned` 相同且（非置顶时）`projectId` 相同才接受区内排序。跨区域、跨 Host 或来源行不在本区域的落点一律不接受，继续冒泡给项目节点走 `moveTask`。置顶区跨 Host 聚合显示，但排序仍按 Host 分区，跨 Host 拖动不提交。
+- 手机远控（`isWebRemoteControl`）不注册行放置手势，只读取 Host 顺序；时间类视图的行不是放置目标。
+- 提交失败（含 `task-order.stale-*` 过期拒绝）也必须刷新回 Host 事实，再提示原因；UI 不保留本地预览顺序。错误提示沿用项目侧栏既有 `toast(String(cause))` 口径（与 `ProjectSidebarNode` 的移动失败一致），不另立第二套文案。
+
+### 已知限制（2026-12-03 复核登记，未取得真机证据）
+
+- **分屏组内会话不可拖**：任务行的 `draggable` 复用既有「拖到工作台」门控（`!isSessionInWorkbenchGroup`），已进入工作台分屏组的会话行完全不可拖，因此也无法手动排序，只能先移出分屏组。这是既有门控，不是本次新增；是否为排序单独放开拖动属独立产品决策，未擅自改动共分屏拖拽语义。
+- **冷开旧 workspace 的历史任务落顶**：`ensureTaskSortOrderAtTop` 在行首次入库时按 `min - 1` 落顶，不区分「真正新建」与「历史任务首次被索引」。打开一个从未进入 tasks-index 的旧 workspace 时，一批历史任务会按到达顺序插到该区域顶部，而不是按时间序追加到已有手动顺序之后。启动播种的「NULL 行按时间序追加」只覆盖播种时仍为 NULL 的行，覆盖不到这条路径。如何区分新任务与迟到历史任务需要产品决定，本轮不改行为，仅登记。该决定与上节「预期区域/位置版本」分别评估，不合并为同一协议扩展。
+- **未升级的远端 Host**：客户端服务是动态 RPC 代理，没有能力位探测。连接不支持 `moveTaskOrder` 的旧 Host 时行仍显示落点，提交后失败 → 刷新 + 提示，顺序不变（失败安全），但不符合「旧服务静默回退时间序」的直觉。是否加能力位或首次失败后禁用该 Host 行排序属独立决策。
+
+验收见 [ZC4-ORDER-01](../specs/zcodium/acceptance.md#zc4-order-01-任务手动排序)。
 
 ## Fork 与新任务置顶
 

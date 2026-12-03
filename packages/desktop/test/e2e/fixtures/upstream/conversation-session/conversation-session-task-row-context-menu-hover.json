@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-task-row-context-menu-hover",
+  "spec": "./test/e2e/conversation-session/task-management/conversation-session-task-row-context-menu-hover.test.ts",
+  "fixtures": [
+    {
+      "id": "tsl44-project-title",
+      "description": "E2E_TSL44_PROJECT_ROW_MENU_SEED 首发触发的 case-local 标题生成响应。",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "E2E_TSL44_PROJECT_ROW_MENU_SEED 首发会触发默认 title sidecar；固定 case-local 标题响应，避免 default replay 回退 legacy provider-basic，并用该首发 marker 隔离跨 case 匹配。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_TSL44_PROJECT_ROW_MENU_SEED"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": { "content-type": "application/json; charset=utf-8" },
+        "body": "{\"id\":\"tsl44-project-title\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"TSL44 Project Row Menu\\\"}\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":64,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":8,\"service_tier\":\"standard\"}}"
+      }
+    },
+    {
+      "id": "tsl44-project-seed",
+      "description": "TSL44 项目视图：首轮固定回复，建立可右键与悬停的 task。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "右键 × 悬停交叉只需一个已存在 task；首轮回复文案固定，不依赖真实模型输出。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_TSL44_PROJECT_ROW_MENU_SEED"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "tsl44-project-seed",
+          "inputTokens": 80,
+          "outputTokens": 8,
+          "text": "TSL44_PROJECT_ROW_MENU_OK"
+        }
+      }
+    },
+    {
+      "id": "tsl44-grouped-title",
+      "description": "E2E_TSL44_GROUPED_ROW_MENU_SEED 首发触发的 case-local 标题生成响应。",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "E2E_TSL44_GROUPED_ROW_MENU_SEED 首发会触发默认 title sidecar；固定 case-local 标题响应，避免 default replay 回退 legacy provider-basic，并用该首发 marker 隔离跨 case 匹配。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_TSL44_GROUPED_ROW_MENU_SEED"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": { "content-type": "application/json; charset=utf-8" },
+        "body": "{\"id\":\"tsl44-grouped-title\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"TSL44 Grouped Row Menu\\\"}\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":64,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":8,\"service_tier\":\"standard\"}}"
+      }
+    },
+    {
+      "id": "tsl44-grouped-seed",
+      "description": "TSL44 分组视图：首轮固定回复，建立可右键与悬停的 task。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "右键 × 悬停交叉只需一个已存在 task；首轮回复文案固定，不依赖真实模型输出。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_TSL44_GROUPED_ROW_MENU_SEED"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "tsl44-grouped-seed",
+          "inputTokens": 80,
+          "outputTokens": 8,
+          "text": "TSL44_GROUPED_ROW_MENU_OK"
+        }
+      }
+    }
+  ]
+}

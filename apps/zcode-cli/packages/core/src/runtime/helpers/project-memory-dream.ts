@@ -158,7 +158,6 @@ async function executeProjectMemoryDream(
           }
           return runTools(toolCalls, options);
         },
-        imagePolicyRuntime: runtime,
         maxTurns: DREAM_MAX_TURNS,
         registry: runtime.registry,
         renderRequest: (entries) => renderProjectMemoryAgentRequest(context, entries),

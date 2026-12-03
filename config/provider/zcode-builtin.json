@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 44,
+  "revision": 45,
   "config": {
     "providerConfigRules": {
       "templateRules": [
@@ -640,21 +640,6 @@
               "type": "openai-responses",
               "baseUrl": "https://api.openai.com/v1"
             },
-            "builtinModelIds": [
-              "gpt-6-astra",
-              "gpt-5.6-terra",
-              "gpt-6.1-sol",
-              "gpt-6.1-terra",
-              "gpt-6-luna",
-              "gpt-5.6-sol",
-              "gpt-5.6-luna",
-              "gpt-5.6",
-              "gpt-5.4",
-              "gpt-5.4-pro",
-              "gpt-5.4-mini",
-              "gpt-5.4-nano",
-              "gpt-5.3-codex"
-            ],
             "logo": {
               "type": "builtin",
               "key": "openai"
@@ -1756,6 +1741,25 @@
             "optionSpecs": {
               "maxOutputTokens": {
                 "max": 4096
+              }
+            }
+          }
+        },
+        {
+          "modelMatch": ".*gpt-(?!.*(?:image|audio|realtime|tts|transcribe|oss))(?:4o|4\\.1|[5-9]|\\d{2,})(?:[.\\-:/\\[].*)?",
+          "config": {
+            "properties": {
+              "inputFormat": {
+                "supportsText": true,
+                "supportsImage": true,
+                "supportsVideo": false,
+                "supportsAudio": false,
+                "supportsPdf": false
+              }
+            },
+            "optionSpecs": {
+              "reasoningLevel": {
+                "values": ["low", "medium", "high", "xhigh", "max"]
               }
             }
           }
@@ -3549,6 +3553,17 @@
             "optionSpecs": {
               "reasoningLevel": {
                 "map": "{\n  \"reasoning\": {\n    \"effort\": reasoningLevel\n  }\n}"
+              }
+            }
+          }
+        },
+        {
+          "modelMatch": ".*gpt-(?!.*(?:image|audio|realtime|tts|transcribe|oss))(?:4o|4\\.1|[5-9]|\\d{2,})(?:[.\\-:/\\[].*)?",
+          "apiTypeMatch": "openai-chat-completions",
+          "config": {
+            "optionSpecs": {
+              "reasoningLevel": {
+                "map": "{\"reasoning_effort\": reasoningLevel}"
               }
             }
           }

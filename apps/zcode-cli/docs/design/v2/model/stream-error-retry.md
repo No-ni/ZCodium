@@ -8,23 +8,54 @@ app-server 模式默认开启模型流式输出。Vercel AI SDK 的 `streamText(
 
 ## 契约
 
-- 对普通主请求（`preserveProviderStreamBoundaries` 未开启），如果一次模型 attempt
-  正常结束但同时满足：`finishReason` 非 `stop`/`tool-calls`、text 为 0、reasoning
-  为 0、tool call 为 0、usage 为 0，则 adapter 将其识别为 generic empty
-  completion，并自动重试 **最多 1 次**。该重试复用统一退避和状态事件，但不占用
+### 空响应判定（Core 与请求层）
+
+「模型这次是否白跑」依据的是**产出事实**，不是计费事实。输入计费只证明请求被服务端受理，不证明生成了答案；服务端正常受理、正常返回、照实计费但没给正文，是真实网关更常见的假空形态。
+
+Core 主对话满足**任一**规则即判空响应失败：
+
+| 规则 | 条件 |
+| --- | --- |
+| A（既有，逐字保留） | 无正文 + 无工具调用 + 终止原因不是「正常结束」也不是「工具调用」（黑名单）+ **计费为零** |
+| B（新增） | 无正文 + 无工具调用 + 归一化终止原因 ∈ {`other`, `unknown`, `error`}（白名单）+ **不看计费** |
+
+- 规则 B **不要求原始终止原因为空**。能走到空响应判定的响应，其原始标记已被前置分类排除了所有有明确语义的情况（输出上限、超窗、安全拦截）；剩下的原始标记要么是空，要么是未被识别的标记，后者更应判失败。
+- 规则 B **不看思考**。与内容安全拦截判定同口径：没有正文答案即视为失败。只有思考、无正文、异常终止同样判失败。
+- **终止原因缺失不纳入规则 B**：该情况属于连接提前结束，已有独立 EOF 检测与恢复，且规则 A 本就覆盖它。
+- 分类优先级不变：上下文超窗 + 无有效产出 → 自动压缩后重试；内容安全拦截 → 专门提示不重试；输出长度用尽 → 自动续写最多 3 次（**空内容同样走续写，不判空响应失败**）；最后才是空响应判定。判定输出长度用尽同时看归一化终止原因与服务端原始标记，因此非标准网关把输出上限归一化成 `other`、原始标记仍是输出上限时依然正确走续写。
+- Core 与请求层共用同一份 CLI 共享纯函数判定「异常终止白名单」和「输出上限原始标记」（`max_tokens` / `max_output_tokens`），统一做 `trim` + 大小写归一化，不做任意错误文本的模糊匹配。Core 的输出上限续写继续保留 `model_context_window_exceeded` 的既有成功截断优先级；Provider 原始标记仍按原值进入诊断、状态事件和 metadata，不因分类归一化被改写。
+- 命中空响应且能识别具体业务错误（额度/鉴权/套餐/安全校验）时显示该业务错误，优先于泛化文案。
+- 恢复档位沿用既有机制，不新增预算：**完全空**（无正文、无思考、无工具调用）走请求层重发 1 次，物理请求上限 2；**思考-only**（有思考、无正文、无工具调用）已越过可重放边界，不重发，走 Core 流恢复最多 10 次，物理请求上限 11。恢复耗尽或不可恢复时显示「模型未返回任何内容。」并提供重试入口，任务记**失败**、归因 provider 侧空响应，不再计为成功。
+- **正常结束 + 空内容**本次不纳入，仍是已知边界（模型正常结束但没给内容有合法语义）。
+
+### 请求层重发
+
+- 对普通主请求（`preserveProviderStreamBoundaries` 未开启），空响应重发判定与 Core 同口径，**规则 A/B 并存**，
+  且都要求 text 为 0、reasoning 为 0、tool call 为 0、`finishReason` 存在（缺失 finish 仍走既有 EOF 检测）：
+  - **规则 A（既有，逐字保留）**：`finishReason` 非 `stop`/`tool-calls`/`tool_calls`（黑名单）+ **usage 为零**。
+  - **规则 B（新增）**：归一化 `finishReason` ∈ {`other`, `unknown`, `error`}（**白名单**），**不看 usage**。
+  命中任一规则即识别为 generic empty completion，并自动重试 **最多 1 次**。输入计费非零不再放行规则 B 的异常终止。
+  该重试复用统一退避和状态事件，但不占用
   core stream recovery budget；如果 adapter 的 `maxAttempts` 已禁止下一次物理请求，
   则不重试。
+- 规则 B 的白名单**只服务于空响应重发**。「空流业务错误扫描」的门禁（`isSuspiciousStreamDiagnostics`）与诊断日志仍用原
+  `isSuspiciousModelCompletion` 口径（黑名单 + 零计费），不随本次放宽，避免把超出范围的行为变化带进来。
+- 当前 `refusal` 只在请求层排除空响应重发；Core 的内容过滤分类尚未包含 `refusal`，当归一化终止原因是 `other` 时会落入普通空响应失败提示，`usage` 仍按既有失败/完成事件路径记账。是否把拒绝改为专门安全提示、以及是否把被重发丢弃的计费响应并入报表口径，均留待单独产品决策，本次不改。
+- 规则 B 的白名单只认 `other`/`unknown`/`error`，归一化为 `length`（含 `max_tokens`/`max_output_tokens` 的归一化结果）的响应不进规则 B，
+  因此**非零计费**的空内容输出长度用尽不会多发一次物理请求，续写的真实请求数与既有验收断言不变；**零计费**的同类响应仍按规则 A 保持既有的那一次重发。
+  输出上限判定与 Core 同口径，**同时看归一化终止原因与服务端原始标记**：非标准网关把输出上限归一化成 `other`/`unknown`、
+  原始标记仍是 `max_tokens`/`max_output_tokens` 时，规则 B 同样排除，非零计费不多发物理请求；零计费仍先命中规则 A，保持现有验收锁定的那一次重发。
+  两种情况 Core 都按原始标记走续写。原始标记既不是输出上限也不是超窗/拒绝/内容过滤的未识别值，才按规则 B 判失败。
+  `stop`、`tool-calls`、`tool_calls` 与缺失 finish 不在任一规则内。
 - 新增例外只覆盖上下文超限、拒绝和内容过滤：`finishReason` 或 `rawFinishReason` 命中
   `context_exceeded`、`context_length_exceeded`、`context_window_exceeded`、
   `model_context_exceeded`、`model_context_window_exceeded`、`prompt_too_long`，
   或 `refusal`、`content-filter`、`content_filter` 时，
-  即使 text/reasoning/tool/usage 全为零，也不得叠加 generic empty completion retry。
+  即使 text/reasoning/tool 全为零（无论计费），也不得叠加 generic empty completion retry。
   判据只做 trim 和大小写归一化，不靠任意错误文本的模糊匹配扩展范围。
   非流式请求读取 SDK 顶层 `rawFinishReason`，兼容已有 `providerMetadata.rawFinishReason`；
   流式 finish 同样支持这两种来源；用于空响应判定，不修改原有 metadata 透传及业务错误识别。
-  原有 `stop`、`tool-calls`、`tool_calls` 的空响应处理保持不变。
-  普通 `length`、`max_tokens`、`max_output_tokens` 及 `other`/`unknown`
-  保持此前判定。缺少 finish 的 EOF 检测与恢复不变。
+  缺少 finish 的 EOF 检测与恢复不变。
 - 明确上下文超限且没有正文、有效 reasoning（包括 opaque metadata）或完整工具调用时，
   Adapter 在成功 finish/completed 前转换成已有 `ModelContextExceeded`，发布一次
   `model_request_failed`，由 Core 原有 catch 决定 Reactive Compact 和重试，不追加 Continue。
@@ -153,15 +184,24 @@ core recovery 的可观测性要求：
 - 纯签名或空正文 delta 后，仅出现尚未完成的 `tool_input_start` / `tool_input_delta`，随后发生 SSE 503 error chunk、连接重置或 idle timeout 时，应走 adapter retry，且不向 core 泄漏失败 attempt 的签名、空 delta 和工具输入。AI SDK 将提前 EOF 归一为空 completion 时，继续验证既有一次 empty completion retry；本次不扩展 EOF 检测或其预算。
 - 成功 attempt 的签名必须完整保留并在完整工具调用前按原序释放；非空正文/思考、完整 `tool_call`、compact provider boundary 仍停止 adapter 重放。取消、非可重试错误和预算耗尽均不增加请求。
 - stream `error` chunk 为 429 时，首个已提交输出前应重试并发布 `model_retry_scheduled`。
-- 普通流式 SSE 以 `finishReason=other`、零 text/reasoning/tool/usage 结束时，应只
+- 普通流式 SSE 以 `finishReason=other`、零 text/reasoning/tool 结束时，无论 usage 为零还是非零，都应只
   发布一次 `model_retry_scheduled`，不向 core 泄漏第一次 attempt 的事件；第二次
   成功时最终只看到第二次的有效输出，第二次仍为空时仍生成 `empty_model_response`。
-- 非流式 `generateText` 返回同样的 zero-output empty completion 时，应只重试一次；
+- 非流式 `generateText` 返回同样的 zero-output empty completion（含非零输入计费）时，应只重试一次；
   第二次成功返回有效结果，或第二次仍为空并把既有空响应错误交给 core。
+- Core 主对话判定需分别锁定规则 A 与规则 B：零计费 + 非正常/非工具终止仍判失败（规则 A 逐字不变）；
+  非零计费 + 归一化 `other`/`unknown`/`error` + 无正文 + 无工具调用同样判失败（规则 B），
+  原始标记为空或为未识别值都不放行；只有思考、无正文、异常终止且非零计费判失败后走流恢复，
+  思考尾段按已丢弃收口、不拼接进下一次请求。正常结束 + 空内容、有正文、有工具调用、思考+正文均不变。
+- 空内容的 output-limit：归一化 `length` 时不进规则 B（非零计费不多发物理请求），零计费时保持规则 A 的既有那一次重发；
+  归一化 `other`/`unknown` + raw `max_tokens`/`max_output_tokens` 同样不进规则 B（非零计费不多发），零计费保持既有重发次数断言。
+  两种情况 Core 都走续写，物理请求数断言与既有续写验收一致；「空流业务错误扫描」门禁口径不随重发判定放宽。
+  两层同时对异常终止和原始输出上限标记的大小写/空格变体做同组断言（如 `" OTHER "`、`"Error"`、`" MAX_OUTPUT_TOKENS "`）；
+  billed 首次空、第二次有正文时，只释放第二次的正文与 finish，第一次 attempt 的 `start`/`finish` 不向 core 泄漏。
 - 流式和非流式的零输出 `rawFinishReason=model_context_window_exceeded` 不产生
   adapter retry，转为一次超窗失败，保留已报告 usage；normalized finish 为 `length`
   或 `other` 时均成立。上下文超限同义标记同样处理；有有效输出时无论 finish 是否可续写均原样返回。
-  拒绝、内容过滤、普通输出限制与未知标记保持原行为。
+  拒绝、内容过滤与普通输出限制保持原行为；未被识别的原始标记在归一化为异常终止时按规则 B 判失败。
 - 桌面 I73 从无账号态通过 Personal Provider UI 建立回放前置，不播种无关的假 OAuth 凭据，
   避免登录过期弹窗遮挡被测交互。Provider 只初始化一次，每个场景通过 UI 新建任务并选择模型，
   不要求与重试语义无关的思考档位。同时验证明确上下文限制的空 SSE：先准备可压缩历史，

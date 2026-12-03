@@ -8,4 +8,13 @@ export const ProjectTaskListContext = createContext<{
   mobileActiveTaskKey?: string | null;
   onOpenTaskFiles?: (task: ProjectTask, remoteSessionId?: string) => Promise<void>;
   onPin?: (task: ProjectTask, pinned: boolean, commit: () => Promise<unknown>) => Promise<void>;
+  /**
+   * 组织类区域（项目内/未归类任务区/置顶区）的手动排序提交。
+   * 区域归属由行列表判定，Host 在写事务内复检；过期提交被拒绝后仍要刷新回 Host 事实。
+   */
+  onReorderTask?: (input: {
+    task: ProjectTask;
+    anchor: ProjectTask;
+    side: "before" | "after";
+  }) => Promise<void>;
 }>({});

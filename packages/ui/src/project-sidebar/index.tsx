@@ -10,6 +10,7 @@ import { TID_SIDEBAR } from "@zcode/shared/test-ids";
 import { remoteHostIdFromWorkspaceIdentity } from "@/project-sidebar/contract.js";
 import type {
   ProjectSidebarProps,
+  ProjectTask,
   VirtualProject,
   Locale,
   Theme,
@@ -131,6 +132,30 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
     mobileView?.activeWorkspaceKey && mobileView.activeTaskId
       ? `${mobileView.activeWorkspaceKey}:${mobileView.activeTaskId}`
       : null;
+  // 手动排序只提交单节点 + 锚点，区域归属由行列表判定、Host 在写事务内复检。
+  const reorderTask = useCallback(
+    async (input: { task: ProjectTask; anchor: ProjectTask; side: "before" | "after" }) => {
+      if (!service) return;
+      const ref = (task: ProjectTask) => ({
+        workspacePath: task.workspacePath,
+        ...(task.workspaceIdentity?.trim() ? { workspaceIdentity: task.workspaceIdentity } : {}),
+        taskId: task.taskId,
+      });
+      try {
+        await service.moveTaskOrder({
+          task: ref(input.task),
+          anchor: { task: ref(input.anchor), side: input.side },
+          hostId: input.anchor.hostId,
+        });
+      } catch (cause) {
+        // 过期提交（另一端已整理同一区域）也要回到 Host 事实，再把拒绝原因交给调用方提示。
+        await refresh();
+        throw cause;
+      }
+      await refresh();
+    },
+    [service, refresh],
+  );
   const taskPresentation = useMemo(
     () => ({
       isWebRemoteControl: props.isWebRemoteControl,
@@ -138,6 +163,10 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
       mobileActiveTaskKey,
       onPin: pin,
       onOpenTaskFiles: openTaskFiles,
+      // 修复原因：legacy 单根项目的组织服务整体只读（moveTaskOrder 直接抛 project.legacy-read-only），
+      // 项目标题拖放本来就有 editable 门控，任务行却没有，区内每次拖动都必然失败并弹错误 + 整树刷新。
+      // 在唯一注入点关掉行排序，与标题拖放同一门控，避免同一区域两套行为。
+      onReorderTask: tree.legacySingleRoot ? undefined : reorderTask,
     }),
     [
       props.isWebRemoteControl,
@@ -146,6 +175,8 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
       mobileActiveTaskKey,
       pin,
       openTaskFiles,
+      reorderTask,
+      tree.legacySingleRoot,
     ],
   );
   const msg = (id: string) => intl.formatMessage({ id: `project.${id}` });

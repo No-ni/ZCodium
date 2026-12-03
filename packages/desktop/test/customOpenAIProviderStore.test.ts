@@ -55,7 +55,7 @@ describe("custom OpenAI Provider E2E seed", () => {
       }),
     ).toEqual({ ok: true });
     expect(personalConfig).toMatchObject({
-      schemaVersion: 1,
+      schemaVersion: 2,
       config: {
         providerConfigRules: {
           providerRules: [

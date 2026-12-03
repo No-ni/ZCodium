@@ -112,7 +112,7 @@ CLI 侧已有一份多工作区草案 `apps/zcode-cli/docs/design/v2/multi-works
 | A2  | 真实目录是否作为可见节点  | 不作为节点，只是项目的 root 属性                                                                                                                                                                                |
 | A3  | 公共管理移除              | 移除 Group/Project 视图切换器、group 管理菜单与新建 group 入口、集中管理页；图 7 工具栏整体移除，排序（按时间 / 按项目）放入「项目」标题右键菜单；时间线保留实现但隐藏入口，归档入口与展开/折叠全部图标不再保留 |
 | A4  | 视图模式                  | 只保留项目树 + 时间线                                                                                                                                                                                           |
-| A5  | 「任务」区                | 未归类 session 的分类：`project_id IS NULL`，不限制绑定目录；session 一定有 workspace，全局新建任务默认创建 `~/.zcode/workspace/<唯一目录>` 作为 cwd；项目里的 session 只能拖到另一个项目，不能拖到项目外       |
+| A5  | 「任务」区                | 未归类 session 的分类：`project_id IS NULL`，不限制绑定目录；session 一定有 workspace，全局新建任务默认创建 `~/.zcode/workspace/<唯一目录>` 作为 cwd；项目里的 session 可以拖到另一个项目，也可以拖到项目外；**2026-12-03 起还支持区内手动排序**（拖到同区另一条任务的上/下方），见 [组织类区域手动排序](../../ui/task-grouped-view.md#组织类区域手动排序2026-12-03)       |
 | A6  | 同一真实目录属于多个项目  | 允许                                                                                                                                                                                                            |
 | A7  | 0 root 项目新建 session   | 自动创建 `~/.zcode/workspace/<时间戳>`，并把它加为该项目的 root 且设为主要目录                                                                                                                                  |
 | A8  | session 绑定目录（cwd）   | 创建后永远不变                                                                                                                                                                                                  |
@@ -146,7 +146,7 @@ CLI 侧已有一份多工作区草案 `apps/zcode-cli/docs/design/v2/multi-works
 | #   | 问题                      | 裁决                                                                                                                                                                             |
 | --- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | D1  | 置顶                      | 保留全局置顶 session 区；项目也可置顶，置顶到全局置顶区并排在 session 之下；远程 session 也可置顶                                                                                |
-| D2  | 拖拽                      | session 跨项目、从「任务」区拖入项目、项目排序；不做项目内手动排序与多选拖拽；目标项目不含该 session 的真实工作区时弹窗确认加入                                                  |
+| D2  | 拖拽                      | session 跨项目、从「任务」区拖入项目、项目排序；**2026-12-03 裁决更新：项目内、未归类任务区与全局置顶区都做单节点手动排序**（原「不做项目内手动排序」作废），仍不做多选拖拽；目标项目不含该 session 的真实工作区时弹窗确认加入。排序模型与事务合同见 [组织类区域手动排序](../../ui/task-grouped-view.md#组织类区域手动排序2026-12-03)                                                  |
 | D3  | 新建任务入口              | 项目行在该项目主要目录建草稿；Cmd/Ctrl+N 与左上角新建继承当前会话或草稿的项目，无项目才在自动创建的 `~/.zcode/workspace/<唯一目录>` 建未归类草稿；任务分区新建显式创建未归类草稿 |
 | D4  | 项目右键菜单              | 编辑项目、置顶、删除项目；可编辑的远程项目与本地项目一致，不显示「从本机移除」「添加远程项目」；「从本机移除」只在不可编辑（离线 / error、legacy 单 root）时显示（2026-10-16）   |
 | D5  | Web / 手机远控侧栏        | 都显示项目层级                                                                                                                                                                   |
@@ -583,7 +583,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_host_name ON projects(host_id, na
 ALTER TABLE tasks ADD COLUMN host_id TEXT;            -- 由 workspace_key 推导，NULL=旧版本写入
 ALTER TABLE tasks ADD COLUMN root_path TEXT;          -- = workspace_path
 ALTER TABLE tasks ADD COLUMN project_id TEXT;         -- 可空；软删除项目仍保留
-ALTER TABLE tasks ADD COLUMN sort_order INTEGER;      -- 预留（本次不做手动排序）
+ALTER TABLE tasks ADD COLUMN sort_order INTEGER;      -- 组织类区域手动排序（2026-12-03 启用；列本身是当时的预留加法列，无需新 migration）
 ALTER TABLE tasks ADD COLUMN cli_title TEXT;          -- 镜像列；旧列 title/title_overridden/updated_at/task_status 继续按旧语义写
 ALTER TABLE tasks ADD COLUMN handoff_pending INTEGER NOT NULL DEFAULT 0;  -- 位标志：1=删除意图待交接 2=手动标题待交接 4=CLI 无此 session(orphan) 8=空归属归位已判定
 ALTER TABLE tasks ADD COLUMN cli_title_source TEXT;
@@ -939,7 +939,7 @@ Schema 自动门禁补充：现有表的 CHECK、表/列级自动 UNIQUE 与索�
 
 删除已无读取者的 Renderer remotePinnedTaskStore / remoteTimelineTaskStore。连接完成只提交 attachment、目录身份与草稿；不再为这两份旧缓存读取远端任务列表。Header 的组织命令仍走原 Host task service，当前 Header/全局搜索需要的 query projection 保留，但不重复写无人读取的远端列表镜像。项目侧栏由其既有 ProjectService 查询/变更事件刷新，owner/lease 与 continuous/replayable 边界不变。
 
-D2 原生拖拽：task 行同时服务 workbench 复制和项目归属移动，drag source 的 effectAllowed 必须允许 copyMove；workbench 继续选择 copy，项目选择 move。只在 drop 后发送 Host moveTask，缺 root 的确认取消不改变任何持久状态。不能只用构造 DataTransfer 的组件测试代替浏览器原生事件验收。
+D2 原生拖拽：task 行同时服务 workbench 复制、项目归属移动和区内手动排序，drag source 的 effectAllowed 必须允许 copyMove；workbench 继续选择 copy，项目选择 move。只在 drop 后发送 Host 命令：落到项目标题发 `moveTask`（缺 root 的确认取消不改变任何持久状态），落到同区域另一条任务的上/下方发 `moveTaskOrder` 并由行容器 `stopPropagation`，不再冒泡成「移动到原项目」的无效提交（2026-12-03）。不能只用构造 DataTransfer 的组件测试代替浏览器原生事件验收。
 
 2026-10-16 远程项目菜单收口：可编辑（在线且非 legacy 单 root）的远程项目菜单与本地项目一致，不再显示「从本机移除」和「添加远程项目」；远程同步与连接动作不变。「从本机移除」只作为不可编辑时的唯一管理动作保留（G5）。只隐藏菜单项，`removeEntry`、RemoteProjectPicker 与 `addEntry` 的逻辑保留；添加远程项目仍走新建项目、设备连接后的选择器等其他入口。
 
@@ -1121,7 +1121,7 @@ pointer / focus → 一个可撤销的打开任务 → 当前详情
 本节覆盖实施期间简化的排序和展示规则。老 Group 及其颜色、手动成员排序、吸顶标题不恢复；点击项目仅折叠/展开，不进入目录草稿。此前明确隐藏的时间线、归档和独立连接入口不恢复。其余沿用旧产品体验：
 
 - 项目和未归类列表默认 5 条，每次增加 5 条；置顶区保留“已置顶”标题，默认 20 条，可显示全部与显示更少。分页不随等价快照刷新重置。
-- 项目和置顶任务的 running/prewarming 优先，运行层按 CLI 创建时间降序、taskId 降序；普通层按创建/更新时间偏好排序，另一时间为第二关键字，taskId 降序。复用原比较器，禁止将 Host 组织修改时间或 Date.now 写入排序；CLI 事实来源与 UI 排序策略是两个边界。
+- **2026-12-03 裁决更新**：组织类区域（项目内、未归类任务区、全局置顶区）的任务改按 Host `tasks.sort_order` 升序，缺失时回退既有时间序，**不再叠加 running/prewarming 优先层**；新任务插区域顶部，运行/完成/时间更新都不重排，只有手动拖动改顺序。排序模型、区域判定与事务合同见 [组织类区域手动排序](../../ui/task-grouped-view.md#组织类区域手动排序2026-12-03)。时间类视图（最近更新/时间线/按未读）仍按 CLI 时间镜像：运行态不改变顺序，按创建/更新时间偏好排序，另一时间为第二关键字，taskId 降序。禁止将 Host 组织修改时间或 `Date.now()` 写入任何排序依据；`sort_order` 是组织态序号不是时间，CLI 事实来源与 UI 排序策略仍是两个边界。
 - 创建/更新时间选择放项目标题右键，和项目容器排序明确区分；旧任务时间偏好继续读取。项目容器排序模式和 Host+projectId 折叠偏好在浏览器持久化；本地单 root 历史项目初始可读原 workspace 折叠偏好，显式新偏好优先，不读取旧 Group 状态。
 - 当前任务高亮必须同时匹配 Shell 当前 workspaceKey 与该 workspace 的 activeTaskId。桌面复用现有远控状态订阅，按完整 workspaceKey+taskId 显示手机访问标记，不改变 desktop continuous / mobile replayable 链路。
 - 收起项目且存在未归档的未读成员时，在项目名右侧显示原大小的蓝点；包括仍属于该项目的置顶任务，排除其它 Host 的同项目 ID。展开后由任务行显示未读；点击展开不清除未读。未读从 Host readTree 派生，不新增计数表或同步状态；离线没有任务事实时不伪造未读。
@@ -1263,11 +1263,11 @@ Host 首轮/定时扫描 → SettingService.get → 锁内重读旧配置
 
 - 导航区（新建任务、自动化、插件市场）与列表区分开，两区之间使用 1px border-border/50 分隔线，横线延伸覆盖侧栏右侧 4px 调宽区域，装饰不接收指针事件，不改变拖拽尺寸及交互；切换文件视图时横线随任务列表隐藏；列表头部距分隔线 12px，头部下方到列表滚动区间距 8px。列表区有独立固定头部，头部不属于导航组件，也不进入列表滚动及渐隐容器；项目/任务分区在头部下方独立滚动。头部展示标题与搜索、筛选图标行：左侧总标题显示「任务列表」（分区标题保持不变），右侧依次 Search、ListFilter。两个图标按钮均为 icon-sm（24px），图标 14px，按钮间距 4px；总标题使用 text-ui-lg（默认 16px）和次级文字色 text-foreground-subtle，分区标题保持 text-ui-base（默认 14px）和 text-foreground-subtlest。搜索入口为带国际化 aria-label 和快捷键 tooltip 的按钮（提示标题与 shortcut 参数分开传入，快捷键复用 ControlShortcutBadge，不拼接分隔符），点击仍调用原 Shell 全局搜索，不显示输入框或常驻快捷键文字，不新增搜索状态或快捷键监听。明暗主题、桌面和手机沿用同一布局。
 - 筛选菜单仅「按项目 / 最近更新」两项，左侧分别显示 Folder / Clock 图标，右侧勾选当前视图；移除项目分区右键中的两组排序选项，其余项目/任务操作保留。
-- 按项目：保留置顶、项目、任务分区，不显示 Host 分组；项目按当前控制端复合身份偏好手动排序；任务 running/prewarming 优先，运行层创建时间倒序及 taskId 决胜，普通层更新时间倒序。项目/未归类 5/+5，置顶 20/全部/更少。
+- 按项目：保留置顶、项目、任务分区，不显示 Host 分组；项目按当前控制端复合身份偏好手动排序；**任务按 Host `sort_order` 升序（2026-12-03 起，取消 running/prewarming 优先与更新时间跳顶）**，缺序回退既有时间序，见 [组织类区域手动排序](../../ui/task-grouped-view.md#组织类区域手动排序2026-12-03)。项目/未归类 5/+5，置顶 20/全部/更少。
 - 最近更新：从同一 ProjectTree 中取所有未归档任务，包括置顶、未归类和树中已删除项目的历史；不显示项目或 Host 分组，恢复今天、昨天、2/3 天前、本周、上周、本月、上月、更早的日期标题，无独立置顶区，每行只出现一次。严格 updatedAt 倒序，再 createdAt、taskId 倒序，以完整 Host/workspaceKey/taskId 稳定决胜；运行态不改变顺序。首屏 20，每次 +20，刷新数据不重置数量；重新进入视图从首屏开始。
 - 最近更新复用现有 timeline 双行任务样式：首行状态与标题，第二行左侧为任务绑定工作目录的末级名称（不是虚拟项目名），右侧为相对更新时间及原有元信息。无状态任务不显示圆点，保留图标槽以对齐标题；未读/错误/运行/置顶/手机激活状态沿用共享行规则。按项目仍用紧凑单行。
 - 日期标题只在已排序并分页的相邻日期段首项前显示，不占分页名额、不重复创建任务分组，也不改变完整任务 key。日期按客户端本地日历和语言计算（en-US 周日开周，zh-CN 周一开周），跨日以日历日期判定，避免夏令时误差；刷新投影/重新渲染时重新派生。追加分页不重复同段标题，时间变化可跨段重排，操作中的行仍由完整任务身份保持。
-- 选择器和渲染层显式接收展示模式，避免渲染层重新套用运行优先。排序时间只来自 CLI 镜像，不从 Host 组织修改时间或 Date.now 派生；pin 不影响时间顺序，archive 成功后退出两种视图。
+- 选择器和渲染层显式接收展示模式，避免渲染层重新套用运行优先。**时间类视图**的排序时间只来自 CLI 镜像，不从 Host 组织修改时间或 Date.now 派生；组织类视图读 Host `sort_order`（组织态序号，不是时间）。pin 不影响时间顺序，archive 成功后退出两种视图。
 - 唯一偏好 owner 为 ProjectDirectoryProvider 中的 useProjectSidebarPreferences。既有 zcode-project-sidebar-preferences 新增 view=projects|timeline，默认/非法值回落 projects；继续保存 expanded。旧 sort 和 zcode-sidebar-task-preferences.sortBy 不再读取，旧折叠保留，Host position 仅作首次种子，项目显示顺序改存控制端 order=[hostId,projectId]。localStorage 不可用时当前窗口仍可切换，桌面/手机各自保存偏好。
 - 视图切换不改任务归属、当前任务与项目折叠；composer 项目选择器继续共用目录并按手动项目顺序显示，不响应侧栏视图切换。无 Host/CLI/RPC/SQLite 变更。
 - 本地/远端任务来源沿用原项目树可见范围，不为列表建立新连接或任务缓存；身份仍是 Host + (workspaceIdentity.trim() || workspacePath) + taskId。桌面 desktop-continuous 和手机 web-remote-replayable 保持原 shared-host 导航与传输边界。

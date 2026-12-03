@@ -161,6 +161,7 @@ export function createLegacySingleRootProjectService(
     deleteProject: readOnly,
     restoreProject: readOnly,
     moveTask: readOnly,
+    moveTaskOrder: readOnly,
     reorderProjects: readOnly,
     measureProjectData: readOnly,
     deleteProjectData: readOnly,

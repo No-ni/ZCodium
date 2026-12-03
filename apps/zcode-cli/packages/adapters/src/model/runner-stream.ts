@@ -643,61 +643,64 @@ export async function* runStreamText(input: {
               }),
             );
           }
+        }
 
-          if (
-            input.request.preserveProviderStreamBoundaries !== true &&
-            isZeroOutputModelCompletion({
-              finishReason: diagnostics.finishReason,
-              rawFinishReason: diagnostics.rawFinishReason,
-              reasoningLength: diagnostics.reasoningDeltaChars,
-              textLength: diagnostics.textDeltaChars,
-              toolCallCount: diagnostics.toolCallCount,
-              usage: diagnostics.usage,
-            }) &&
-            canRetryEmptyCompletion({
-              abortSignal: input.request.abortSignal,
-              attempt,
-              maxAttempts: input.retry.maxAttempts,
-              retryCount: emptyCompletionRetryCount,
-            })
-          ) {
-            const responseHeaders = await resolveStreamResponseHeaders(streamResult);
-            const completedAt = Date.now();
-            // finish 会把 retry-safe 前奏刷成可见事件；空 completion 需在
-            // flush 前进入一次 adapter retry，避免 core 把第一次 attempt 当成已完成。
-            logStreamDiagnostics({
-              attempt,
-              diagnostics,
-              durationMs: completedAt - startedAt,
-              emittedError,
-              emittedEvent,
-              logger: input.logger,
-              outboundHeaders: resolved.headers,
-              statusContext,
-            });
-            // 自然 EOF 不代表被接受；先收口掉被丢弃的 HTTP 200，退避或取消不能改写它的状态。
-            void resolved.requestRecording?.finish({ ok: false });
-            emptyCompletionRetryCount += 1;
-            await scheduleEmptyCompletionRetry({
-              abortSignal: input.request.abortSignal,
-              admission,
-              attempt,
-              completedAt,
-              errorPhase: "stream",
-              logger: input.logger,
-              modelRequestAdmission: input.request.modelRequestAdmission,
-              requestHeaders,
-              requestStatusSink: input.request.statusSink,
-              responseHeaders,
-              retry: input.retry,
-              retryBudgetAttempt,
-              startedAt,
-              statusContext,
-              statusSink: input.statusSink,
-              streamOutputCommitted: false,
-            });
-            continue;
-          }
+        // 修复原因：空响应重发判定此前嵌在「零计费」的空流业务错误扫描门禁里，服务端正常受理并
+        // 计费但没给正文时整段被跳过，规则 B 无法生效。这里把重发判定移出该门禁独立成立；
+        // 扫描门禁自身口径不动，且仍在前面优先抛出可识别的业务错误。
+        if (
+          input.request.preserveProviderStreamBoundaries !== true &&
+          isZeroOutputModelCompletion({
+            finishReason: diagnostics.finishReason,
+            rawFinishReason: diagnostics.rawFinishReason,
+            reasoningLength: diagnostics.reasoningDeltaChars,
+            textLength: diagnostics.textDeltaChars,
+            toolCallCount: diagnostics.toolCallCount,
+            usage: diagnostics.usage,
+          }) &&
+          canRetryEmptyCompletion({
+            abortSignal: input.request.abortSignal,
+            attempt,
+            maxAttempts: input.retry.maxAttempts,
+            retryCount: emptyCompletionRetryCount,
+          })
+        ) {
+          const responseHeaders = await resolveStreamResponseHeaders(streamResult);
+          const completedAt = Date.now();
+          // finish 会把 retry-safe 前奏刷成可见事件；空 completion 需在
+          // flush 前进入一次 adapter retry，避免 core 把第一次 attempt 当成已完成。
+          logStreamDiagnostics({
+            attempt,
+            diagnostics,
+            durationMs: completedAt - startedAt,
+            emittedError,
+            emittedEvent,
+            logger: input.logger,
+            outboundHeaders: resolved.headers,
+            statusContext,
+          });
+          // 自然 EOF 不代表被接受；先收口掉被丢弃的 HTTP 200，退避或取消不能改写它的状态。
+          void resolved.requestRecording?.finish({ ok: false });
+          emptyCompletionRetryCount += 1;
+          await scheduleEmptyCompletionRetry({
+            abortSignal: input.request.abortSignal,
+            admission,
+            attempt,
+            completedAt,
+            errorPhase: "stream",
+            logger: input.logger,
+            modelRequestAdmission: input.request.modelRequestAdmission,
+            requestHeaders,
+            requestStatusSink: input.request.statusSink,
+            responseHeaders,
+            retry: input.retry,
+            retryBudgetAttempt,
+            startedAt,
+            statusContext,
+            statusSink: input.statusSink,
+            streamOutputCommitted: false,
+          });
+          continue;
         }
       }
 

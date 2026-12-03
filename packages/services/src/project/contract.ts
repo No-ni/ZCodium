@@ -5,6 +5,7 @@ import type {
   SaveProjectInput,
   VirtualProject,
 } from "#src/project-storage/contract.js";
+import type { ProjectTaskOrderCommands } from "#src/project/task-order-contract.js";
 import { ServiceChannels } from "@zcode/shared";
 import type { FileEntry } from "@zcode/shared";
 import { createServiceDescriptor } from "#src/descriptors.js";
@@ -24,10 +25,11 @@ export type {
   SaveProjectInput,
   VirtualProject,
   ProjectRoot,
+  MoveTaskOrderInput,
 } from "#src/project-storage/contract.js";
 
 /** 当前 Host 的权威项目服务；远端通过现有 attachment 的服务代理调用。 */
-export interface IProjectService {
+export interface IProjectService extends ProjectTaskOrderCommands {
   /** 项目选目录只访问所属 Host 的文件服务；不建立 workspace 或启动 Agent。 */
   readDirectory(params?: {
     hostId?: string;

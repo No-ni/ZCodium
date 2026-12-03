@@ -365,17 +365,25 @@ export interface ModelConfigRuleResolutionInput {
 
 const LARGE_CONTEXT_THRESHOLD = 1_000_000;
 const SMART_CONTEXT_WINDOW = 400_000;
+const SMART_GPT_CONTEXT_WINDOW = 272_000;
 const SMART_MAX_OUTPUT_TOKENS = 64_000;
+const GPT_MODEL_ID_PATTERN = /gpt-/i;
 
-function capSmartModelCapacity(config: ModelConfig): ModelConfig {
+function capSmartModelCapacity(config: ModelConfig, modelId: string): ModelConfig {
   const contextWindow = config.properties?.contextWindow;
   const maxOutput = config.optionSpecs?.maxOutputTokens?.max;
-  const capContext = typeof contextWindow === "number" && contextWindow >= LARGE_CONTEXT_THRESHOLD;
+  const isGpt = GPT_MODEL_ID_PATTERN.test(modelId);
+  // ZCodium 定制点：GPT 家族在智能配置下使用 272K 硬上限，其他模型维持 1M → 400K。
+  // 小窗口保持原值，不把实际更小的模型抬高；关闭智能配置后的完整手动值不走这里。
+  const contextCap = isGpt ? SMART_GPT_CONTEXT_WINDOW : SMART_CONTEXT_WINDOW;
+  const capContext =
+    typeof contextWindow === "number" &&
+    (isGpt ? contextWindow > SMART_GPT_CONTEXT_WINDOW : contextWindow >= LARGE_CONTEXT_THRESHOLD);
   const capOutput = typeof maxOutput === "number" && maxOutput > SMART_MAX_OUTPUT_TOKENS;
   if (!capContext && !capOutput) return config;
   return config.overlay(
     ModelConfig.fromData({
-      ...(capContext ? { properties: { contextWindow: SMART_CONTEXT_WINDOW } } : {}),
+      ...(capContext ? { properties: { contextWindow: contextCap } } : {}),
       ...(capOutput ? { optionSpecs: { maxOutputTokens: { max: SMART_MAX_OUTPUT_TOKENS } } } : {}),
     }),
   );
@@ -439,8 +447,8 @@ export class ModelConfigRules {
         continue;
       result = result.overlay(rule.config);
     }
-    // 预览与 Registry 共用解析层；手动配置和保存的原始容量不能被覆盖。
-    return manual ? result : capSmartModelCapacity(result);
+    // 预览与 Registry 共用解析层；关闭智能配置的完整手动值不被容量上限覆盖。
+    return manual ? result : capSmartModelCapacity(result, input.modelId);
   }
 
   setExact(

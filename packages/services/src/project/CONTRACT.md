@@ -6,6 +6,8 @@
 
 全局创建显式空归属，不按目录猜项目。跨 host 移动失败；同 host 缺目录时先返回错误，用户明确确认后原子追加 root 与移动。已删除容器默认永久保留，恢复仅由新建时明确选择同 roots 的已删项目；例外是下文的彻底删除数据。
 
+`moveTaskOrder` 接受 `{ task, anchor: { task, side: "before" | "after" }, hostId? }`。`IProjectService` 继承 `ProjectTaskOrderCommands`，沿用 `ServiceChannels.Project`。服务校验后经 `hostId` 路由到拥有组织态的 attachment。本机解析两个任务引用，缺失或已归档返回 `task-order.task-unavailable`。存储事务复检失败返回 `task-order.stale-source` 或 `task-order.stale-anchor`。成功复用 `state:projects` 广播，失败时调用方刷新 Host 投影。旧单 root 适配器只读。区域规则见 [组织类区域手动排序](../../../../docs/ui/task-grouped-view.md#组织类区域手动排序2026-12-03)，并发口径见 [存储合同](../project-storage/CONTRACT.md#2026-12-03-任务组织顺序task-orderts)。
+
 远端装配器在 prepareSession 和 resolveSessionDirectories 后，通过既有 workspace identity resolver 为返回的真实 cwd 登记并返回 workspaceIdentity；不复制请求中的身份，resolver 失败直接拒绝。readTree 返回前对全部项目 roots（包括无任务的空项目）与历史任务 cwd 去重并完成同一身份准备，失败不发布树，防止侧栏动态订阅落到未映射的事件源。它只提供导航/隔离身份，不改 cwd 和附加目录；UI 不得从远端真实路径推断本机 workspace。导航继续严格比较任务与目录解析结果的 cwd 和身份，不以路径相同绕过设备隔离。
 
 装配器用 `createRemoteIdentityRegistrationCache` 包住 resolver：同一物理连接内同一路径只向远端登记一次，并发调用共用同一次登记，失败不缓存。物理连接由装配器传入（Registry handle 的 `physicalOwner()` 或 Manager 连接的 `services`），不能用跨重连不换代的 logical handle。工作区打开的身份登记不经过这个去重。规则见 `docs/remote/project-first-remote-navigation-spec.md` §2.1b。

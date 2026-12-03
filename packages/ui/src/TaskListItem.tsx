@@ -610,7 +610,18 @@ export const MemoTaskItem = memo(function TaskListItem({
       onDragEnd={handleDragEnd}
       onMouseEnter={hoverEnabled ? handleMouseEnter : undefined}
       onMouseLeave={hoverEnabled ? handleMouseLeave : undefined}
-      onFocusCapture={hoverEnabled ? () => setFocusActionsVisible(true) : undefined}
+      onFocusCapture={
+        hoverEnabled
+          ? (event) => {
+              // 修复原因：右键会让可聚焦的任务行获得焦点，菜单关闭时焦点回灌到行，
+              // 「有焦点就显示操作条」会让按钮在鼠标早已离开时重新点亮并常驻。
+              // 与身份悬停卡同一口径：只认真实键盘焦点（:focus-visible）。
+              if (event.target.matches(":focus-visible")) {
+                setFocusActionsVisible(true);
+              }
+            }
+          : undefined
+      }
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
           setFocusActionsVisible(false);

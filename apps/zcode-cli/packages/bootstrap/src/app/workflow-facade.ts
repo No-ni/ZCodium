@@ -38,6 +38,7 @@ import {
   type TraceContext,
   type WorkflowDefinition,
 } from "@zcode/contracts";
+import type { ModelImagePolicy } from "@zcode/shared";
 import { collectDisabledPaths } from "../skill-command-overrides.js";
 import type { PrepareUserExecutionBoundary, ZCodeAppOptions } from "./types.js";
 import { createWorkflowMethods, type WorkflowFacade } from "./workflow-methods.js";
@@ -55,6 +56,8 @@ interface CreateWorkflowFacadeDeps {
   fileSystemPort?: FileSystemPort;
   httpClientPort?: HttpClientPort;
   imageProcessorPort: ImageProcessorPort;
+  /** 图片请求策略解析器：child 与父会话共用同一份 Host 设置读取，不各自快照。 */
+  resolveModelImagePolicy?: () => Promise<ModelImagePolicy | undefined>;
   pdfDocumentPort?: PdfDocumentPort;
   logger: Logger;
   /** 父会话的 model factory（与 script-workflow-child-runtime.ts 同一约定）。 */
@@ -329,6 +332,8 @@ async function createWorkflowChildRuntime(
           caCertFile: deps.configResult.config.network.caCertFile,
         }),
       imageProcessorPort: deps.imageProcessorPort,
+      // 修复原因：workflow child 漏继承 resolver 会让子代理整段跳过图片策略，出站接近原图触发上游 413。
+      resolveModelImagePolicy: deps.resolveModelImagePolicy,
       pdfDocumentPort: deps.pdfDocumentPort,
       artifactStore: deps.artifactStore,
       contextSourcePort:

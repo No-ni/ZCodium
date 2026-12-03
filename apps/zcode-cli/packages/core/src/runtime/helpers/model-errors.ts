@@ -1,4 +1,4 @@
-import { requestVerificationDiagnostics } from "@zcode/shared";
+import { isAbnormalModelFinishReason, requestVerificationDiagnostics } from "@zcode/shared";
 import { CoreErrorType, ModelErrorCode, createCoreError, isCoreError } from "../deps.js";
 import type { ModelUsage } from "../deps.js";
 import { isPlainRecord, stringProperty } from "./data.js";
@@ -117,16 +117,19 @@ export function isSuspiciousEmptyModelResult(
   toolCallCount: number,
   usage?: ModelUsage,
 ): boolean {
-  return (
-    responseLength === 0 &&
-    toolCallCount === 0 &&
-    isNonStopFinish(finishReason) &&
-    isZeroUsage(usage)
-  );
+  if (responseLength !== 0 || toolCallCount !== 0) return false;
+  // 规则 A（既有，逐字保留）：黑名单终止原因 + 零计费，覆盖服务端未受理或连接被提前掐断。
+  if (isNonStopFinish(finishReason) && isZeroUsage(usage)) return true;
+  // 修复原因：规则 B。输入计费只证明请求被受理，不证明生成了答案；服务端正常受理、照实计费
+  // 但没给正文是真实网关更常见的假空形态，旧判定把它当成功收口，用户看不到回复也看不到重试入口。
+  // 这里只看异常终止白名单，不看计费也不看思考（与内容安全拦截判定同口径）。
+  // 不要求 rawFinishReason 为空：前置分类已排除输出上限/超窗/安全拦截，剩下的未识别标记更应判失败。
+  // 缺失 finish 不进白名单，仍只由规则 A 覆盖，保留既有 EOF 检测与恢复。
+  return isAbnormalModelFinishReason(finishReason);
 }
 
 const SUSPICIOUS_EMPTY_MODEL_RESULT_MESSAGE =
-  "Model returned no text, no tool calls, and no usage before completing the turn.";
+  "Model returned no text and no tool calls before completing the turn.";
 
 export function createSuspiciousEmptyModelResultError(
   finishReason: string | undefined,

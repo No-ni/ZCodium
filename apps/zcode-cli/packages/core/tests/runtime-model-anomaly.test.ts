@@ -95,7 +95,7 @@ describe("AgentRuntime model anomaly guards", () => {
     );
 
     await expect(runtime.executeTurn("trigger empty model result")).rejects.toMatchObject({
-      message: "Model returned no text, no tool calls, and no usage before completing the turn.",
+      message: "Model returned no text and no tool calls before completing the turn.",
       type: CoreErrorType.ModelError,
     });
 
@@ -109,10 +109,174 @@ describe("AgentRuntime model anomaly guards", () => {
           reason: "empty_model_response",
           source: "provider",
         },
-        message: "Model returned no text, no tool calls, and no usage before completing the turn.",
+        message: "Model returned no text and no tool calls before completing the turn.",
         type: CoreErrorType.ModelError,
       },
     });
+  });
+
+  // 规则 B：服务端正常受理并照实计费，但没给正文。输入计费只证明请求被处理，不证明生成了答案；
+  // 旧判定要求零计费，这类真实网关最常见的假空会静默成功，用户看不到回复也看不到重试入口。
+  it.each(["other", "unknown", "error", " OTHER ", "Error"])(
+    "fails visibly when the provider bills input but returns no text (%s)",
+    async (finishReason) => {
+      const sessionId = createSessionId(`runtime-billed-empty-${finishReason}`);
+      const eventStore = createTestSessionEventStore();
+
+      const runtime = createTestAgentRuntime(
+        sessionId,
+        {},
+        {
+          eventStore,
+          modelFactory: createTestModelFactory({
+            async generateText() {
+              return {
+                finishReason,
+                providerMetadata: { finishReason },
+                text: "",
+                usage: { inputTokens: 1200, outputTokens: 0, totalTokens: 1200 },
+              };
+            },
+          } as never),
+        },
+      );
+
+      await expect(runtime.executeTurn("trigger billed empty result")).rejects.toMatchObject({
+        message: "Model returned no text and no tool calls before completing the turn.",
+        type: CoreErrorType.ModelError,
+      });
+
+      const events = await eventStore.getEvents(sessionId);
+      const turnError = events.find((event) => event.type === SessionEventType.TurnError);
+      expect(turnError?.payload).toMatchObject({
+        error: {
+          attribution: { reason: "empty_model_response", source: "provider" },
+          type: CoreErrorType.ModelError,
+        },
+      });
+    },
+  );
+
+  it("fails visibly when the raw finish marker is unrecognized but the normalized finish is abnormal", async () => {
+    const sessionId = createSessionId("runtime-billed-empty-unrecognized-raw-marker");
+    const eventStore = createTestSessionEventStore();
+
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      {},
+      {
+        eventStore,
+        modelFactory: createTestModelFactory({
+          async generateText() {
+            return {
+              finishReason: "other",
+              providerMetadata: { rawFinishReason: "gateway_unrecognized_marker" },
+              text: "",
+              usage: { inputTokens: 900, outputTokens: 0, totalTokens: 900 },
+            };
+          },
+        } as never),
+      },
+    );
+
+    // 规则 B 不要求原始标记为空：前置分类已排除输出上限/超窗/安全拦截，未识别标记更应判失败。
+    await expect(runtime.executeTurn("trigger unrecognized raw marker")).rejects.toMatchObject({
+      message: "Model returned no text and no tool calls before completing the turn.",
+      type: CoreErrorType.ModelError,
+    });
+  });
+
+  it("fails visibly when only reasoning is present and the abnormal finish is billed", async () => {
+    const sessionId = createSessionId("runtime-billed-reasoning-only-empty");
+    const eventStore = createTestSessionEventStore();
+
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      {},
+      {
+        eventStore,
+        modelFactory: createTestModelFactory({
+          async generateText() {
+            return {
+              finishReason: "other",
+              providerMetadata: { rawFinishReason: "other" },
+              reasoning: [{ type: "reasoning", text: "Let me think about the answer." }],
+              text: "",
+              usage: { inputTokens: 1500, outputTokens: 40, totalTokens: 1540 },
+            };
+          },
+        } as never),
+      },
+    );
+
+    // 规则 B 不看思考，与内容安全拦截判定同口径：没有正文答案即失败。
+    await expect(runtime.executeTurn("trigger billed reasoning-only result")).rejects.toMatchObject({
+      message: "Model returned no text and no tool calls before completing the turn.",
+      type: CoreErrorType.ModelError,
+    });
+  });
+
+  it("prefers provider business metadata over suspicious empty when the empty result is billed", async () => {
+    const sessionId = createSessionId("runtime-billed-empty-with-business-metadata");
+    const eventStore = createTestSessionEventStore();
+
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      {},
+      {
+        eventStore,
+        modelFactory: createTestModelFactory({
+          async generateText() {
+            return {
+              finishReason: "error",
+              providerMetadata: {
+                response: { body: { code: 1005, msg: "配额不足", success: false } },
+              },
+              text: "",
+              usage: { inputTokens: 800, outputTokens: 0, totalTokens: 800 },
+            };
+          },
+        } as never),
+      },
+    );
+
+    await expect(runtime.executeTurn("trigger billed business error")).rejects.toMatchObject({
+      message: "配额不足",
+      type: CoreErrorType.ModelError,
+    });
+
+    const events = await eventStore.getEvents(sessionId);
+    const turnError = events.find((event) => event.type === SessionEventType.TurnError);
+    expect(turnError?.payload).toMatchObject({ error: { code: "1005", message: "配额不足" } });
+  });
+
+  it("keeps the known boundary: a normal stop with empty content is not an empty-response failure", async () => {
+    const sessionId = createSessionId("runtime-normal-stop-empty-content");
+    const eventStore = createTestSessionEventStore();
+
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      {},
+      {
+        eventStore,
+        modelFactory: createTestModelFactory({
+          async generateText() {
+            return {
+              finishReason: "stop",
+              providerMetadata: undefined,
+              text: "",
+              usage: { inputTokens: 700, outputTokens: 0, totalTokens: 700 },
+            };
+          },
+        } as never),
+      },
+    );
+
+    // 正常结束但没给内容有合法语义（如自动化流程要求模型不回复），本次不纳入判失败。
+    await runtime.executeTurn("trigger normal stop with empty content");
+
+    const events = await eventStore.getEvents(sessionId);
+    expect(events.some((event) => event.type === SessionEventType.TurnError)).toBe(false);
   });
 
   it.each([
@@ -249,7 +413,9 @@ describe("AgentRuntime model anomaly guards", () => {
             yield {
               type: "finish",
               finishReason: "other",
-              providerMetadata: { rawFinishReason: "max_output_tokens" },
+              // Core 必须与 adapter 一样对原始标记做 trim + 大小写归一化；
+              // 精确匹配会让非标准网关的空 output-limit 落入规则 B 的失败分支。
+              providerMetadata: { rawFinishReason: " MAX_OUTPUT_TOKENS " },
               usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
             };
           },

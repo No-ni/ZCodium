@@ -2159,6 +2159,10 @@ exceptions:
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/core/src/runtime/methods/dynamic-workflow-activation.ts]
     reason: 已准入的动态工作流激活只导出既有 `/workflow` 历史判据常量，供 session-features 的历史推导复用同一判据；激活行为、owner 与模块边界不变。
+  - id: task-read-clear-shared-entry
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/hooks/taskReadClear.ts]
+    reason: 未读已读入口收敛为一份 compare-and-clear 合同（docs/specs/zcodium/product-boundaries.md 未读判定）；新文件只把 useWorkspaceTaskNavigation 既有的 overlay/CAS/回滚逻辑原样抽出，供任务行选中、通知点击与会话内容点击共用，服务仍由调用方经既有 hook 注入，不改 owner 与模块边界，接管整个 ui 未受管模块不在本次范围内。
   - id: node-repl-call-ledger-cua-bridge-edit
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/node-repl-host/src/cua-bridge.ts]

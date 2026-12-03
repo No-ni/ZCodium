@@ -142,6 +142,9 @@ describe("AgentRuntime background Memory extraction", () => {
     const runtime = createExtractionRuntime({
       artifactStore: createTestImageArtifactStore(),
       inputFormat: { supportsVideo: false },
+      // 投影已收口到 createRuntimeModel 的句柄层投影网；带 resolver 才启用该层，
+      // 这里让断言覆盖新所有者而不是 Memory 循环内的手工投影。
+      resolveModelImagePolicy: async () => undefined,
       async generateText(request) {
         if (isExtractionRequest(request)) extractionRequests.push(request);
         return textResult(
@@ -948,6 +951,7 @@ function createExtractionRuntime(input: {
   inputFormat?: Partial<ModelInputFormat>;
   modelFactory?: RuntimeModelFactory;
   onRuntimeHeaderRefresh?: () => void;
+  resolveModelImagePolicy?: AgentRuntimeDeps["resolveModelImagePolicy"];
   sessionStore?: SessionStorePort;
   taskType?: SessionTaskType;
   toolRegistry?: ToolRegistry;
@@ -976,6 +980,7 @@ function createExtractionRuntime(input: {
       fileSystemPort,
       isRemoteWorkspace: input.isRemoteWorkspace,
       resolveSummaryModelSelection: input.resolveSummaryModelSelection,
+      resolveModelImagePolicy: input.resolveModelImagePolicy,
       modelFactory:
         input.modelFactory ??
         createTestModelFactory({

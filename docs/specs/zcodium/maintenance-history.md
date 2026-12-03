@@ -473,3 +473,100 @@
 - Windows 包未在本机重新安装：本机已装同日候选包（`8fed12f37`，清单 2802 行）且应用正在运行。新包清单同为 2802 行、含 `resources/elevate.exe`、不含自身，载荷与候选包同源，只差构建打包差异。覆盖安装、受管清理和启动冒烟的实机证据沿用同日候选包，没有在新包上重复执行。
 - tag 推送使用 `--no-verify`：pre-push 钩子按 `origin/staging` 解析基线，对 tag ref 报 `git rev-parse: fatal: Needed a single revision`；提交 `60bc02cb0` 推送时已通过同一钩子的全部检查。
 - `CHANGELOG.md` 4.1.4 已补桌面首启与 Windows 文件所有权清单两条；Release 正文按仅 Windows 口径调整，并注明 macOS 暂缓。
+
+## 2026-12-03 侧栏未读・右键悬停・手动排序 / 图片策略全网 / 空响应规则 B
+
+按三份已批准方案实施（`docs/plans/2026-12-02-sidebar-unread-hover-manual-order.md`、`2026-12-02-image-policy-global-enforcement.md`、`2026-12-02-empty-model-response-recovery.md`）。工作树 `main`，**未提交、未推送、未提 PR、未打包、未触发工作流、未安装**。
+
+### 执行范围
+
+- **空响应（方案三）**：`model-errors.ts` 与 `runner-diagnostics.ts` 改为规则 A/B 并存——A 逐字保留（非 stop 终止 + 零用量），B 新增异常终止白名单 `other|unknown|error`，只看「无正文 + 无工具调用」，不看计费与思考。`runner-stream.ts` 把重发判定**移出**空流业务错误扫描门禁（原嵌套在零用量门禁内，非零计费直接跳过重发）；业务错误扫描门禁本身不变。三处文案统一为 `Model returned no text and no tool calls before completing the turn.`，UI 归因保留 `Model returned no text` 前缀兜底。恢复预算不变（请求层 1 次、流恢复 10 次、输出上限续写 3 次）。
+- **图片策略（方案二）**：新增句柄层单闸门 `media-policy-layer.ts`，在 `createRuntimeModel` 绑定于 runtime 层与 off-peak 之间；turn / compact / 目标验证三处在自己边界投影并打 `markMediaPolicySettled` 标记后放行，其余调用按辅助语义投影，无逐调用退出口、无图零开销（首轮实现为「无 resolver 放行」，同日复核证明该提前 return 会丢掉 helper 免费的能力 + 40 MiB 兜底，已改为无 resolver 仍投影，见下文第二轮）。子代理与 workflow child（含 script child runtime、`create-app`）继承父会话 resolver；删除 memory loop 的手工投影与 `imagePolicyRuntime` 参数。**已知边界**：该 Host 无活动会话时 `generateWorkspaceText` 新建独立 workspace app，拿不到 resolver（实时通道只有 session 级 `session/requestRuntimePreferences`），补齐需新增 Host 协议通道，本次不改，已登记在图片契约与定制总表。
+- **未读（方案一问题 1）**：`useProjectUnreadSignals` 由 385 行收敛到 143 行，删除前台完成补记 / 切走补写 / 被动切回自动清除整套机制与窗口 blur/focus/visibility、远端 viewing 订阅；保留去重水位、跨 effect 串行队列、无条件 mark-unread，以及在途写期间点击的 CAS 竞态处理（用本次写入回包的精确 marker）。已读收敛到共享合同 `packages/ui/src/hooks/taskReadClear.ts`，任务行选中、通知点击、会话内容区 pointerdown 三个入口共用；内容区入口经 shell 注入并只在 pane 绑定 shell 当前 active task 时生效。
+- **右键悬停（方案一问题 2）**：`TaskList` 与分组 `task-row` 的 `ContextMenu` 改 `modal={false}`；`TaskListItem` 与分组行的 `onFocusCapture` 加 `:focus-visible` 守卫，鼠标关菜单后的焦点回灌不再点亮操作条。归档二次确认移出保留为刻意行为，未改。
+- **手动排序（方案一问题 3）**：Host 新增 `project-storage/task-order.ts`（区域派生、启动幂等播种、新行/移入/置顶落区域顶部、单节点 + 锚点 `BEGIN IMMEDIATE` 事务内复检与区域级 dense 重排），`moveTaskOrder` 经既有项目服务与 `state:projects` 广播暴露；`sort_order` 是既有加法列，**无新增 migration**，只写该列、不碰任何 `cli_*`。UI 组织类视图比较器改按 `sortOrder` 升序并取消 running-first，任务行外层成为区内放置目标并 `stopPropagation`；拖动 payload 复用既有 `application/x-zcode-session`，区域归属从本区域已有行还原，跨区/跨 Host 落点不接受、继续冒泡走 `moveTask`。时间类视图比较器不变。
+
+### 验证（Windows 本机真实执行）
+
+- `pnpm typecheck`（全仓，含 session-control / remote-main / zcode-cua）→ **0 error，exit 0**。仓库脚本内部调用裸 `pnpm`，本机只有 corepack 入口；用工作树内 `.tmp/bin/pnpm` shim（已 gitignore，未安装、未改全局环境）跑通同一脚本。
+- `pnpm lint` → **527 warnings / 0 errors，exit 0**；改动文件上的 hooks 诊断逐条复核为存量（`ProjectTaskRows` 的 `openFiles` 依赖、`useProjectUnreadSignals` 的复杂依赖表达式在 HEAD 同形）。`node --test scripts/test/react-hooks-lint.test.mjs scripts/test/source-size-policy.test.mjs` → **5/5 pass**。
+- `pnpm architecture:check -- --changed` → **OK，violations 0 / new 0**；两个新文件按既有模式登记 `unmanaged-new-file` 例外（`image-policy-single-gate-layer`、`task-read-clear-shared-entry`）。
+- `pnpm db:schema:check` → schema 契约 **8/8 pass**，两份 baseline 均 `SQLite schema compatible`，未改 schema/baseline。
+- `pnpm docs:stale-phrases:check` → 2376 文件无过期措辞。`pnpm audit:conversation-session-coverage` → **exit 0**，232 total / 125 covered / 36 decision-needed，63 pending，生成文档 0 stale。
+- CLI 定向：`runner.test.ts` + `runner-empty-completion-finish.test.ts` → **256/256 pass**（需 unset 环境注入的 `ZCODE_MODEL_RETRY_MAX_RETRIES` / `_BASE_DELAY_MS` / `_BACKOFF_FACTOR`，否则重试断言被环境改写）。`media-policy-layer.test.ts` 8 项、`subagent-image-policy-inheritance.test.ts` 1 项、`runtime-model-anomaly.test.ts`（含规则 B 5 项）、`memory-agent-loop.test.ts` 全绿。
+- core 全量套件 **HEAD 基线对照**：当前 100 failed / 5752 passed，HEAD 109 failed / 5743 passed；逐条失败用例名集合 diff **只有 HEAD 侧多出本轮新增/改断言的 9 条**，当前失败集合是 HEAD 的子集 → 100 项全部既有失败，本轮无回归。`runtime-memory-extraction.test.ts` 的 4 项失败在 HEAD 同名同形。
+- adapters 全量套件：72 failed / 3346 passed / 109 skipped，与本轮改动前的基线日志**逐项计数一致**。
+- E2E：`e2e:fixture:check` 对 TSL44 / TSL45 / TSL46 三个 pending 候选均 **passed**；`tsc -p packages/desktop/tsconfig.e2e.json --noEmit`（先 `--filter @zcode/e2e-report build:node`）→ **exit 0**。
+
+### 文档分工复核（按 AGENTS.md 逐项核对，补齐首轮遗漏）
+
+首轮只改了三份方案自己列出的文档表，复核时发现**六处归属文档未同步**，已原位补齐（不建平行文档）：
+
+- `packages/services/src/project-storage/CONTRACT.md`：新增「2026-12-03 任务组织顺序（task-order.ts）」节，记状态所有者、区域派生、六个接口、启动种子时序、并发复检与数据边界；事务面清单补 `moveTaskOrder`。
+- `packages/services/src/project/CONTRACT.md`：登记 `moveTaskOrder` 服务合同——命令面拆到 `ProjectTaskOrderCommands` 的原因（主接口公开方法预算已满）、zod 校验与 hostId 路由、`task-order.task-unavailable` 与仓库层 `stale-*` 的分工、复用 `state:projects` 广播、失败也刷新。
+- `docs/task/task-sqlite-index.md`：tasks-index 列清单补 `sort_order`，Runtime Rules 补其唯一写者、区域语义、「是序号不是时间」、列权威于 `meta_json`、无新增 migration。
+- `.agents/skills/session-management/SKILL.md`：I6 拆成时间类视图与组织类区域两条口径（原文仍写「沿用 running/prewarming 优先」，会让后来者把运行优先「修」回去）；I7 补完成即未读／点击即已读与对应症状。
+- `docs/ui/sidebar-task-view-switcher.md`：原文把运行优先写成 `Project + By project` 的现行两层语义，改为组织类手动顺序 + 时间类严格时间序，旧口径降为历史根因说明。
+- `docs/superpowers/specs/2026-09-09-virtual-project-design.md` 第 1124／1266／1270 行与 `2026-07-13-v4-sidebar-task-state-authority-design.md` 第 2 条边界、「活动与排序时序」节：同样残留运行优先现行口径，前者原位改写，后者加覆盖注记并保留历史根因。
+
+另修正两处不准确表述：`docs/ui/task-list-context-menu.md`、定制总表与验收场景原写「非模态＝关闭后不把焦点塞回行」，实际机制是 `modal={false}` 不锁外部指针，焦点回灌由 `:focus-visible` 守卫兜底；`docs/web-remote-control/mobile-task-home-design.md` 第 533 行仍把手机 running-first 当现行排序（该排序 2026-09-24 已取消），改为历史注记 + 现行口径。`docs/ui/task-unread-state.md` 与 `docs/task-list-refresh-semantics.md` 补 marker 取值口径：任务行选中仍优先被点击行快照，通知／内容区入口取入口快照与 query row 中较大的已知 marker。
+
+复核后重跑 `pnpm docs:stale-phrases:check`（2376 文件无过期措辞）与 `pnpm audit:conversation-session-coverage`（exit 0，生成文档 0 stale／0 missing）均通过；新增锚点目标标题逐个核对存在。
+
+### 未测项与已知限制
+
+- **Electron E2E 全部未跑**（需打包，未获授权）。TSL44（右键 × 悬停）、TSL45（未归类区手动排序）、TSL46（完成即未读 + 内容区/任务行点击）均为 `manual-review/pending` 候选，**无运行产物，不记作 covered**，未人工 review、未转正、未 Docker 准入。覆盖矩阵对应行保持 `planned`。
+- 手动排序仍缺用例：项目内与置顶区代表、跨设备一致、两端并发过期拒绝、移入项目与新置顶落目标区域顶部。未读仍缺：被动切回不点击、通知点击、手机打开、桌面 + 手机远控与本地 + SSH/WSL 交叉。
+- bootstrap 套件做了 **CLI HEAD 基线对照**：先发现 `@zcode/core` dist 陈旧（11-29，早于方案二与 HEAD 的流式化改动），首次跑实际跑在旧 core 上（249 failed / 3616 passed），掩盖了既有失败。重建 core/adapters dist 后复跑：**当前 384 failed / 3481 passed / 23 skipped（283 文件）**；把 core/adapters/bootstrap 的 src 暂存回 HEAD 并重建 dist 后跑同一套件：**HEAD 406 failed / 3459 passed / 23 skipped**。逐条失败用例名集合对照，当前独有失败 23 条，全部落在负载/时序敏感文件；把这 10 个文件单独复跑，41 条与 HEAD 基线同名同形，唯一不在基线的 `bundled-plugins-resilience > skips discovery and fallback scans after seed exceeds the startup budget` 单文件重试 **38/38 pass**，确认为时序抖动。结论：bootstrap 失败均为既有失败或负载抖动，本轮无回归；**该套件不记作通过**。既有失败成因抽样：Windows 路径分隔符断言、`- Shell: zsh` 平台断言、ZCodium 有意禁用的官方账号登录、官方插件/skill 种子超时、worktree 符号链接相关。本轮改动的 `script-workflow-child-runtime.test.ts` 单独做过 core dist HEAD/当前对照（bootstrap src 两侧均为当前）：失败集合**逐条相同**（7 条，均为 generateText-only fixture 撞上 HEAD 流式化），新增的图片策略继承断言两侧都通过。
+- **维护提示**：CLI 各包 dist 不由根 `pnpm typecheck` 重建；`@zcode/bootstrap` 经 dist 解析 `@zcode/core` / `@zcode/adapters`，dist 陈旧会让 bootstrap 套件跑在旧代码上并给出假绿/假红。跑 CLI 跨包套件前先 `pnpm --filter @zcode/core --filter @zcode/adapters build`。
+- 图片策略的「无活动会话独立 workspace app」边界按上文保留，未新增 Host 协议通道。
+- 桌面/手机实机、真实 Provider、SSH/WSL 交叉均未取得本轮证据；源码与定向单测不替代实机验收。
+
+### 同日子代理复核与修正（第二轮，5 个只读审查分区）
+
+派 5 个只读子代理分区复核本次全部代码改动（图片策略投影网 / 空响应判定与恢复预算 / Host 手动排序事务 / 未读读清 CAS / 拖拽悬停排序 UI），共报 6 确认 + 7 疑似 + 9 建议。**主会话逐条自验后才动手**，剔除误报 2 条：
+
+- 误报①「请求层规则 B 先重发掉 core 能识别的 provider 业务错误」：`runner-stream.ts` 的 `if (!emittedError)` 内第一道 `detectProviderBusinessFinishError` **无条件先跑**，只有第二道才受零计费门禁；`success:false` 检测面差异是既有刻意设计（避免把可重试限流误判成业务错误），非本轮回归，不改。
+- 误报②「行内排序失败 `toast(String(cause))` 泄漏内部错误码」：既有 `ProjectSidebarNode.tsx` 的项目移动失败路径就是同一写法，保持一致，不改。
+
+**确认并已修（7 项）**：
+
+1. **空响应规则 B 漏排原始输出上限标记**（`runner-diagnostics.ts`）：白名单只看归一化 `finishReason`，非标准网关归一化成 `other`、raw 仍是 `max_tokens`/`max_output_tokens` 时，非零计费的空内容输出上限会多发一次物理请求。core 侧 `model.ts` 有 `!outputTokenLimit` 守卫、`isOutputTokenLimitFinishReason` 同时看 raw，适配器漏了，且代码注释与规格都声称「不会多发」。补 `OUTPUT_LIMIT_RAW_FINISH_REASONS` 守卫（与 core 同口径），零计费仍先命中规则 A 保持既有那一次重发；测试补 3 个 raw 变体 entry，规格第 42–44／192–194 行口径改准。
+2. **投影网无 resolver 提前 return 丢兜底**（`media-policy-layer.ts`）：`if (!runtime.resolveModelImagePolicy) return model` 把 helper 免费的能力投影 + 40 MiB 整个跳过，而本轮又删掉了 memory loop 的手工投影 → 旧 Host / 独立 CLI 的记忆提取/dream 直发原始媒体，属回归。去掉提前 return，无 resolver 走 helper 的无 resolver 分支（不读 Host、零往返）；层测试由 `toBe(model)` 改为断言兜底仍生效，规格流程图/表格/已知边界同步改准。
+3. **`moveTask` 无条件落顶**（`task-order.ts`）：不比较 `project_id` 是否变化，拖到自己项目标题（HEAD 是无操作）也会跳顶，同项目重试不幂等。改为仅 `project_id` 真实变化才 `placeTaskAtRegionTop`。
+4. **自拖冒泡成 moveTask**（`ProjectTaskRows.tsx`）：`onDrop` 对非法来源直接 return 未消费事件，drop 冒泡到项目节点。自拖现在 `preventDefault + stopPropagation`，真正跨区落点仍冒泡改归属。
+5. **取消归档产生 sort_order 重号**（`taskIndexRepo.ts`）：归档行保留旧值却不参与区域 min/播种，归档期间新建任务拿到同值；取消归档只改 `archived` 会留下重号，UI 对并列值回退时间序后任何一轮更新都让两行互换。补 `archived` 1→0 时同事务重新落区域顶部。
+6. **通知点击已读分支不可达**（`useRootPlatformEffects.ts`）：只读 legacy `taskListCache`，而 v4 正常桌面路径恒为 `null`（唯一写入方 `useBotBroadcastEffects` 又被 `!== null` 门禁挡住，`initializeBackgroundTaskRuntime` 无调用者），`taskMeta` 永远 undefined → 非激活后台任务连打开都不发生，已读分支更不可达。新增 `readTaskQueryCacheTargetByTaskId` 按 task query cache 权威行反查（与 quickpick 取数先例一致），回落 optimistic 池与 legacy；进入条件改为「任一权威快照解析到 marker」。
+7. **内容区拖滚动条消蓝点**（`ConversationTimeline.tsx`）：pointerdown 无条件先清未读再判滚动意图。内容层 `min-h-full` 铺满容器，空白点击命中子元素；命中容器自身的只有原生滚动条与 `scrollbar-gutter` 预留槽，属滚动手势。改为命中容器自身不清，符合验收「仅滚动不消蓝点」。
+
+**另修（复核发现的结构/协议缺口）**：跨 Host 置顶区先按 Host 分区再区内排序（规格本就承诺「排序仍按 Host 分区」，实现漏了）；同节点提交改为无操作（原误报 `stale-anchor`，注释也写反）；legacy 单根只读项目在唯一注入点按 `tree.legacySingleRoot` 关掉行排序；`ensure/place` 公开导出补自持写事务；`zcodeTaskMetaSchema` 补可选 `sortOrder`（非 strict 不拒绝但会静默 strip）；删除被本轮重构孤儿化的 `readProjectTaskMeta` 导出。
+
+**登记不改（需产品决定或缺真机证据）**：分屏组内会话复用既有「拖到工作台」门控不可拖故无法排序；冷开旧 workspace 的历史任务首次入库按 `min-1` 落顶而非按时间追加（区分新任务与迟到历史任务需产品决定）；未升级远端 Host 无能力位探测（失败安全但会弹提示）；内容区点击不接入在途 `clicked` 协同的窄竞态；Esc 关菜单后回焦是否被 Chromium 判为 `:focus-visible`（TSL44 pending 覆盖，未跑）。
+
+**文档分工复核（第二轮）**：上一轮仍漏改 `docs/ui/task-row-hover-details.md` 第 93 行——它写「非模态＝关闭后不把焦点塞回行」，与 `task-list-context-menu.md` 第 18 行的正确口径相反，已改齐。本轮按修复结果原位更新：`task-grouped-view.md`（排序模型表补取消归档/同项目移动/同节点/跨 Host/只读门控五行 + 新增「已知限制」节）、`image-request-policy.md`（管控范围、流程图、表格、兼容与已知边界）、`task-unread-state.md`（内容区/通知入口口径 + 窄竞态）、`acceptance.md`（ZC4-UNREAD-01 第 2/3 条、ZC4-ORDER-01 第 1–7 条、ZC4-IMAGE-01 继承条）、`product-boundaries.md`（手动排序与图片处理两行）、`task-sqlite-index.md`、两份 `CONTRACT.md`、`session-management` I6/I7、`maintenance.md` 四行。
+
+**第二轮验证（Windows 本机真实执行）**：根 `pnpm typecheck` exit 0、0 错误；CLI core/adapters/bootstrap 各自 `tsc --noEmit` 均 exit 0；`pnpm lint` 527 warnings / **0 errors**（与修正前同数，无新增）；`pnpm architecture:check -- --changed` exit 0，violations 0 / new 0；`pnpm db:schema:check` 通过。定向单测：core `media-policy-layer` 8 + `media-budget` 38 + `subagent-image-policy-inheritance` 1 + `memory-agent-loop` 60 + `runtime-model-anomaly` 17 = **124/124**；adapters `runner` 131 + `runner-empty-completion-finish` 125 + `runner-empty-delta-retry` 16 + `runner-retry` 23 = **295/295**；shared **35/35**；相关工程测试 `projectPointerDrag`/`e2eUnreadContextContract`/`radixMenuListenerPatch`/`e2eV4TurnCompletion` = **7/7**。
+
+**既有失败对照（不记作通过）**：`runtime-memory-extraction.test.ts` 4 条失败（Read 状态克隆、partial-view 通知 ×2、Edit 顺序）——先 A/B 把投影网提前 return 临时加回，失败集合不变；再把 memory 四个文件 `git stash` 回 HEAD 复跑，仍**同样 4 条**，证明与本轮无关，stash 已 pop、3 条归档 stash 未动。`script-workflow-child-runtime.test.ts` **7 failed / 22 passed**，与上一轮 HEAD 基线日志逐条同形（同一 `streamText is not part of this fixture` 成因）。另清理本轮跑测残留 `apps/zcode-cli/packages/adapters/backup/`（migration 备份按 cwd 落到包目录，两份合成快照，无用户数据，未被 gitignore 覆盖）。
+
+**第二轮仍未做**：Electron E2E 未跑（需打包，未获授权），TSL44/45/46 仍 `planned`/pending、无运行产物；本轮新增语义（取消归档重号、同项目自拖、跨 Host 分区、滚动条不清、通知后台任务）均未落用例。未提交、未推送、未提 PR、未打包、未触发工作流、未安装。
+
+### 外审优化复核
+
+对照 `main` 的 `72b3f9196`，参考官方 `v4.0.0`。采用[外审报告](../../plans/2026-12-03-three-change-maintenance-review.md)中的最小实现路径。
+
+- 空响应。`@zcode/shared` 统一异常终止和两个原始输出上限标记的分类。Core 继续以原有精确匹配识别成功超窗截断。两层回归覆盖非零计费时的请求重发和后续成功，另以流恢复和续写用例验证原路径。
+- 图片策略。统一入口仍在句柄工厂，投影实现并入既有 `media-budget.ts`，相应架构例外已移除。出站标记只含本次 `messages` 引用。子代理用实际 Read 工具、内存图片和替身模型核对最终请求体。另用模拟凭证过期驱动现有 off-peak 换票，核对两次实际调用共享同一组已投影消息。
+- Windows 本机定向。Adapter 四份用例 301/301，Core 七份用例 91/91。用当前 Core 和 adapter 编译产物运行 bootstrap 的脚本 child 继承断言，1/1。该工程环境使用 Node `24.18.0` 和仓库锁定的 pnpm `10.33.2`，CLI 声明的 Node 版本为 `24.14.0`，本机出现 engine 警告。
+- 侧栏。会话 pane 按自身绑定处理确认点击，触摸滚动和滚动条保持 marker。内容点击与导航通知同一个在途清读处理器，按该次完成的回包 marker 执行共享 CAS。TSL46 更新了未读种子、内容点击和合成滚动断言。TSL44 复用原会话分别右键任务行和蓝点。MRO03 覆盖前台完成和被动恢复保留 marker，主动点击清读。排序验收明确同区提交按 Host 事务串行执行，失效引用被拒绝。
+- 工程检查通过。全仓 `typecheck`、桌面 `typecheck:e2e`、变更架构检查（0 违规）、`lint`（527 warnings，0 errors）、三份候选夹具检查、用例覆盖审计、文档措辞检查和 Git 空白检查。侧栏工程用例 7/7，Hooks 与源码规模规则 5/5。
+- 待端到端采证。workflow facade 的出站预算及父子步数隔离待验。桌面 E2E、手机快照恢复和真实 Provider 仍为候选。空响应的 raw `refusal` 提示分支与失败计费汇总待独立产品裁决。
+
+## 2026-12-03 OpenAI 模板与 GPT 兜底定制
+
+- 基于本地 `main` 的 `72b3f9196`，保留工作树内其他未提交改动。内置 Provider 配置 revision `44 → 45`：OpenAI 模板删除 `builtinModelIds` 的 13 个预置成员；在已知 GPT 规则前新增现代 GPT 兜底 `modelRules`，并为 OpenAI Chat Completions 增加只发送 `reasoning_effort` 的映射。生产与测试配置同步修改，校验通过。模板数 34、成员 302、启用 123；Model 规则 84、Model+API 规则 74、模板规则 317。生产配置 SHA-256 `7da8e0ee0c8ba97484fd4219fffd9edf53cc49d15bcfb6d7bbe70700c893f166`，测试配置 `43c815fff349e67a0106b95a33547ccc601756d3a96bc4b815194c7373cb623b`。
+- 存量迁移：个人配置 `schemaVersion 1 → 2` 只处理 `templateId=openai`，按升级前 Builtin + Personal + `modelOrder` 的有效顺序冻结到 `personalModelIds`，再删除已无归属的 `modelOrder`；其他 Provider 和字段不动。Provider provisioning 信封改用不带迁移的当前内容解码，避免已规范化的空成员列表被二次回填。迁移表固定按 revision 44 的 13 个成员回填，早于该 revision 的升级可能得到此前未出现的成员；旧 Host 的 provisioning 信封不携带个人配置 `schemaVersion`，按当前内容解码，不补回模板成员。
+- GPT 智能容量：Provider 规则解析层新增 GPT 家族 272,000 硬上限，目录明确返回更大值时同样压到 272K；小窗口保持原值，关闭智能配置后的手动值不裁剪。非 GPT 模型继续使用 `≥ 1,000,000 → 400,000`。兜底只匹配现代 GPT（4o/4.1/5+），排除 `image`、`audio`、`realtime`、`tts`、`transcribe`、`oss`；默认文本与图片、思考档位 `low/medium/high/xhigh/max`，不声明 PDF、视频、音频和结构化输出。已知 GPT 精确规则在兜底后继续叠加，保留原有能力和档位。
+- 有效配置抽检：`gpt-6.2-sol` 为 272000 上下文、支持图片、不声明 PDF/结构化输出、档位 `low..max`；`gpt-5.3-codex` 为 272000、图片/PDF/结构化输出、档位 `low..xhigh`；`gpt-5.4-pro` 为 272000、档位 `medium..xhigh`；`gpt-4o-mini` 为 272000、支持图片、档位 `low..max`。
+- 验证：`scripts/zcodium/provider-settings.test.mts` 6/6；桌面 Provider 配置与重启 8/8；CLI `process-provider-registry-runtime.test.ts` 12/12。`auth-login.test.ts` 22 项通过、14 项失败，失败均为 ZCodium 已禁用的产品账号登录，与本改动无关。根类型检查链路 exit 0；根 Lint 527 warnings、0 errors；变更架构检查 violations 0 / new 0。
+- 未验证：真实 Electron 设置页获取模型与渠道保存、实际 v1 文件升级、旧 Host provisioning、真实 Provider 请求和手机侧。未提交、推送、触发工作流、打包或安装。

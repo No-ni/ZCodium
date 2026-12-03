@@ -358,6 +358,7 @@ export type {
   ProjectRoot,
   SaveProjectInput,
   ProjectDirectories,
+  MoveTaskOrderInput,
 } from "#src/project/contract.js";
 
 export { IRemoteProjectService } from "#src/remote-projects/contract.js";

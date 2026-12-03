@@ -462,6 +462,10 @@ export const TaskList = memo(function TaskList({
             ) : null
           ) : (
             <ContextMenu
+              // 非模态对齐项目行菜单先例：模态菜单会锁外部指针并给外部内容加 aria-hidden，
+              // 与编辑弹窗/退出动画交错后残留指针锁。关菜单后的焦点回灌不在此拦截，
+              // 由 TaskListItem 的 :focus-visible 守卫保证鼠标早已离开时操作条不常驻。
+              modal={false}
               onOpenChange={(open) => {
                 if (!open) {
                   setContextMenuTaskId(null);

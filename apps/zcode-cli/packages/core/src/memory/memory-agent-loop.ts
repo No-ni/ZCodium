@@ -16,10 +16,6 @@ import {
 } from "../agent/message-history.js";
 import { toolBatchModelEntries } from "../runtime/helpers/tool-result.js";
 import {
-  projectMessagesForAuxiliaryModelMediaPolicy,
-  type ImagePolicyRuntime,
-} from "../runtime/helpers/media-budget.js";
-import {
   analyzeBashCommand,
   isBashCommandPermissionSafe,
 } from "../tool/handlers/bash-command-parser.js";
@@ -86,7 +82,6 @@ export async function runMemoryAgentLoop(input: {
   /** 结算读取工具声明的批次提示。 */
   registry: Pick<ToolRegistry, "get">;
   maxTurns: number;
-  imagePolicyRuntime?: ImagePolicyRuntime;
   model: Model;
   preferredReasoningLevel?: string;
   rootDir: string;
@@ -99,17 +94,10 @@ export async function runMemoryAgentLoop(input: {
   for (; turns < input.maxTurns; turns += 1) {
     input.abortSignal?.throwIfAborted();
     const rendered = input.renderRequest(entries);
-    // 只在 Memory 初始快照投影会漏掉 Read 等工具后续产生的媒体；每一次
-    // provider 请求都必须执行同一套 capability + budget 策略。
-    const mediaProjection = await projectMessagesForAuxiliaryModelMediaPolicy(
-      rendered.messages,
-      input.model.properties.inputFormat,
-      input.imagePolicyRuntime,
-      input.abortSignal,
-    );
+    // 修复原因：图片策略已在 createRuntimeModel 的句柄层投影网统一兜底（辅助语义），这里不再手工投影，避免两套投影重复。
     const request: ModelRequest = {
       abortSignal: input.abortSignal,
-      messages: mediaProjection.messages,
+      messages: rendered.messages,
       options: auxiliaryModelOptions(input.model, input.preferredReasoningLevel),
       // Memory agent 的 provider request 必须保留 Main 的真实工具目录；执行权限只在 tool-use 边界收窄。
       tools: rendered.tools,

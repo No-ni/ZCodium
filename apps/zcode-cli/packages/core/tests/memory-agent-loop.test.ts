@@ -20,7 +20,6 @@ import {
   isRuntimeAttachmentEntry,
   type RuntimeMessageEntry,
 } from "../src/agent/message-history.js";
-import { DEFAULT_MODEL_REQUEST_MEDIA_BUDGET_BYTES } from "../src/runtime/helpers/media-budget.js";
 import type { ExecutableToolCall, ToolExecutionResult } from "../src/tool/types.js";
 import { createTestInputFormat, modelResultAsStream } from "./test-runtime-model.js";
 
@@ -172,82 +171,6 @@ describe("runMemoryAgentLoop", () => {
       expect(executeToolCalls).not.toHaveBeenCalled();
     },
   );
-
-  it("applies media capability and budget projection on every model turn", async () => {
-    const unsupportedVideo = {
-      type: "video" as const,
-      mediaType: "video/mp4",
-      dataUrl: "data:video/mp4;base64,dmlkZW8=",
-    };
-    const sharedImageDataUrl = `data:image/png;base64,${"A".repeat(5 * 1024 * 1024)}`;
-    const retainedImageCount = Math.floor(
-      DEFAULT_MODEL_REQUEST_MEDIA_BUDGET_BYTES / Buffer.byteLength(sharedImageDataUrl, "utf8"),
-    );
-    const historicalImage = {
-      type: "image" as const,
-      mediaType: "image/png",
-      dataUrl: sharedImageDataUrl,
-    };
-    const requests: ModelRequest[] = [];
-    const executeToolCalls = vi.fn(async (calls: ExecutableToolCall[]) =>
-      calls.map((call) => ({
-        ...executionResult(call.id, call.name, "read media"),
-        modelContent: [unsupportedVideo, historicalImage],
-      })),
-    );
-    const model = streamOnlyModel(
-      async (request) => {
-        requests.push(request);
-        return requests.length === 1
-          ? modelResult({
-              toolCalls: [
-                { id: "read-media-1", name: "Read", input: {} },
-                { id: "read-media-2", name: "Read", input: {} },
-              ],
-            })
-          : modelResult({ text: "done" });
-      },
-      { inputFormat: createTestInputFormat({ supportsVideo: false }) },
-    );
-
-    await runMemoryAgentLoop({
-      bashShellSelection: undefined,
-      entries: messageEntries([
-        {
-          role: "user",
-          content: [
-            { type: "text", text: "historical media" },
-            unsupportedVideo,
-            ...Array.from({ length: retainedImageCount + 2 }, () => historicalImage),
-          ],
-        },
-        { role: "user", content: "extract memory" },
-      ]),
-      executeToolCalls,
-      maxTurns: 2,
-      registry: noBatchNoticeRegistry,
-      renderRequest: passthroughRender([tool("Read", true, "none")]),
-      model,
-      rootDir: memoryRoot,
-      workingDirectory: "/workspace",
-      workspaceRoot: "/workspace",
-    });
-
-    expect(requests).toHaveLength(2);
-    for (const request of requests) {
-      const blocks = request.messages.flatMap((message) =>
-        Array.isArray(message.content) ? message.content : [],
-      );
-      const text = blocks
-        .filter((block) => block.type === "text")
-        .map((block) => block.text)
-        .join("\n");
-      expect(blocks.filter((block) => block.type === "video")).toHaveLength(0);
-      expect(blocks.filter((block) => block.type === "image")).toHaveLength(retainedImageCount);
-      expect(text).toContain("does not support video input");
-      expect(text).toContain("Media omitted from provider request");
-    }
-  });
 
   it("returns the exact provider-visible denial text without invoking the executor", async () => {
     const executeToolCalls = vi.fn();

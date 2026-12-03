@@ -163,7 +163,6 @@ async function executeProjectMemoryExtraction(
         entries: projectMemoryAgentEntries(input.snapshot, prompt),
         // 工具投影和执行必须共用总结模型的快照，不能由主会话模型执行。
         executeToolCalls: createProjectMemoryAgentToolRunner(runtime, snapshot),
-        imagePolicyRuntime: runtime,
         maxTurns: EXTRACTION_MAX_TURNS,
         registry: runtime.registry,
         renderRequest: (entries) => renderProjectMemoryAgentRequest(snapshot, entries),

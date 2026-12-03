@@ -1250,7 +1250,13 @@ export function createZCodeTaskServiceAdapter(
         ...legacyFile,
         meta: {
           ...legacyMeta,
-          ...(indexedMeta ? { title: indexedMeta.title, unreadAt: indexedMeta.unreadAt } : {}),
+          ...(indexedMeta
+            ? {
+                title: indexedMeta.title,
+                unreadAt: indexedMeta.unreadAt,
+                sortOrder: indexedMeta.sortOrder,
+              }
+            : {}),
         },
         runtime: {
           apiRetry: apiRetryByTaskKey.get(taskKey(params)) ?? null,

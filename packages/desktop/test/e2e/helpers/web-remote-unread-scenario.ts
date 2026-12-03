@@ -8,6 +8,7 @@ import {
   TID_V4_COMPOSER_INPUT,
   TID_V4_COMPOSER_SEND,
   TID_V4_STOP,
+  TID_V4_TIMELINE,
   testId,
 } from "@zcode/shared/test-ids";
 import type { ProjectTask, ProjectTree } from "@zcode/services";
@@ -137,14 +138,12 @@ export function createMobileUnreadScenario() {
   ) {
     await waitMobileTaskView(address);
     await releaseControlledReplay(gate);
-    await page.getByText(response, { exact: false }).first().waitFor({ timeout: 90_000 });
+    const reply = page.getByTestId(TID_V4_TIMELINE).getByText(response, { exact: false }).first();
+    await reply.waitFor({ timeout: 90_000 });
     await page.getByTestId(TID_V4_STOP).waitFor({ state: "hidden", timeout: 60_000 });
-    const row = $(`[data-testid=${JSON.stringify(testId(TID_TASK_ITEM, address.taskId))}]`);
-    await browser.waitUntil(async () => !(await row.$(".animate-spin").isExisting()), {
-      timeout: 60_000,
-      interval: 100,
-    });
-    expect((await readTask(address)).unreadAt).toBeUndefined();
+    // 即使手机已打开会话，完成仍产生未读。收到 marker 后，用真实内容点击触发 CAS。
+    await waitMarker(address, true);
+    await reply.click();
     await waitMarker(address, false);
   }
 
@@ -330,8 +329,10 @@ export function createMobileUnreadScenario() {
         .locator(`[data-session-id=${JSON.stringify(address.taskId)}]`)
         .waitFor({ timeout: 60_000 });
       await waitMobileTaskView(address);
+      expect(await waitMarker(address, true)).toBe(disconnectedMarker);
+      await page.getByTestId(TID_V4_TIMELINE).getByText("MRO03_RECONNECT_DONE").first().click();
       await waitMarker(address, false);
-      evidence[`${width}-reconnect`] = { marker: disconnectedMarker, cleared: true };
+      evidence[`${width}-reconnect`] = { marker: disconnectedMarker, clearedAfterClick: true };
 
       await showMobileTaskHome(page);
       await page.getByTestId(TID_TASK_NEW_BUTTON).first().click();
@@ -452,10 +453,12 @@ export function createMobileUnreadScenario() {
         { timeout: 15_000 },
       );
       await waitMobileTaskView(address);
+      expect(await waitMarker(address, true)).toBe(marker);
+      await native.click(`[data-testid=${JSON.stringify(TID_V4_TIMELINE)}] [data-row-id]`);
       await waitMarker(address, false);
       evidence.backgroundVisible = {
         marker,
-        cleared: true,
+        clearedAfterClick: true,
         visibility: await native.evaluate("document.visibilityState"),
         view: await readMobileTaskView(),
       };

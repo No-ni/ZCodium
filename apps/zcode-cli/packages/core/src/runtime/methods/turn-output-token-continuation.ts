@@ -1,3 +1,4 @@
+import { isOutputLimitRawFinishReason } from "@zcode/shared";
 import type { RuntimeModelTextResult } from "../types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { toTokenUsageInfo } from "../helpers/index.js";
@@ -28,11 +29,6 @@ export const OUTPUT_TOKEN_LIMIT_ERROR_MESSAGE =
   "The model's response exceeded the output token maximum.";
 
 const MAX_OUTPUT_TOKEN_CONTINUATIONS = 3;
-const OUTPUT_LIMIT_RAW_REASONS = new Set([
-  "max_tokens",
-  "max_output_tokens",
-  "model_context_window_exceeded",
-]);
 
 type OutputTokenContinuationDecision = "continue" | "exhausted" | "none";
 
@@ -65,7 +61,12 @@ export function isOutputTokenLimitFinishReason(
   // 第四次仍为成功截断时按输出上限报错，不再额外尝试一次 Reactive Compact。
   // 因此，若服务端持续返回该标记而本地自动压缩未触发，可能多次无效续写后耗尽；
   // 此取舍保留了先续写、按需压缩的原约定，不保证下一次续写一定成功。
-  return finishReason === "length" || OUTPUT_LIMIT_RAW_REASONS.has(rawFinishReason ?? "");
+  // 仅收敛两个 Provider 输出上限原始标记，保留旧的成功超窗截断口径。
+  return (
+    finishReason === "length" ||
+    isOutputLimitRawFinishReason(rawFinishReason) ||
+    rawFinishReason === "model_context_window_exceeded"
+  );
 }
 
 function createOutputTokenContinuationEntry(): RuntimeMessageEntry {

@@ -6,14 +6,39 @@ import {
   parsePersonalProviderConfigMap,
   extractManualModelConfig,
   manualModelConfigSchema,
+  resolveOwnedOrder,
   type ProviderConfigLayerUpdate,
 } from "@zcode/provider";
 
-const CURRENT_SCHEMA_VERSION = 1 as const;
+const CURRENT_SCHEMA_VERSION = 2 as const;
+
+/**
+ * revision 44 的 OpenAI 模板成员。
+ *
+ * ZCodium 定制点：模板不再预置模型。为了让升级前的实例继续显示原成员，
+ * v1→v2 只把这一份历史名单并入个人成员；新建实例不经过该迁移。
+ */
+const LEGACY_OPENAI_TEMPLATE_MODEL_IDS = Object.freeze([
+  "gpt-6-astra",
+  "gpt-5.6-terra",
+  "gpt-6.1-sol",
+  "gpt-6.1-terra",
+  "gpt-6-luna",
+  "gpt-5.6-sol",
+  "gpt-5.6-luna",
+  "gpt-5.6",
+  "gpt-5.4",
+  "gpt-5.4-pro",
+  "gpt-5.4-mini",
+  "gpt-5.4-nano",
+  "gpt-5.3-codex",
+] as const);
 
 type ProviderConfigFileMigration = (input: unknown) => unknown;
 
-const migrations: ReadonlyMap<number, ProviderConfigFileMigration> = new Map();
+const migrations: ReadonlyMap<number, ProviderConfigFileMigration> = new Map([
+  [1, migrateV1ToV2],
+]);
 
 const storedProviderConfigSchema = z
   .object({
@@ -107,6 +132,67 @@ function normalizeLegacyManualRules(input: unknown): unknown {
       return legacy.success ? { ...rule, config: extractManualModelConfig(legacy.data) } : rule;
     }),
   };
+}
+
+function migrateV1ToV2(input: unknown): unknown {
+  if (!isRecord(input)) return input;
+  const config = isRecord(input.config) ? input.config : undefined;
+  const providerConfigRules =
+    config && isRecord(config.providerConfigRules) ? config.providerConfigRules : undefined;
+  const providerRules =
+    providerConfigRules && Array.isArray(providerConfigRules.providerRules)
+      ? providerConfigRules.providerRules
+      : undefined;
+  if (!config || !providerConfigRules || !providerRules) {
+    return { ...input, schemaVersion: CURRENT_SCHEMA_VERSION };
+  }
+  return {
+    ...input,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    config: {
+      ...config,
+      providerConfigRules: {
+        ...providerConfigRules,
+        providerRules: providerRules.map(migrateLegacyOpenAiProviderRule),
+      },
+    },
+  };
+}
+
+function migrateLegacyOpenAiProviderRule(rule: unknown): unknown {
+  if (!isRecord(rule) || rule.templateId !== "openai") return rule;
+  const config = rule.config;
+  if (!isRecord(config)) return rule;
+  const personalModelIds = readModelIdArray(config.personalModelIds);
+  const modelOrder = readModelIdArray(config.modelOrder);
+  // 损坏的数组交给后续 Schema 报错，不在迁移里静默丢弃用户数据。
+  if (personalModelIds === undefined || modelOrder === undefined) return rule;
+  // 按升级前的 Builtin + Personal + modelOrder 有效顺序冻结到 personalModelIds；
+  // 迁移后模板不再提供成员，modelOrder 已没有归属，删除避免下一次写入重排。
+  const effectiveModelIds = resolveOwnedOrder(
+    LEGACY_OPENAI_TEMPLATE_MODEL_IDS,
+    personalModelIds,
+    modelOrder,
+  );
+  const nextConfig: Record<string, unknown> = {
+    ...config,
+    personalModelIds: [...effectiveModelIds],
+  };
+  delete nextConfig.modelOrder;
+  return { ...rule, config: nextConfig };
+}
+
+function readModelIdArray(value: unknown): readonly string[] | undefined {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.every((modelId) => typeof modelId === "string")) {
+    return undefined;
+  }
+  return value;
+}
+
+/** 已规范化的当前版本内容（如 provisioning 信封）不经过历史文件迁移。 */
+export function decodeCurrentProviderConfigContent(config: unknown): ProviderConfigLayerUpdate {
+  return decodeProviderConfigFile({ schemaVersion: CURRENT_SCHEMA_VERSION, config });
 }
 
 export function encodeProviderConfigFile(update: ProviderConfigLayerUpdate) {

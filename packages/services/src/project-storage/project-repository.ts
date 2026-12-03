@@ -11,6 +11,7 @@ import {
 } from "@zcode/shared";
 import type {
   AutoArchiveInput,
+  MoveTaskOrderInput,
   ProjectDirectories,
   ProjectRepositoryContract,
   ProjectTask,
@@ -26,6 +27,11 @@ import {
   readInheritedWorktreePlacement,
 } from "#src/project-storage/legacy-tasks.js";
 import type { ProjectDataRepositoryContract } from "#src/project-storage/purge/contract.js";
+import {
+  moveTaskInRepository,
+  moveTaskOrderInRepository,
+  readNewTaskSortOrder,
+} from "#src/project-storage/task-order.js";
 import {
   assertRemoteProjectRoots,
   assertRemoteTaskDirectories,
@@ -204,6 +210,8 @@ function readTasks(db: DatabaseSync): ProjectTask[] {
         pinned: row.pinned === 1,
         archived: row.archived === 1,
         unreadAt: row.unread_at == null ? undefined : Number(row.unread_at),
+        // 组织视图顺序只来自列；缺省表示旧行/旧库尚未种子化，由启动种子补齐。
+        sortOrder: row.sort_order == null ? undefined : Number(row.sort_order),
         projectId: row.project_id == null ? null : String(row.project_id),
         hostId: String(row.host_id),
       };
@@ -490,36 +498,16 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
   }
 
   moveTask(input: { task: ProjectTaskRef; projectId: string; addMissingRoot?: boolean }): void {
-    transaction(this.db, () => {
-      const project = requireProject(this.db, input.projectId);
-      if (project.deleted) throw new Error("project.deleted");
-      const task = readTask(this.db, input.task);
-      if (!task) throw new Error("project.task-not-found");
-      if (project.hostId !== (this.ownerHostId ?? "local") || task.host_id !== project.hostId)
-        throw new Error("project.cross-host-move");
-      // worktree 任务的 cwd 在受管根目录下，移动会把 worktree 路径变成别的项目的 root（§7.1）。
-      if (typeof task.worktree_root === "string")
-        throw new Error("project.worktree-task-immovable");
-      assertRemoteTaskDirectories(this.ownerHostId, project, String(task.root_path));
-      if (!project.roots.some((root) => root.rootPath === task.root_path)) {
-        if (!input.addMissingRoot) throw new Error("project.root-confirmation-required");
-        this.db
-          .prepare(
-            "INSERT INTO project_roots(project_id,root_path,position,is_primary) VALUES(?,?,?,?)",
-          )
-          .run(
-            project.id,
-            String(task.root_path),
-            project.roots.length,
-            project.roots.length === 0 ? 1 : 0,
-          );
-      }
-      this.db
-        .prepare(
-          "UPDATE tasks SET project_id=?,handoff_pending=handoff_pending | ? WHERE workspace_key=? AND task_id=?",
-        )
-        .run(project.id, OWNERSHIP_DECIDED, resolveWorkspaceKey(input.task), input.task.taskId);
-    });
+    moveTaskInRepository(
+      this.db,
+      input,
+      () => requireProject(this.db, input.projectId),
+      this.ownerHostId,
+    );
+  }
+
+  moveTaskOrder(input: MoveTaskOrderInput): void {
+    moveTaskOrderInRepository(this.db, input, this.ownerHostId);
   }
 
   reorderProjects(ids: string[]): void {
@@ -613,8 +601,8 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
         // fork 正文先由 CLI 提交；Host 在 ACK 对 UI 可见之前持久化父任务归属，避免立即打开时空归属。
         this.db
           .prepare(`INSERT INTO tasks(workspace_key,workspace_path,workspace_identity,task_id,created_at,updated_at,
-          host_id,root_path,project_id,handoff_pending,execution_directories,forked_from_task_id,worktree_root)
-          VALUES(?,?,?,?,0,0,?,?,?,?,?,?,?)`)
+          host_id,root_path,project_id,handoff_pending,execution_directories,forked_from_task_id,worktree_root,sort_order)
+          VALUES(?,?,?,?,0,0,?,?,?,?,?,?,?,?)`)
           .run(
             resolveWorkspaceKey(input.task),
             input.task.workspacePath,
@@ -627,6 +615,8 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
             inherited?.executionDirectories ?? parent.execution_directories ?? null,
             input.parentTaskId,
             inherited?.worktreeRoot ?? null,
+            // 新建行落到目标项目区顶部；已有 CLI 事实后不会再次重排。
+            readNewTaskSortOrder(this.db, String(parent.host_id), directories.projectId),
           );
       } else if (
         parent.host_id !== "local" &&
@@ -713,8 +703,8 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
         }
         // 创建归属必须先于 CLI 首发；空事实不是假会话，列表只读取已有 CLI 事实的行。
         this.db
-          .prepare(`INSERT INTO tasks(workspace_key,workspace_path,workspace_identity,task_id,created_at,updated_at,host_id,root_path,project_id,handoff_pending,execution_directories,worktree_root)
-          VALUES(?,?,?,?,0,0,?,?,?,?,?,?)`)
+          .prepare(`INSERT INTO tasks(workspace_key,workspace_path,workspace_identity,task_id,created_at,updated_at,host_id,root_path,project_id,handoff_pending,execution_directories,worktree_root,sort_order)
+          VALUES(?,?,?,?,0,0,?,?,?,?,?,?,?)`)
           .run(
             key,
             task.workspacePath,
@@ -728,6 +718,8 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
               ? (inherited?.executionDirectories ?? null)
               : JSON.stringify(executionDirectoriesSchema.parse(input.additionalDirectories)),
             placement?.worktreeRoot ?? inherited?.worktreeRoot ?? null,
+            // 新任务落到目标区域（项目区或未归类任务区）顶部。
+            readNewTaskSortOrder(this.db, host, input.projectId),
           );
       }
       const directories = resolveDirectories(this.db, task, this.ownerHostId);

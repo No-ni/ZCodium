@@ -28,7 +28,7 @@
 ## 已确认的产品边界
 
 1. 新产生的 permission/userInput 请求属于用户可感活动，可以更新 `lastActivityAt`；refresh、resume、replay 同一 pending request 不更新时间。
-2. Project / Timeline 使用两层排序：`prewarming/running` 任务先形成置顶运行层，运行层内部固定按 `createdAt` 倒序；非运行层才按用户选择的 `Created` / `Updated` 规则排序。运行中的 `lastActivityAt` 仍可更新展示和活动事实，但不能参与运行层内部排序，避免两个并发 task 因流式事件交替而来回换位。清未读、改标题、pin/archive 等 tasks-index mutation 不改变顺序；grouped view 继续只认显式 `sort_order`。
+2. ~~Project / Timeline 使用两层排序：`prewarming/running` 任务先形成置顶运行层，运行层内部固定按 `createdAt` 倒序；非运行层才按用户选择的 `Created` / `Updated` 规则排序。~~ **本条排序口径已被覆盖，不再是现行规则**：2026-09-09 虚拟项目重构规定时间线严格 `updatedAt` 倒序、运行态不改变顺序；2026-12-03 起组织类区域（项目内/未归类任务区/全局置顶区）改按 Host `tasks.sort_order` 手动顺序，取消运行优先层。现行规则见 `docs/ui/task-grouped-view.md`「组织类区域手动排序」与 `docs/ui/sidebar-task-view-switcher.md`。仍然有效的部分：运行中的 `lastActivityAt` 只更新展示与活动事实、不参与排序；清未读、改标题、pin/archive 等 tasks-index mutation 不改变顺序（pin 现在只改所属区域并落该区域顶部，不改时间）；grouped view 继续只认自己的显式顺序。本条保留仅为说明「并发 task 因流式事件交替换位」的历史根因。
 3. 选择任务立即乐观清除蓝点；持久化失败时撤销 overlay 并重新拉取，蓝点可以回来，不能让 UI 长期撒谎。
 4. 主 leading icon 优先级为 `error > unread > running > none`。permission/userInput 使用独立 attention 标签，可与 leading icon 共存。
 5. 转圈只认当前 sessions-index snapshot/实时投影的 `prewarming/running`；tasks-index 历史 `status=running` 不能单独触发转圈。
@@ -172,6 +172,8 @@ select task
 overlay 只描述 `unreadAt`。成功响应里的 `updatedAt/status/title` 不参与 activity 合并，因而清蓝点不会改变排序。重复选择已读任务是幂等操作，不发无意义写入。
 
 ## 活动与排序时序
+
+> **排序部分已被覆盖（2026-09-09 / 2026-12-03），以下两层 comparator 不是现行规则**，保留仅为记录「流式事件交替换位」的根因与稳定 tie-break 的必要性。现行口径：时间类视图严格时间倒序、运行态不改顺序；组织类区域按 Host `tasks.sort_order` 手动顺序。见 `docs/ui/task-grouped-view.md`「组织类区域手动排序」与 `docs/ui/sidebar-task-view-switcher.md`。活动时间只来自 CLI 镜像、 mutation 不改时间这两条仍然有效。
 
 Project / Timeline（包括桌面和 Web 远控）统一使用两层 comparator：
 

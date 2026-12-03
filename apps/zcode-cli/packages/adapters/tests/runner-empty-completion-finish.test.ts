@@ -36,6 +36,13 @@ function harness(
     reasoning?: unknown[];
     toolCalls?: unknown[];
     chunks?: unknown[];
+    /** 第二次物理请求的返回值；用于验证首次空响应事件被丢弃、第二次有效输出才释放。 */
+    followUp?: {
+      text: string;
+      finishReason?: string;
+      rawFinishReason?: string;
+      usage?: ModelUsage;
+    };
   } = {},
 ) {
   let attempts = 0;
@@ -53,22 +60,41 @@ function harness(
   const runtime: AiSdkModelRuntime = {
     async generateText() {
       attempts += 1;
+      const followUp = attempts === 2 ? output.followUp : undefined;
       return {
         ...completion,
-        text: generatedText,
+        ...(followUp?.finishReason !== undefined
+          ? { finishReason: followUp.finishReason }
+          : {}),
+        ...(followUp?.rawFinishReason !== undefined
+          ? { rawFinishReason: followUp.rawFinishReason }
+          : {}),
+        text: followUp?.text ?? generatedText,
         reasoning: output.reasoning,
         toolCalls: output.toolCalls,
-        usage: output.usage ?? ZERO_USAGE,
+        usage: followUp?.usage ?? output.usage ?? ZERO_USAGE,
       } as never;
     },
     streamText() {
       attempts += 1;
+      const followUp = attempts === 2 ? output.followUp : undefined;
+      const currentText = followUp?.text ?? generatedText;
       return {
         fullStream: (async function* () {
           yield { type: "start" };
-          if (generatedText) yield { type: "text-delta", id: "text", text: generatedText };
+          if (currentText) yield { type: "text-delta", id: "text", text: currentText };
           for (const chunk of output.chunks ?? []) yield chunk;
-          yield { type: "finish", ...completion, totalUsage: output.usage ?? ZERO_USAGE };
+          yield {
+            type: "finish",
+            ...completion,
+            ...(followUp?.finishReason !== undefined
+              ? { finishReason: followUp.finishReason }
+              : {}),
+            ...(followUp?.rawFinishReason !== undefined
+              ? { rawFinishReason: followUp.rawFinishReason }
+              : {}),
+            totalUsage: followUp?.usage ?? output.usage ?? ZERO_USAGE,
+          };
         })(),
       } as never;
     },
@@ -309,4 +335,158 @@ describe.each(["stream", "generate"] as const)("%s empty completion finish seman
       },
     );
   });
+});
+
+// 规则 B：服务端正常受理、照实计费但没给正文。输入计费只证明请求被处理，不证明生成了答案；
+// 旧判定要求零计费，这类假空会绕过重发直接走成功收口。新增分支只看异常终止白名单、不看计费。
+describe("billed empty completion retry (rule B)", () => {
+  const BILLED_USAGE = { inputTokens: 1200, outputTokens: 0, totalTokens: 1200 };
+  const REASONING_OUTPUT = {
+    reasoning: [{ type: "reasoning", text: "thinking" }],
+    chunks: [
+      { type: "reasoning-start", id: "reasoning" },
+      { type: "reasoning-delta", id: "reasoning", text: "thinking" },
+      { type: "reasoning-end", id: "reasoning" },
+    ],
+  };
+
+  it.each([
+    { mode: "stream", finishReason: "other" },
+    { mode: "stream", finishReason: "unknown" },
+    { mode: "stream", finishReason: "error" },
+    { mode: "stream", finishReason: " OTHER " },
+    { mode: "stream", finishReason: "Error" },
+    { mode: "generate", finishReason: "other" },
+    { mode: "generate", finishReason: "unknown" },
+    { mode: "generate", finishReason: "error" },
+    { mode: "generate", finishReason: " OTHER " },
+    { mode: "generate", finishReason: "Error" },
+  ] as const)(
+    "retries once when input is billed but no text is returned ($mode / $finishReason)",
+    async ({ mode, finishReason }) => {
+      const run = harness(finishReason, undefined, "direct", "", { usage: BILLED_USAGE });
+      await run.read(mode);
+
+      expect(run.attempts).toBe(2);
+      expect(run.status.filter((event) => event.type === "model_retry_scheduled")).toHaveLength(1);
+    },
+  );
+
+  it.each(["stream", "generate"] as const)(
+    "discards a billed empty first attempt and returns only the second valid output (%s)",
+    async (mode) => {
+      const run = harness("other", undefined, "direct", "", {
+        usage: BILLED_USAGE,
+        followUp: {
+          text: "valid answer",
+          finishReason: "stop",
+          usage: { inputTokens: 1200, outputTokens: 5, totalTokens: 1205 },
+        },
+      });
+      const result = await run.read(mode);
+
+      expect(run.attempts).toBe(2);
+      expect(run.status.filter((event) => event.type === "model_retry_scheduled")).toHaveLength(1);
+      if (mode === "generate") {
+        expect(result).toMatchObject({ finishReason: "stop", text: "valid answer" });
+      } else {
+        // 第一次空 attempt 的 start/finish 不向 core 泄漏，只看到第二次的正文与一次 finish。
+        expect(run.events.filter((event) => event.type === "text_delta")).toMatchObject([
+          { text: "valid answer" },
+        ]);
+        expect(run.events.filter((event) => event.type === "finish")).toHaveLength(1);
+      }
+    },
+  );
+
+  it.each(["stream", "generate"] as const)(
+    "does not resend when reasoning was already visible (%s)",
+    async (mode) => {
+      // 非空思考已实时展示，越过 adapter 可重放边界；交给 core 流恢复，不在请求层重发。
+      const run = harness("other", undefined, "direct", "", {
+        usage: BILLED_USAGE,
+        ...REASONING_OUTPUT,
+      });
+      await run.read(mode);
+
+      expect(run.attempts).toBe(1);
+      expect(run.status.some((event) => event.type === "model_retry_scheduled")).toBe(false);
+    },
+  );
+
+  it.each(["stream", "generate"] as const)(
+    "does not resend a billed empty output-limit completion (%s)",
+    async (mode) => {
+      // 白名单只认 other/unknown/error：非零计费的空内容输出上限不得多发一次物理请求，
+      // 否则会改变续写的真实请求数。零计费的同类响应仍按规则 A 保持既有那一次重发。
+      // 非标准网关把输出上限归一化成 other、原始标记仍是 max_tokens/max_output_tokens 时同样不多发，
+      // 与 core `isOutputTokenLimitFinishReason` 同时看归一化与原始标记的口径一致。
+      for (const entry of [
+        { finishReason: "length", rawFinishReason: undefined },
+        { finishReason: "length", rawFinishReason: "max_tokens" },
+        { finishReason: "other", rawFinishReason: "max_tokens" },
+        { finishReason: "other", rawFinishReason: "max_output_tokens" },
+        { finishReason: "unknown", rawFinishReason: "max_output_tokens" },
+        // 归一化只做 trim + 大小写；Provider 原始标记的大小写和空格变体必须同口径。
+        { finishReason: "length", rawFinishReason: " MAX_TOKENS " },
+        { finishReason: "other", rawFinishReason: " MAX_OUTPUT_TOKENS " },
+        { finishReason: "unknown", rawFinishReason: "Max_Output_Tokens" },
+      ]) {
+        const run = harness(entry.finishReason, entry.rawFinishReason, "direct", "", {
+          usage: BILLED_USAGE,
+        });
+        await run.read(mode);
+
+        expect(run.attempts).toBe(1);
+        expect(run.status.some((event) => event.type === "model_retry_scheduled")).toBe(false);
+      }
+    },
+  );
+
+  it.each(["stream", "generate"] as const)(
+    "keeps normal stop and content-filter markers out of the billed resend (%s)",
+    async (mode) => {
+      for (const entry of [
+        { finishReason: "stop", rawFinishReason: undefined },
+        { finishReason: "tool-calls", rawFinishReason: undefined },
+        { finishReason: "other", rawFinishReason: "content_filter" },
+        { finishReason: "other", rawFinishReason: "refusal" },
+      ]) {
+        const run = harness(entry.finishReason, entry.rawFinishReason, "direct", "", {
+          usage: BILLED_USAGE,
+        });
+        await run.read(mode);
+
+        expect(run.attempts).toBe(1);
+        expect(run.status.some((event) => event.type === "model_retry_scheduled")).toBe(false);
+      }
+    },
+  );
+
+  it.each(["stream", "generate"] as const)(
+    "still fails as context exceeded instead of resending a billed empty overflow (%s)",
+    async (mode) => {
+      // 超窗有明确原因，走既有失败链交给 core 压缩恢复，不叠加空响应重发。
+      const run = harness("other", "model_context_window_exceeded", "direct", "", {
+        usage: BILLED_USAGE,
+      });
+
+      await expect(run.read(mode)).rejects.toMatchObject({
+        code: ModelErrorCode.ModelContextExceeded,
+      });
+      expect(run.attempts).toBe(1);
+      expect(run.status.some((event) => event.type === "model_retry_scheduled")).toBe(false);
+    },
+  );
+
+  it.each(["stream", "generate"] as const)(
+    "does not resend a billed completion that has text (%s)",
+    async (mode) => {
+      const run = harness("other", undefined, "direct", "valid answer", { usage: BILLED_USAGE });
+      await run.read(mode);
+
+      expect(run.attempts).toBe(1);
+      expect(run.status.some((event) => event.type === "model_retry_scheduled")).toBe(false);
+    },
+  );
 });

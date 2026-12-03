@@ -15,17 +15,14 @@ import { logger } from "@/logger.js";
 import { toast } from "@/components/ui/toast.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import { buildTaskEntityKey, buildTaskWorkspaceKey } from "@/lib/taskQueryCache.js";
+import { useTaskQueryCacheStore } from "@/store/taskQueryCacheStore.js";
 import {
-  markTaskQueryCacheScopesStale,
-  reconcileTaskQueryCacheUnread,
-  rollbackTaskQueryCacheUnread,
-  setTaskQueryCacheUnreadOverlay,
-  useTaskQueryCacheStore,
-} from "@/store/taskQueryCacheStore.js";
-import { getRemoteWorkspaceSession } from "@/store/remoteWorkspaceSessionStore.js";
+  markTaskReadWithCompareAndClear,
+  resolveTaskReadServices,
+} from "@/hooks/taskReadClear.js";
 import { useTabStoreApi } from "@/store/TabStoreProvider.js";
 import { isWorkspaceTab } from "@/store/tabStore.js";
-import { bumpTaskListMembershipVersion } from "@/v4/taskListMembershipVersion.js";
+import { getRemoteWorkspaceSession } from "@/store/remoteWorkspaceSessionStore.js";
 import {
   onTaskNavigationCommitted,
   onTaskNavigationRequested,
@@ -171,43 +168,18 @@ export function useWorkspaceTaskNavigation({
         // 当用户再次点击当前 task 时，不会重新走 restore，磁盘里的 unreadAt 就会残留，
         // 表现成“已经点开看过了，但重启 app 后又回到未读”。
         // 这里把显式选择 task 也视为已读入口，保证同一条 task 重复进入时也能清掉持久化未读状态。
-        // v4 任务行已由 query cache 渲染，只更新旧 Zustand unread map
-        // 不会让蓝点重渲染。先对精确 entity key 加字段级 overlay，服务端回包
-        // 后再 reconcile；期间的旧 membership 刷新也不能把蓝点写回来。
-        setTaskQueryCacheUnreadOverlay(targetTask, undefined);
-        const targetServices = resolvedRemoteSessionId
-          ? (getRemoteWorkspaceSession(resolvedRemoteSessionId)?.services ?? null)
-          : isRemoteWorkspace
-            ? null
-            : baseServices;
-        if (!targetServices) {
-          // 远程 workspace 断开时不能按相同 workspacePath 回退到
-          // 其他 remote session 或本地 base services，否则会把另一个工作区的未读状态清掉。
-          rollbackTaskQueryCacheUnread(targetTask, previousUnreadAt);
-          logger.warn(
-            `[App] 选择 task 时跳过未读持久化，远程 workspace 未连接 workspace=${targetWorkspacePath} taskId=${taskId}`,
-          );
-        } else {
-          void targetServices.zcodeTaskService
-            .setTaskUnread({
-              ...targetTask,
-              unread: false,
-              expectedUnreadAt,
-            })
-            .then((meta) => {
-              reconcileTaskQueryCacheUnread(targetTask, meta.unreadAt);
-              bumpTaskListMembershipVersion();
-            })
-            .catch((error: unknown) => {
-              rollbackTaskQueryCacheUnread(targetTask, previousUnreadAt);
-              markTaskQueryCacheScopesStale([targetTask]);
-              bumpTaskListMembershipVersion();
-              logger.warn(
-                `[App] 选择 task 时清除未读状态失败 workspace=${targetWorkspacePath} taskId=${taskId}:`,
-                error instanceof Error ? error.message : String(error),
-              );
-            });
-        }
+        // overlay、CAS、失败回滚和重复点击折叠统一收在共享合同里，避免各入口各写一份。
+        void markTaskReadWithCompareAndClear({
+          targetTask,
+          expectedUnreadAt,
+          previousUnreadAt,
+          services: resolveTaskReadServices({
+            remoteSessionId: resolvedRemoteSessionId,
+            isRemoteWorkspace,
+            baseServices,
+          }),
+          logLabel: "[App] 选择 task 时",
+        });
       }
 
       // slashCommands 是 workspace identity 级目录，不是 task projection。

@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { runWithModelInvocationContext, type ModelInputMessage } from "@zcode/contracts";
+import { describe, expect, it, vi } from "vitest";
+import { markMediaPolicySettled, withMediaPolicyLayer } from "../src/runtime/helpers/media-budget.js";
 import { OffPeakLifecycle, type OffPeakLifecycleEvent } from "../src/runtime/off-peak/lifecycle.js";
 import { OffPeakTicketAuthority } from "../src/runtime/off-peak/model-binding.js";
 import { createTestRuntimeModel } from "./test-runtime-model.js";
@@ -132,6 +134,39 @@ describe("闲时模型请求换票", () => {
     expect(await outcome).toBe("done");
     expect(signals.every((signal) => signal?.aborted)).toBe(true);
     binding.release();
+  });
+
+  it("换票后复用同一组已投影消息", async () => {
+    const { authority, events } = fixture();
+    const binding = authority.createBinding();
+    const messages: ModelInputMessage[] = [{
+      role: "user",
+      content: [{ type: "image", mediaType: "image/png", dataUrl: "data:image/png;base64,eA==" }],
+    }];
+    const requests: ModelInputMessage[][] = [];
+    const resolveModelImagePolicy = vi.fn(async () => undefined);
+    const model = binding.wrap(withMediaPolicyLayer({
+      ...createTestRuntimeModel({ generateText: async () => result }),
+      async *streamText(request) {
+        requests.push(request.messages);
+        if (requests.length === 1) throw expired();
+      },
+    }, { resolveModelImagePolicy }));
+    const pending = runWithModelInvocationContext(markMediaPolicySettled({}, messages), () =>
+      model.streamText({ messages }),
+    )[Symbol.asyncIterator]().next();
+    const done = expect(pending).resolves.toMatchObject({ done: true });
+    try {
+      await expect.poll(() => events.some((event) => event.type === "ticket_needed")).toBe(true);
+      authority.replaceTicket(1, "two", { headers: { ticket: "two" } });
+      await done;
+      expect(requests).toHaveLength(2);
+      expect(requests[0]).toBe(messages);
+      expect(requests[1]).toBe(messages);
+      expect(resolveModelImagePolicy).toHaveBeenCalledTimes(0);
+    } finally {
+      binding.release();
+    }
   });
 
   it("关闭失败不覆盖原始业务错误", async () => {

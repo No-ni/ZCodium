@@ -31,7 +31,18 @@ export type ProjectTask = import("@zcode/shared").ZCodeTaskMeta & {
   hostId: string;
   pinned: boolean;
   archived: boolean;
+  /** 来自 tasks.sort_order 列；只保证在同一组织区域内可比较，旧行/旧服务缺省。 */
+  sortOrder?: number;
 };
+
+/**
+ * 单节点 + 锚点重排命令（与分组 move 同形）。锚点 side 表示移动节点放在锚点前/后，
+ * 只做同一组织区域内的顺序调整；跨区域移动仍由 moveTask 负责。
+ */
+export interface MoveTaskOrderInput {
+  task: ProjectTaskRef;
+  anchor: { task: ProjectTaskRef; side: "before" | "after" };
+}
 export interface ProjectTree {
   legacySingleRoot?: true;
   projects: VirtualProject[];
@@ -86,6 +97,8 @@ export interface ProjectRepositoryContract {
   /** 在写事务内只为空项目初始化 root；并发编辑已添加的目录优先。 */
   initializeProjectRoot(id: string, path: string): VirtualProject;
   moveTask(input: { task: ProjectTaskRef; projectId: string; addMissingRoot?: boolean }): void;
+  /** 同区域单节点重排；来源/锚点已被其它端改过时报 task-order.stale-*，调用方刷新。 */
+  moveTaskOrder(input: MoveTaskOrderInput): void;
   reorderProjects(ids: string[]): void;
   resolveSessionDirectories(task: ProjectTaskRef): ProjectDirectories;
   /**

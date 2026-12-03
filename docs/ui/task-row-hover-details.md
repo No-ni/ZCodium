@@ -84,9 +84,20 @@
 - 分组视图中，任务卡保留原 Tooltip 的 `+/-` 变更统计，避免悬停时行内统计被操作按钮替换后完全丢失。
 - `bucket` 仍按 worktree 规范显示；是否隐藏 bucket 属于独立产品决策，见 `docs/git/worktree.md` §3.7。
 
+## 行内操作条的显示判定
+
+任务行的置顶/归档等操作按钮与任务卡是两套展示态，判定口径不同：
+
+- 操作条只在**鼠标真的悬停在行上**，或**键盘导航到该行**（真实键盘焦点，`:focus-visible`）时显示。
+- 鼠标移开行即隐藏；鼠标关闭右键菜单后焦点回灌到行、但鼠标不在行上时**不显示**。
+- 任务行右键菜单是**非模态**的（`ContextMenu modal={false}`），对齐项目行先例（项目行菜单注释：避免退出动画与编辑弹窗交错后残留指针锁）。非模态只表示不锁外部指针、不给外部内容加 `aria-hidden`；菜单关闭（点外部、选菜单项、`Esc`）时浏览器/Radix **仍可能把焦点交回打开前的行**，不依赖拦截这次回焦。操作条不常驻靠的是只认真实 hover 与 `:focus-visible` 键盘焦点：鼠标早已离开时回灌的焦点不点亮操作条。完整口径见[任务行右键菜单](task-list-context-menu.md#交互说明)。
+- 任务卡沿用本文「触发与关闭」的 hover intent 与 `:focus-visible` 规则；操作条的键盘焦点守卫与任务卡同一口径，不另立第二套焦点判定。
+- **刻意保留**：归档二次确认按钮是显式等待用户决策的状态，鼠标移开后仍保持可见，方便稳定点第二下确认；`Esc` 或行外点击取消。此项不受操作条隐藏规则影响。
+
 ## 验证
 
 - E2E：`packages/desktop/test/e2e/conversation-session/task-management/manual-review/pending/conversation-session-task-row-hover-details.test.ts`（pending）。覆盖按项目行与按分组行悬停、卡片字段、移出关闭。
+- 「右键 × 悬停」交叉 E2E：在任务行与未读标志上右键，分别用点外部、选菜单项、`Esc` 关闭菜单后把鼠标移开行，断言操作条不残留；另断言 Tab 键盘导航到行时操作条显示、归档二次确认在鼠标移开后保留。见 [ZC4-ROW-01](../specs/zcodium/acceptance.md#zc4-row-01-任务行操作条)。
 - 远程守卫：`conversation-session-project-device-selection.test.ts` 在远程会话行 hover 时断言 `task-row-details` 出现，且 `remote-identity-details` 不出现。
 - 桌面与手机远控分别验证：桌面悬停出现卡片，手机远控/触屏不出现且单击仍打开会话。
 - 卡片内右键验证系统原生“复制”菜单可用。

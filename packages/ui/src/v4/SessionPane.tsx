@@ -155,6 +155,14 @@ import {
 import { useWorkflowRunJournalSummaries } from "@/hooks/useWorkflowRunJournalSummaries.js";
 import { usePlanIdentitySnapshot } from "@/hooks/usePlanIdentitySnapshot.js";
 import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
+import { useIndexedTaskMeta } from "@/hooks/useWorkspaceActiveTaskState.js";
+import {
+  markTaskReadWithCompareAndClear,
+  notifyTaskContentReadIntent,
+  readTaskQueryCacheUnreadAt,
+  resolveNewestKnownUnreadAt,
+  resolveTaskReadServices,
+} from "@/hooks/taskReadClear.js";
 import { selectGenUiModelContext } from "@zcode/shared/gen-ui";
 import { useWorkspaceHomePath } from "@/hooks/useWorkspaceHomePath.js";
 import { prepareWorkspaceWithZCodeSessionService } from "@/hooks/useWorkspacePrepare.js";
@@ -749,6 +757,65 @@ export function SessionPane({
     (worktreeAvailable
       ? undefined
       : intl.formatMessage({ id: "workspaceSidebar.unavailableLocalDirectory" }));
+  // pane 自身订阅 Host tasks-index 的精确 meta，作为用户这次点击的入口快照；
+  // 只读/观察 pane 不读也不清，避免为不会展示的会话额外读取。
+  const unreadEligible = Boolean(
+    sessionId && sessionId !== "draft" && !readOnly && !selectionSideChat,
+  );
+  const indexedTaskMeta = useIndexedTaskMeta({
+    workspacePath,
+    workspaceIdentity,
+    remoteSessionId,
+    taskId: unreadEligible ? sessionId : null,
+  });
+  // 已读入口按 pane 自己的会话绑定和 workspace scope 解析完整地址；不再经壳层 activeTaskId 门控。
+  // 观察类 pane（只读/subagent 详情/划词副屏）不是任务列表里的会话查看入口，不参与已读。
+  const handleConversationMarkRead = useCallback(() => {
+    if (!sessionId || sessionId === "draft" || readOnly || selectionSideChat) {
+      return;
+    }
+    const targetTask = {
+      taskId: sessionId,
+      workspacePath,
+      ...(workspaceIdentity?.trim() ? { workspaceIdentity } : {}),
+    };
+    // 先告知在途完成写队列：本次是内容区确认点击，写入回包后只清该次写入的精确 marker。
+    notifyTaskContentReadIntent(targetTask);
+    // 入口快照优先用本 pane 订阅到的 Host meta；query row 可能先收到 reconcile 的新 marker。
+    // unreadAt 严格递增，取两者较大值，避免用过期 marker 发出无意义 no-op。
+    const expectedUnreadAt = resolveNewestKnownUnreadAt(
+      indexedTaskMeta?.taskId === sessionId ? indexedTaskMeta.unreadAt : undefined,
+      readTaskQueryCacheUnreadAt(targetTask),
+    );
+    if (typeof expectedUnreadAt !== "number") {
+      return;
+    }
+    // 手机远控 Root 的 base services 就是目标 Host bridge；桌面远端必须按 pane 的
+    // remoteSessionId 精确路由，缺 session 时 fail-closed，绝不回退本地 base。
+    const services = compactForRemoteControl
+      ? baseWorkspaceServices
+      : resolveTaskReadServices({
+          remoteSessionId,
+          isRemoteWorkspace: Boolean(workspaceIdentity?.trim() || remoteSessionId),
+          baseServices: baseWorkspaceServices,
+        });
+    void markTaskReadWithCompareAndClear({
+      targetTask,
+      expectedUnreadAt,
+      services,
+      logLabel: "[App] 点击会话内容时",
+    });
+  }, [
+    baseWorkspaceServices,
+    compactForRemoteControl,
+    indexedTaskMeta,
+    readOnly,
+    remoteSessionId,
+    selectionSideChat,
+    sessionId,
+    workspaceIdentity,
+    workspacePath,
+  ]);
   const newTaskComposerScope = useMemo(
     () => resolveComposerScope(composerProjectId, workspaceIdentity, composerClientNamespace),
     [composerProjectId, workspaceIdentity, composerClientNamespace],
@@ -6857,6 +6924,7 @@ export function SessionPane({
                     onLoadAllOlder={state.editPresentation ? undefined : handleLoadAllOlder}
                     turnNavigatorDirectoryRevision={state.turnNavigatorDirectoryRevision}
                     bottomDock={conversationBottomDock}
+                    onMarkTaskRead={handleConversationMarkRead}
                     hideTurnNavigator={shareSelectionPanelVisible && !compactForRemoteControl}
                     backgroundScrollLocked={false}
                     headerSlot={

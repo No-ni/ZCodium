@@ -218,7 +218,9 @@ Adapter 在成功 finish/completed 前将其转换为已有 `ModelContextExceede
 
 部分非标准 OpenAI-compatible 服务会在 Chat Completions 返回
 `finish_reason=max_tokens`。AI SDK 对该未知枚举保留 `rawFinishReason=max_tokens`，normalized 值可能为
-`other`；runtime 的 raw-reason 兼容分支仍会继续恢复。adapter focused wire test 固定这个
+`other`；runtime 的 raw-reason 兼容分支仍会继续恢复。该 raw-reason 判定与空响应分类共用同一份
+CLI 共享纯函数，对标记做 `trim` + 大小写归一化；`providerMetadata.rawFinishReason` 等诊断仍保留原始值。
+adapter focused wire test 固定这个
 `other + raw=max_tokens` 例子，Desktop OTC11 则使用两种标准协议各自的原生终态验证端到端归一化。
 Runtime 一旦结合 normalized/raw reason 和完整 tool-call 事实确认本 step 属于 output-limit，必须在生成
 `ModelComplete`、usage fact 和 transcript finish 前把 canonical `finishReason` 统一为 `length`；adapter
@@ -228,8 +230,8 @@ network/model-io、Runtime diagnostics 与 `providerMetadata.rawFinishReason` �
 call 的优先级高于 output-limit；判断使用 adapter 已经完成组装的全部 tool calls，而不是只看本地可执行
 tool calls。例外是服务端内置工具轮次（见 `apps/zcode-cli/docs/design/v2/model/anthropic-stream-compat.md`
 「Provider 内置工具多轮回放」）：这些调用在流中已切成带结果的前序轮次单独提交，不属于本 step 的最终调用，
-不参与本判断；最后一轮被截断时照常续写。web_search 等未切轮的 provider 调用仍按完整 tool call 处理。只有命中上述 output-limit 判据时，text、reasoning 和 usage 全空的响应才允许恢复；其他空
-响应继续走 suspicious-empty 错误。
+不参与本判断；最后一轮被截断时照常续写。web_search 等未切轮的 provider 调用仍按完整 tool call 处理。只有命中上述 output-limit 判据时，text、reasoning 和 usage 全空的响应才允许走续写恢复；其他空
+响应按[流式错误与重试](../apps/zcode-cli/docs/design/v2/model/stream-error-retry.md#空响应判定core-与请求层)的规则 A/B 判定：异常终止（`other`/`unknown`/`error`）且无正文、无工具调用即判失败，不看计费与思考；正常结束的空内容仍是已知边界。续写优先级与 3 次上限不变，空内容的 output-limit 不判空响应失败。
 
 恢复最多追加 3 条 user-role Continue，因此一次恢复链最多产生 4 次正常模型请求。文案必须保持
 完全一致：

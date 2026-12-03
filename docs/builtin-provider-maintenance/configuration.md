@@ -57,6 +57,8 @@ flowchart TD
 
 `builtinModelIds` 决定模板成员；`templateModelRules` 的 `templateId + modelId` 决定该成员默认启停及差异。增加规则不会添加成员；`modelOrder` 只排序已有成员。当前所有模板成员都有精确启停声明，新增时保持这一可审查性。
 
+2026-12-03 定制：`openai` 模板不再声明 `builtinModelIds`，新建实例初始为空；升级前的个人实例由 Personal Config `v1→v2` 迁移保留 revision 44 的 13 个成员并冻结顺序。OpenAI 的 `templateModelRules` 继续保留，供用户重新获取同名模型时继承，不再以模板成员名单判断规则是否有效。未适配的现代 GPT 由 `modelRules` 兜底：4o/4.1/5+，排除 image/audio/realtime/tts/transcribe/oss，默认文本+图片和 `low/medium/high/xhigh/max`，不声明 PDF、视频、音频和结构化输出；已知 GPT 精确规则在其后叠加并覆盖兜底。GPT 智能容量硬上限 `272,000` 由 Provider 解析层统一裁剪，即使目录返回更大上下文也不抬高。
+
 ### 供应商展示顺序
 
 2026-10-26 确认，revision 37 整理模板发布顺序。排序以查找入口为目的，不按接入时间、模型发布时间、价格、模型数量或实时热度重排品牌。最新模型优先维护和默认启用，不等于品牌随新品发布改变位置。

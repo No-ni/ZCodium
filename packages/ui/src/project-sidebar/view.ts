@@ -13,7 +13,10 @@ import type {
   WindowHostControllerTaskActivity,
 } from "@/project-sidebar/contract.js";
 import { attachTaskListRowActivity } from "@/v4/taskListRowActivity.js";
-import { compareTaskListItemsByTime, compareZCodeTaskListItems } from "@/lib/taskListOrdering.js";
+import {
+  compareTaskListItemsByManualOrder,
+  compareTaskListItemsByTime,
+} from "@/lib/taskListOrdering.js";
 import { buildTaskEntityKey } from "@/lib/taskQueryCache.js";
 import { LEGACY_SINGLE_ROOT_PROJECT_PREFIX } from "@/project-sidebar/contract.js";
 import {
@@ -67,19 +70,31 @@ export type ProjectRowSelection =
   | { kind: "unread" }
   | { kind: "pinned" };
 
-/** 选择器和行列表共用同一比较器，避免时间线在渲染时又被运行优先覆盖。 */
+/**
+ * 选择器和行列表共用同一比较器，避免时间线在渲染时又被运行优先覆盖。
+ * 组织类区域（项目内/未归类任务区/置顶区）读 Host 手动顺序；时间类视图仍按时间。
+ */
 export function compareProjectTaskRows(
   left: ProjectTask,
   right: ProjectTask,
   kind: ProjectRowSelection["kind"],
 ): number {
+  if (kind === "timeline" || kind === "unread") {
+    return (
+      compareTaskListItemsByTime(left, right, "updated") ||
+      JSON.stringify([right.hostId, buildTaskEntityKey(right)]).localeCompare(
+        JSON.stringify([left.hostId, buildTaskEntityKey(left)]),
+      )
+    );
+  }
+  // 修复原因：sort_order 只在 Host 自己的组织区域内有意义（region = hostId + pinned + projectId）。
+  // 全局置顶区聚合多个 Host 的行，直接比数值会让各 Host 独立播种的 0..n-1 交错，而跨 Host 拖动
+  // 又被行内区域判定禁用，用户无法修正。组织类区域先按 Host 分区（沿用既有 hostId 决胜方向），
+  // 区内再按手动顺序；时间类视图不参与手动顺序，口径不变。
+  if (left.hostId !== right.hostId) return right.hostId.localeCompare(left.hostId);
   return (
-    (kind === "timeline" || kind === "unread"
-      ? compareTaskListItemsByTime(left, right, "updated")
-      : compareZCodeTaskListItems(left, right, "updated")) ||
-    JSON.stringify([right.hostId, buildTaskEntityKey(right)]).localeCompare(
-      JSON.stringify([left.hostId, buildTaskEntityKey(left)]),
-    )
+    compareTaskListItemsByManualOrder(left, right, "updated") ||
+    buildTaskEntityKey(right).localeCompare(buildTaskEntityKey(left))
   );
 }
 /** 只从 Host 已提交的行派生显示；相同 cwd 不代表相同项目。 */

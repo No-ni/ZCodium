@@ -542,6 +542,12 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
         videoCacheRootDir: join(storageRoot, "cli", "video-cache"),
       });
     const imageProcessorPort = options.imageProcessorPort ?? createJimpImageProcessorAdapter();
+    // 父会话的图片策略依赖只构造一次，主 runtime、脚本 workflow child、dwf actor 与
+    // expert/workflow facade 共用同一份 resolver + 处理器接线，避免各装配线重复手写。
+    const imagePolicyRuntime = {
+      imageProcessorPort,
+      resolveModelImagePolicy: options.resolveModelImagePolicy,
+    };
     const messageEnabled = isMessageEnabled(options.env ?? process.env);
     const sessionMailboxPort =
       options.sessionMailboxPort ??
@@ -814,7 +820,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       configResult,
       fileSystemPort,
       httpClientPort,
-      imageProcessorPort,
+      ...imagePolicyRuntime,
       pdfDocumentPort,
       logger,
       modelFactory,
@@ -893,7 +899,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
                   configResult,
                   fileSystemPort,
                   httpClientPort,
-                  imageProcessorPort,
+                  ...imagePolicyRuntime,
                   logger,
                   // 父会话的 model factory：actor 与主 turn 从同一份 Registry 视图造 Model，
                   // 不各自冻结一份。
@@ -1052,7 +1058,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       browserControlPort,
       fileSystemPort,
       httpClientPort,
-      imageProcessorPort,
+      ...imagePolicyRuntime,
       pdfDocumentPort,
       artifactStore,
       contextSourcePort:
@@ -1074,7 +1080,6 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       providerRuntimeHeadersPort: options.providerRuntimeHeadersPort,
       readReplyLanguage: options.readReplyLanguage,
       resolveEffectiveModelSelection: options.resolveEffectiveModelSelection,
-      resolveModelImagePolicy: options.resolveModelImagePolicy,
       resolveSummaryModelSelection: async (purpose) => {
         const selection = await options.resolveSummaryModelSelection?.(purpose);
         if (!selection) return undefined;
@@ -1163,7 +1168,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       cliStorageRoot,
       configResult,
       eventSink: options.eventSink,
-      imageProcessorPort,
+      ...imagePolicyRuntime,
       pdfDocumentPort,
       logger,
       modelFactory,

@@ -160,6 +160,7 @@ Core columns:
 - `unread_at`
 - `last_unread_at`
 - `pinned`
+- `sort_order`
 - `archived`
 - `deleted`
 - `title_overridden`
@@ -178,6 +179,24 @@ Indexes cover active workspace list queries, pinned list queries, archived list 
 - `unread_at` is authoritative over the copy in `meta_json`. Writes that do not explicitly mutate
   unread state must preserve the current row value at the SQLite conflict boundary, so a stale
   snapshot from another Host cannot roll back a newer marker.
+- `sort_order` (enabled 2026-12-03) is the Host-owned display order inside one organization region:
+  the host-scoped pinned region when `pinned=1`, otherwise the host-scoped `project_id` region
+  (`NULL` = the ungrouped "Tasks" region). Archived/deleted rows are excluded. It is an organization
+  sequence number, **not a time**: it never derives from `Date.now()` or from any `cli_*` mirror, and
+  writing it never touches `cli_*` or update-time columns. The column is authoritative over
+  `meta_json`, which strips `sortOrder` on serialization so no second copy exists. New rows land at
+  the region top (`min(sort_order) - 1`), reordering is a single-node + anchor write transaction that
+  re-validates source and anchor and reindexes only that region, and startup seeding is idempotent.
+  A self-anchor submission (`task` == `anchor`) is a no-op, not a stale rejection. Re-entering a region
+  re-places the row at its top: pin state changes, unarchive (`archived` 1→0, because archived rows keep
+  their old value while being excluded from region `min`, so a task created during archival would
+  otherwise collide), and `moveTask` **only when `project_id` actually changes** — a same-project move
+  or a drop on the task's own project header must not reorder. Cross-host aggregation (the global
+  pinned region) is partitioned by host in the UI comparator; values are only comparable within one
+  host region.
+  The column already existed as an additive column, so no new migration was added. Product ordering
+  rules: `docs/ui/task-grouped-view.md` "组织类区域手动排序"; persistence contract:
+  `packages/services/src/project-storage/CONTRACT.md`.
 - Every task-index connection uses a bounded SQLite busy timeout. Additive schema migrations are
   idempotent under concurrent Host startup: after lock contention, a duplicate-column result is
   accepted only when the column is present.

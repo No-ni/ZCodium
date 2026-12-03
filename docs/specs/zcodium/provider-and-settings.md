@@ -22,6 +22,9 @@
 - 自定义 API 渠道保存后，允许手动拉取模型目录。Renderer 先完成同一张渠道卡的草稿保存，再通过该设备 `provider-settings` RPC 读取保存后的 base URL、协议和鉴权；Host 不直接信任 Renderer 提供的端点或 Key。网络只访问显式配置的 Provider，禁止重定向及官方服务回退。OpenAI 兼容与 Anthropic 分别按适用模型目录路径与鉴权头发送；候选限量去重。没有目录能力、网络失败或响应为空时保留手动添加。
 - 拉取结果只作为候选，已有模型不覆盖。用户勾选确认才通过既有 `addPersonalModel` 写入；失败项可重试，切换渠道后不应用旧结果。目录明确给出的有效上下文/输出数字可补充模型参数，不凭模型名猜数字。未提供则沿用规则。
 - 智能容量上限在 Provider 规则解析层生效，具体阈值以[定制总表](product-boundaries.md)为准。预览与执行 Registry 共用规则，保留输出参数映射，不改原始目录或批量重写已保存的配置。
+- OpenAI 模板不预置模型成员。新建实例从空模型列表开始，保存连接信息后由用户手动获取模型；升级前的存量实例通过个人配置 `schemaVersion 1 → 2` 一次性迁移，把原 13 个模板成员按原有效顺序并入个人成员并保留启停，其他字段不重写。迁移只处理 `templateId=openai` 的个人实例。
+- GPT 家族的智能容量使用 `272,000` 硬上限，即使模型目录明确返回更大上下文也按 272K 显示和执行；关闭智能配置后的完整手动值不在裁剪范围内。其他模型继续使用原有 `≥ 1,000,000 → 400,000` 规则。
+- 未适配的现代 GPT（4o/4.1/5+，排除 image/audio/realtime/tts/transcribe/oss）由通用 `modelRules` 兜底：默认文本与图片、思考档位 `low/medium/high/xhigh/max`，不声明 PDF、视频、音频和结构化输出。已知 GPT 的精确规则在兜底之后叠加，继续覆盖上下文、能力和档位；OpenAI Chat Completions 只发送 `reasoning_effort`，Responses 继续发送 `reasoning.effort`。
 
 ```mermaid
 sequenceDiagram

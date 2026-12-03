@@ -1,4 +1,4 @@
-import type { FileEntry } from "@zcode/shared";
+import { resolveWorkspaceKey, type FileEntry } from "@zcode/shared";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
@@ -31,6 +31,7 @@ export type {
   ProjectRoot,
   SaveProjectInput,
   ProjectDirectories,
+  MoveTaskOrderInput,
   ProjectDataPort,
   ProjectDataSession,
   ProjectDataMeasure,
@@ -121,6 +122,22 @@ const saveProjectSchema = z
     (value) => !value.restoreProjectId || value.roots !== undefined,
     "project.restore-roots-required",
   );
+
+const taskOrderRefSchema = z
+  .object({
+    workspacePath: z.string().min(1),
+    workspaceIdentity: z.string().trim().min(1).optional(),
+    taskId: z.string().min(1),
+  })
+  .strict();
+/** 与分组 move 同形：单节点 + 锚点；区域由任务自身 pinned/project 列决定。 */
+const moveTaskOrderSchema = z
+  .object({
+    task: taskOrderRefSchema,
+    anchor: z.object({ task: taskOrderRefSchema, side: z.enum(["before", "after"]) }).strict(),
+    hostId: z.string().min(1).optional(),
+  })
+  .strict();
 
 export function createProjectService(options: {
   repository(): Promise<ProjectRepositoryContract>;
@@ -261,6 +278,29 @@ export function createProjectService(options: {
       (await options.repository()).moveTask(input);
       await changed();
     },
+    async moveTaskOrder(input) {
+      const parsed = moveTaskOrderSchema.parse(input);
+      const remote = await route(parsed.hostId);
+      if (remote) return remote.moveTaskOrder({ task: parsed.task, anchor: parsed.anchor });
+      const repository = await options.repository();
+      // 与分组 move 相同：先按当前树解析两个引用，不可见/已归档一律按不可用拒绝，
+      // 让调用方刷新列表；真正的并发复检在同一写事务内由仓库完成。
+      const tasks = repository.readTree().tasks;
+      const unavailable = [parsed.task, parsed.anchor.task].some((ref) => {
+        const key = resolveWorkspaceKey(ref);
+        const task = tasks.find(
+          (candidate) =>
+            candidate.taskId === ref.taskId &&
+            candidate.workspacePath === ref.workspacePath &&
+            resolveWorkspaceKey(candidate) === key,
+        );
+        return !task || task.archived;
+      });
+      if (unavailable) throw new Error("task-order.task-unavailable");
+      repository.moveTaskOrder({ task: parsed.task, anchor: parsed.anchor });
+      // 复用项目组织变更广播（state:projects），与 moveTask 同一通道。
+      await changed();
+    },
     async reorderProjects(ids, hostId) {
       const remote = await route(hostId);
       if (remote) return remote.reorderProjects(ids);
@@ -384,6 +424,7 @@ export function bindRemoteProjectIdentities(
     deleteProject: (id, hostId) => service.deleteProject(id, hostId),
     restoreProject: (id, hostId) => service.restoreProject(id, hostId),
     moveTask: (input) => service.moveTask(input),
+    moveTaskOrder: (input) => service.moveTaskOrder(input),
     reorderProjects: (ids, hostId) => service.reorderProjects(ids, hostId),
     measureProjectData: (ids, hostId) => service.measureProjectData(ids, hostId),
     deleteProjectData: (id, hostId) => service.deleteProjectData(id, hostId),

@@ -18,6 +18,7 @@ import {
   logModelRequestMediaSummary,
   logMediaBudgetProjection,
   logMediaCapabilityProjection,
+  markMediaPolicySettled,
   normalizeStreamError,
   normalizeModelToolCallsForRuntime,
   projectMessagesWithMediaAttachmentPaths,
@@ -168,7 +169,9 @@ async function runModelTextRequestOnce(
         : {}),
     },
   );
-  const modelInvocationContext = {
+  // turn 边界已完成完整投影并在上面 commit，这里打「已结算」标记让句柄层投影网放行，
+  // 不重复投影、不推进步数。预检失败会在 commit 前抛出，因此不会走到这里。
+  const modelInvocationContext = markMediaPolicySettled({
     metadata: traceContextToLogContext(projectedOptions.traceContext),
     responsesContinuation,
     // 会话类型、重试预算与准入端口由 createRuntimeModel 绑在句柄上
@@ -200,7 +203,7 @@ async function runModelTextRequestOnce(
     // 必须把 recovery 次数带过去，才能把 idle timeout 从首请求窗口逐次递增。
     streamIdleTimeoutRetryNumber: projectedOptions.streamRecovery?.retryNumber,
     streamRecovery: projectedOptions.streamRecovery,
-  };
+  }, projectedOptions.messages);
   const modelRequest = {
     messages: projectedOptions.messages,
     tools: projectedOptions.tools,

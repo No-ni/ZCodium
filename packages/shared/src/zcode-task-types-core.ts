@@ -353,6 +353,13 @@ export interface ZCodeTaskMeta {
   forkedFromTaskId?: string;
   /** 未读任务记录最近一次标记/产生未读的时间，用于跨重启保留蓝点状态。 */
   unreadAt?: number;
+  /**
+   * Host 组织态：任务在其组织区域（全局置顶区或所属项目/任务区）内的显示顺序。
+   *
+   * 只从 tasks-index 的 `sort_order` 列投影，不写入 meta_json；旧服务、旧行缺省。
+   * 数值只在同一区域内有意义，UI 的组织视图按它排序，时间视图仍按 cli_* 时间。
+   */
+  sortOrder?: number;
   /** 持久化的任务状态，记录最后一次 prompt 的结果 */
   status?: ZCodeTaskPersistStatus;
   /** sessions-index 提供的队首阻塞交互摘要，供未打开的后台 task 渲染侧栏状态。 */

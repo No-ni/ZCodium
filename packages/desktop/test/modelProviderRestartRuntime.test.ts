@@ -132,7 +132,7 @@ describe("model provider restart runtime", () => {
     expect(
       JSON.parse(await readFile(join(homeDir, ".zcodium", "v2", "provider_config.json"), "utf-8")),
     ).toEqual({
-      schemaVersion: 1,
+      schemaVersion: 2,
       config: {
         providerOrder: [],
         providerConfigRules: { providerRules: [] },

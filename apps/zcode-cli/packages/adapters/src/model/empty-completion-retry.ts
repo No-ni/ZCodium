@@ -12,8 +12,10 @@ import { publishModelStatus, type ModelStatusContext } from "./runner-status.js"
 import type { ResolvedAiSdkModelRetryOptions } from "./retry-policy.js";
 
 export const EMPTY_COMPLETION_MAX_RETRIES = 1;
+// 修复原因：空响应重发不再要求零计费，"no usage" 表述在新条件下不成立。
+// 保留 "Model returned no text" 前缀，UI 错误归因仍按该前缀匹配历史与新文案。
 export const EMPTY_COMPLETION_MESSAGE =
-  "Model returned no text, no tool calls, and no usage before completing the turn.";
+  "Model returned no text and no tool calls before completing the turn.";
 
 export function createEmptyCompletionFailure(): ClassifiedModelFailure {
   return {

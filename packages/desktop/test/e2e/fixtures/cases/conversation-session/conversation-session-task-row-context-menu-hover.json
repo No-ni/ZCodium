@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-task-row-context-menu-hover",
+  "spec": "./test/e2e/conversation-session/task-management/conversation-session-task-row-context-menu-hover.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/conversation-session/conversation-session-task-row-context-menu-hover.json"
+  ],
+  "fileFixtures": [],
+  "requests": [
+    {
+      "id": "tsl44-project-title",
+      "description": "E2E_TSL44_PROJECT_ROW_MENU_SEED 首发触发的 case-local 标题生成响应。",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "E2E_TSL44_PROJECT_ROW_MENU_SEED 首发会触发默认 title sidecar；固定 case-local 标题响应，避免 default replay 回退 legacy provider-basic，并用该首发 marker 隔离跨 case 匹配。"
+    },
+    {
+      "id": "tsl44-project-seed",
+      "description": "TSL44 项目视图：首轮固定回复，建立可右键与悬停的 task。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "右键 × 悬停交叉只需一个已存在 task；首轮回复文案固定，不依赖真实模型输出。"
+    },
+    {
+      "id": "tsl44-grouped-title",
+      "description": "E2E_TSL44_GROUPED_ROW_MENU_SEED 首发触发的 case-local 标题生成响应。",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "E2E_TSL44_GROUPED_ROW_MENU_SEED 首发会触发默认 title sidecar；固定 case-local 标题响应，避免 default replay 回退 legacy provider-basic，并用该首发 marker 隔离跨 case 匹配。"
+    },
+    {
+      "id": "tsl44-grouped-seed",
+      "description": "TSL44 分组视图：首轮固定回复，建立可右键与悬停的 task。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "右键 × 悬停交叉只需一个已存在 task；首轮回复文案固定，不依赖真实模型输出。"
+    }
+  ]
+}

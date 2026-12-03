@@ -6,7 +6,10 @@ import {
   type PersonalProviderConfigRepository,
   type ProviderConfigLayerUpdate,
 } from "@zcode/provider";
-import { decodeProviderConfigFile, encodeProviderConfigFile } from "@zcode/provider-node";
+import {
+  decodeCurrentProviderConfigContent,
+  encodeProviderConfigFile,
+} from "@zcode/provider-node";
 import {
   providerProvisioningEnvelopeSchema,
   OAUTH_SESSION_REVISION_KEY,
@@ -207,7 +210,8 @@ interface AppliedProvisioningState {
 
 function parsePersonalConfig(envelope: ProviderProvisioningEnvelope): ProviderConfigLayerUpdate {
   // 信封与本地保存复用正式 Personal codec，不在接收端另建字段清单或模式判断。
-  return decodeProviderConfigFile({ schemaVersion: 1, config: envelope.personalConfig });
+  // 信封内容已由发送端规范化到当前版本，不能再按 v1 触发 OpenAI 存量成员迁移。
+  return decodeCurrentProviderConfigContent(envelope.personalConfig);
 }
 
 async function captureBeforeState(

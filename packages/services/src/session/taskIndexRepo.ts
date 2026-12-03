@@ -26,6 +26,8 @@ import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import { getTasksIndexDatabasePath, getZCodeDataRootDir } from "#src/paths.js";
 import {
   createProjectDataRepository,
+  ensureTaskSortOrderAtTop,
+  placeTaskAtRegionTop,
   projectStorage,
   type ProjectMigrationContext,
 } from "#src/project-storage/index.js";
@@ -83,6 +85,8 @@ interface TaskIndexRow {
   root_path?: string | null;
   /** 受管 worktree 根目录（docs/git/worktree.md §6.6.1）；不是 worktree 任务时为 NULL。 */
   worktree_root?: string | null;
+  /** 组织区域内的显示顺序（区见 project-storage 的 TaskOrderRegion）；旧行为 NULL。 */
+  sort_order?: number | null;
 }
 
 interface LegacyAcpTaskIndexRow extends TaskIndexRow {
@@ -169,6 +173,8 @@ function readPresentation(row: TaskIndexRow): ZCodeTaskMeta {
         workspaceIdentity,
         // unread 是 tasks-index 产品壳状态；标量列必须覆盖可能来自其他 Host 的旧 meta_json。
         unreadAt: row.unread_at ?? undefined,
+        // 组织顺序只认列（桌面/手机共用 Host 的 sort_order），不采用 meta_json 里的历史副本。
+        sortOrder: row.sort_order ?? undefined,
         // cron 身份以 meta_json 为准；cron_automation_id 列是索引投影，仅作兜底：
         // 历史行 meta_json 里可能还没有该字段，回退读列，下次写入会自动回填进 meta_json。
         cronAutomationId: parsed.data.cronAutomationId ?? row.cron_automation_id ?? undefined,
@@ -206,13 +212,14 @@ function readPresentation(row: TaskIndexRow): ZCodeTaskMeta {
     cronAutomationId: row.cron_automation_id ?? undefined,
     offPeakTaskId: row.off_peak_task_id ?? undefined,
     unreadAt: row.unread_at ?? undefined,
+    sortOrder: row.sort_order ?? undefined,
   };
 }
 
 /** 序列化 meta 到 meta_json。cron 身份随 meta 一起写入（单一来源），另在 writeRecord 投影到 cron_automation_id 索引列。 */
 function serializeMetaJson(meta: ZCodeTaskMeta): string {
-  // worktreeRoot / cwd 是列投影，写回 meta_json 会形成第二份数据源。
-  const { worktreeRoot: _worktreeRoot, cwd: _cwd, ...persisted } = meta;
+  // worktreeRoot / cwd / sortOrder 是列投影，写回 meta_json 会形成第二份数据源。
+  const { worktreeRoot: _worktreeRoot, cwd: _cwd, sortOrder: _sortOrder, ...persisted } = meta;
   return JSON.stringify(persisted);
 }
 
@@ -771,7 +778,7 @@ export class TaskIndexRepo {
           deleted,
           title_overridden,
           searchable_text,
-          meta_json, cli_title, cli_title_source, cli_created_at, cli_updated_at, cli_last_outcome, cli_deleted, handoff_pending, root_path, worktree_root
+          meta_json, cli_title, cli_title_source, cli_created_at, cli_updated_at, cli_last_outcome, cli_deleted, handoff_pending, root_path, worktree_root, sort_order
         FROM tasks
         WHERE workspace_key = ? AND task_id = ?`,
       )
@@ -894,6 +901,9 @@ export class TaskIndexRepo {
           meta_json: serializeMetaJson(record.meta),
         });
       projectStorage.admitTaskIdentity(database, record.meta, this.storageHostId);
+      // 身份/项目归属写完后区域才确定：首次入库的新任务落到区域顶部；已有排序值
+      // （预留行、重复 snapshot）保持原位，重复同步不会把用户排序冲掉。
+      ensureTaskSortOrderAtTop(database, workspaceKey(record.meta), record.meta.taskId);
       if (record.titleOverridden)
         database
           .prepare(
@@ -1153,6 +1163,15 @@ export class TaskIndexRepo {
           workspaceKey(params),
           params.taskId,
         );
+        // 置顶/取消置顶改变组织区域：只有状态真实变化时才落到目标区域顶部，
+        // 重复的 pin 请求（另一端已同步）不再次重排。
+        if (params.patch.pinned !== undefined && (row.pinned === 1) !== params.patch.pinned)
+          placeTaskAtRegionTop(db, workspaceKey(params), params.taskId);
+        // 修复原因：归档行保留旧 sort_order 但不参与区域 min/播种计算，归档期间新建的任务会拿到
+        // 同一个值；取消归档若只改 archived 就会留下重号，UI 对并列值回退时间序，任何一轮更新都
+        // 会让两行互换位置。重新进入组织区域与移入/新置顶同口径落顶，避免重号。
+        if (params.patch.archived === false && row.archived === 1)
+          placeTaskAtRegionTop(db, workspaceKey(params), params.taskId);
         const result = rowToMeta(this.getTaskRow(params)!);
         // 归档是一次性暂停事件；重复请求不能覆盖用户在归档后手动开启的选择。
         if (params.patch.archived === true && row.archived !== 1)
@@ -1265,7 +1284,7 @@ export class TaskIndexRepo {
           deleted,
           title_overridden,
           searchable_text,
-          meta_json, cli_title, cli_title_source, cli_created_at, cli_updated_at, cli_last_outcome, cli_deleted, handoff_pending, root_path, worktree_root
+          meta_json, cli_title, cli_title_source, cli_created_at, cli_updated_at, cli_last_outcome, cli_deleted, handoff_pending, root_path, worktree_root, sort_order
         FROM tasks
         WHERE (@workspace_key IS NULL OR workspace_key = @workspace_key)
           AND cli_created_at IS NOT NULL
@@ -1408,7 +1427,7 @@ export class TaskIndexRepo {
           deleted,
           title_overridden,
           searchable_text,
-          meta_json, cli_title, cli_title_source, cli_created_at, cli_updated_at, cli_last_outcome, cli_deleted, handoff_pending, root_path, worktree_root
+          meta_json, cli_title, cli_title_source, cli_created_at, cli_updated_at, cli_last_outcome, cli_deleted, handoff_pending, root_path, worktree_root, sort_order
         FROM tasks
         WHERE ${whereClause}
         ORDER BY ${orderBy}${limit === null ? "" : " LIMIT ?"}`,

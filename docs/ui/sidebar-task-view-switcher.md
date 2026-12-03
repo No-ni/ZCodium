@@ -31,23 +31,22 @@
 
 `Group` 视图不响应 `Created` / `Updated` 排序。切回 `Project` 后，继续沿用上次项目子视图和排序偏好。
 
-`Project + By project` 与 `Project + Timeline` 的排序是两层语义，不是直接对全表应用
-`taskSortBy`：
+`Project + By project` 与 `Project + Timeline` 是两套排序语义，不是直接对全表应用 `taskSortBy`：
 
-1. `prewarming/running` task，以及 `hasBackgroundWork` 为真（挂着动态工作流 run / 后台 bash /
-   分离子代理）的 task，永远排在当前普通任务列表最上方（2026-09-09 追记：后台工作并入运行层）；
-2. running 层内部按 `createdAt` 倒序，并只用稳定 `taskId` 处理同创建时间；
-3. 非 running 层才应用 `Created` / `Updated` 偏好。
+1. **组织类区域（2026-12-03 起）**：`By project` 的项目区、未归类「任务」区与全局置顶区按 Host `tasks.sort_order` 升序，缺失时回退既有时间序，**不再叠加 running/prewarming 优先层**。新任务插区域顶部，运行、完成、后台工作推进与时间更新都不重排，只有手动拖动改顺序。区域判定、播种与单节点 + 锚点事务合同见[组织类区域手动排序](task-grouped-view.md#组织类区域手动排序2026-12-03)。
+2. **时间类视图**：`Timeline` / 最近更新 / 按未读严格按 `updatedAt`（或 `createdAt` 偏好）倒序，再 `createdAt`、`taskId` 稳定决胜，**运行态不改变顺序**，也不读手动顺序。
+3. `Group` 视图继续服从自己持久化的成员与顶层顺序，不响应 `Created` / `Updated`。
 
-因此并发运行的原 task 与 fork child 不会因 `lastActivityAt` 随流式事件交替更新而换位；fork
-child 创建更晚，运行期间稳定排在原 task 上方。两个各跑一个后台 workflow run 的会话同理：
-run 进度事件持续推进 `lastActivityAt`，但两行都在运行层内按 `createdAt` 固定，不再互换。
+历史口径（已被上面第 1 条覆盖，保留说明根因）：2026-09-09 曾把 `prewarming/running` 与 `hasBackgroundWork`
+（动态工作流 run / 后台 bash / 分离子代理）的 task 并入运行层置顶，运行层内按 `createdAt` 倒序、`taskId` 决胜，
+非运行层才应用时间偏好。目的是避免并发运行的原 task 与 fork child 因 `lastActivityAt` 随流式事件交替更新而换位。
+手动顺序落地后位置本身就稳定，该层在组织类区域取消；时间类视图本来就不套用运行优先。
 
 挂着 workflow run 的会话在三种视图（Project / Group / Timeline）里都在标题下多出一行「Workflow 图标 +
 迷你轨道灯 + 当前 phase 名」（2026-09-14 追记：工作流运行行），数据来自 sidecar `workflowActivity`；该行只绘制，
 不参与排序、不改前置 16px 槽的优先级。行高随之 32 → 52（最多两行）。
-转圈图标仍只认 `prewarming/running`，后台工作不点亮转圈。Pinned 仍是独立结构区，Grouped 仍服从用户
-持久化的显式 `sort_order`，两者不被 running 层跨区打散。
+转圈图标仍只认 `prewarming/running`，后台工作不点亮转圈。Pinned 是独立组织区域（自己的 `sort_order` 序列），
+Grouped 服从用户持久化的显式顺序；运行态与后台工作都不跨区打散这两者。
 
 `Projects` / `Tasks` 二级 section 使用独立 renderer-local 偏好 `zcode-sidebar-purpose-section-preferences`，分别持久化 `projectsExpanded`、`conversationsExpanded` 与 `sectionOrder`；首次、旧版偏好、坏数据或 storage 不可用时默认全部展开并按 `Projects -> Tasks` 排列。
 

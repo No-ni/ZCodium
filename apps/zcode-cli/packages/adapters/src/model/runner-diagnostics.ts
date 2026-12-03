@@ -1,4 +1,8 @@
-import { summarizeRequestVerificationHeaders } from "@zcode/shared";
+import {
+  isAbnormalModelFinishReason,
+  isOutputLimitRawFinishReason,
+  summarizeRequestVerificationHeaders,
+} from "@zcode/shared";
 import type { LanguageModelUsage } from "ai";
 import type { Logger, ModelUsage } from "@zcode/contracts";
 import { ModelErrorCode, ModelFailureReason as ModelFailureReasonValue } from "@zcode/contracts";
@@ -474,6 +478,13 @@ function excludesEmptyCompletionRetry(value: unknown): boolean {
   );
 }
 
+/**
+ * 异常终止白名单与输出上限原始标记统一由 `@zcode/shared` 的纯函数判定，与 core 同口径。
+ * 修复原因：非标准网关会把输出上限归一化成 `other`，只在原始标记里留 `max_tokens`/`max_output_tokens`。
+ * 规则 B 若只看归一化白名单，这类响应会被当成异常空响应多发一次物理请求，而 core 已按原始标记走续写，
+ * 与「输出长度用尽同时看归一化终止原因与服务端原始标记」的既有分类口径不一致。
+ * 超窗标记已由上面的 `EMPTY_COMPLETION_RETRY_EXCLUSIONS` 提前排除，这里不重复。
+ */
 export function isZeroOutputModelCompletion(input: {
   finishReason?: string;
   rawFinishReason?: unknown;
@@ -483,22 +494,36 @@ export function isZeroOutputModelCompletion(input: {
   usage?: ModelUsage;
 }): boolean {
   // 上下文超限、拒绝和内容过滤已有明确原因；此前零输出会先被原样重试。
-  // 这三类结果直接交给 core；普通输出额度和其他原因保持现有空响应重试边界。
+  // 这三类结果直接交给 core，不叠加空响应重发。
   if (
     excludesEmptyCompletionRetry(input.finishReason) ||
     excludesEmptyCompletionRetry(input.rawFinishReason)
   ) {
     return false;
   }
-  return (
-    input.finishReason !== undefined &&
-    input.reasoningLength === 0 &&
+  if (input.finishReason === undefined || input.reasoningLength !== 0) return false;
+  // 规则 A（既有，逐字保留）：黑名单终止原因 + 零计费。零计费的 length 仍按既有验收重发一次。
+  if (
     isSuspiciousModelCompletion({
       finishReason: input.finishReason,
       textLength: input.textLength,
       toolCallCount: input.toolCallCount,
       usage: input.usage,
     })
+  ) {
+    return true;
+  }
+  // 修复原因：规则 B。输入计费只证明请求被受理，不证明生成了答案；服务端正常受理、照实计费但没给
+  // 正文时旧判定漏判，空回复走成功收口。新增分支只看异常终止白名单、不看计费，与 core 规则 B 对齐。
+  // 输出上限两条路都排除：归一化 `length` 不进白名单，原始 `max_tokens`/`max_output_tokens` 由下面的
+  // 原始标记守卫排除，因此非零计费的空内容输出上限不会多发一次物理请求，续写的真实请求数不变。
+  // 零计费的同类响应仍先命中上面的规则 A，保持既有那一次重发。缺失 finish 仍不进白名单，EOF 检测与恢复不变。
+  // 只放宽空响应重发这一处；isSuspiciousModelCompletion 继续服务空流业务错误扫描门禁与诊断日志，口径不动。
+  return (
+    input.textLength === 0 &&
+    input.toolCallCount === 0 &&
+    isAbnormalModelFinishReason(input.finishReason) &&
+    !isOutputLimitRawFinishReason(input.rawFinishReason)
   );
 }
 

@@ -413,7 +413,7 @@ describe("ZCode CLI login", () => {
         const credentialStore = createSharedZCodeCredentialStore({ baseDir: dir, env: TEST_ENV });
         const personalProviderConfigPath = join(dir, "provider_config.json");
         const original = JSON.stringify({
-          schemaVersion: 1,
+          schemaVersion: 2,
           config: {
             providerConfigRules: { providerRules: [] },
             modelConfigRules: { providerModelRules: [], manualProviderModelRules: [] },
@@ -494,7 +494,7 @@ describe("ZCode CLI login", () => {
         const credentialStore = createSharedZCodeCredentialStore({ baseDir: dir, env: TEST_ENV });
         const personalProviderConfigPath = join(dir, "provider_config.json");
         const originalConfig = JSON.stringify({
-          schemaVersion: 1,
+          schemaVersion: 2,
           config: {
             providerConfigRules: { providerRules: [] },
             modelConfigRules: { providerModelRules: [], manualProviderModelRules: [] },

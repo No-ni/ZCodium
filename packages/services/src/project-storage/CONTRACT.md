@@ -16,11 +16,21 @@ Host 项目组织态的持久化升级。调用者持有 app SQLite 连接，CLI
 
 App 控制创建与普通创建共用 `reserveCreatedTask` 的创建回执：会话 ID 由 Host 预留时按 `(workspace_key, client_id, command_id)` 分配并持久化。App 控制的 commandId 由调用者与 requestId 派生，重试复用同一回执。`findCreationReceipts` 只读按 `(client_id, command_id)` 查回执，不带 workspace，返回回执对应任务的 sessionId 与目录：App 控制在解析项目主目录之前先查它，命中则沿用首次的目录，ACK 丢失时也用它查回；不预留、不分配新 ID。回执指向的任务已不存在时报 `project.creation-task-missing`。`releaseReservedTask` 撤销尚无 CLI 事实的预留时一并删除该会话的创建回执（worktree 创建失败后的"放弃"/"不使用 worktree"，`docs/git/worktree.md` §3.5）；行已有 CLI 事实时不删除行也不删除回执，已清除任务的回执仍然保留。
 
-项目仓库的事务面：save/delete/move/reorder/reserveCreatedTask 不写 cli\_\* 列。列表与目录解析在同步 SQLite 读事务中完成，不跨 await。缺 root 移动需要 addMissingRoot=true；恢复必须同 host 且 roots 集合完全相同。项目唯一名称在写事务中分配。新建 task 归属只在未决定时提交，后续由 moveTask 显式变更。
+项目仓库的事务面：save/delete/move/moveTaskOrder/reorder/reserveCreatedTask 不写 cli\_\* 列。列表与目录解析在同步 SQLite 读事务中完成，不跨 await。缺 root 移动需要 addMissingRoot=true；恢复必须同 host 且 roots 集合完全相同。项目唯一名称在写事务中分配。新建 task 归属只在未决定时提交，后续由 moveTask 显式变更。
 
 项目树任务沿用原列表/Controller 的执行后端过滤：仅 `provider=ZCODE_AGENT_PROVIDER`（当前 glm）。旧后端行即使已补齐 cli\_\* 也不进入项目、置顶、未归类、时间线、归档和未读投影；新导入的当前 CLI 会话保留，不按 migration_source、模型供应商或目录存在性过滤。只读，不改旧数据或 migration，已升级数据库无需再次转换；本地与远端持库 Host 使用同一规则。
 
 新建项目在原写事务内分配同 Host 的最小 position 减一（空集合为 0），排在已有项目之前；编辑/恢复不改 position。position 保留为首次显示的初始化依据；控制端拖拽使用侧栏偏好，不向远端调用 reorderProjects。既有行不重排，不增加迁移。
+
+## 2026-12-03 任务组织顺序（task-order.ts）
+
+`tasks.sort_order` 的唯一写者是本模块的 `task-order.ts`；产品排序规则见 [组织类区域手动排序](../../../../docs/ui/task-grouped-view.md#组织类区域手动排序2026-12-03)。列是既有加法列，**不新增 migration、不改 SQL/checksum**。
+
+- **状态所有者与区域**：区域由行自身列派生——`pinned && !archived` 属该 Host 的全局置顶区（忽略 project_id），否则属 `host_id + project_id` 区（NULL 即未归类「任务」区）。归档、`deleted`、`cli_deleted` 行不参与任何 min/种子/重排计算。`sort_order` 升序即区域内展示顺序，数值只在同区域内可比较。
+- **接口**：`readNewTaskSortOrder`（新建行落目标项目区顶部）、`ensureTaskSortOrderAtTop`（仅当列为 NULL 时写，重复 snapshot/ACK 不重排）、`placeTaskAtRegionTop`（置顶状态真实变化、取消归档 `archived` 1→0、以及 `project_id` 真实变化的 moveTask 之后，按更新后的行重新派生区域并落顶）、`seedTaskSortOrder`（启动幂等种子）、`moveTaskOrderInRepository`（单节点 + 锚点重排）、`moveTaskInRepository`（原 moveTask 事务体，校验与错误码逐字保留，**仅当 `project_id` 实际变化时**追加落顶）。`ensureTaskSortOrderAtTop` 与 `placeTaskAtRegionTop` 是公开导出且内部读 min 再写，各自用 `runInWriteTransaction` 自持写事务（已在事务内则复用），避免调用方在事务外调用时多进程读到同一 min 产生重号。
+- **时序**：种子挂在既有 `projectStorage.migrate` 启动对账之后（`reconcileLegacy` 之后），自持 `BEGIN IMMEDIATE`；已在写事务内则复用。区域内无 NULL 行时整段跳过，重复启动零写入。`writeRecord` 在 `admitTaskIdentity` 之后才落顶——身份与项目归属先确定，区域才确定。取消归档必须重新落位：归档行保留旧 `sort_order` 但不参与区域 min/种子计算，归档期间新建任务会拿到同值，只改 `archived` 会留下重号，UI 对并列值回退时间序后任何一轮更新都会让两行互换。
+- **并发**。`moveTaskOrderInRepository` 在一个写事务内重读两行。来源无效或两行已分属不同区域时报 `task-order.stale-source`，锚点已失效时报 `task-order.stale-anchor`。仍属同一区域的请求按提交顺序应用，每次使用当时的锚点位置。合同无预期区域或版本号，两行同时换到同一区域后，仍按新区应用。同一行作为来源和锚点时直接返回。事务只压紧所在区域为 `0..n-1`，NULL 排末尾。
+- **数据边界**：只写 `sort_order`，不碰任何 `cli_*` 时间镜像列与更新时间（session-management I6）。`taskIndexRepo.serializeMetaJson` 剥离 `sortOrder`，列是唯一真相源，`meta_json` 不存第二份；`readPresentation` 两条分支都从列投影。
 
 自动归档以 cli_updated_at 为筛选依据，排除置顶和已有非终态订阅，不按 project_id 或默认目录过滤。新归档与绑定定时任务的暂停使用同一 SQLite 事务；按完整 workspace_key / target_task_id 匹配，只暂停 active 且 enabled 的任务。历史归档不追溯处理，取消归档不恢复调度，已认领轮次沿用现有执行规则。
 

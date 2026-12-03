@@ -530,8 +530,10 @@ mobile /remote ───── renderer task snapshot + replayable delivery（�
 3. tasks-index 继续拥有持久 row/membership；sessions-index activity 只拥有实时 phase。
 4. `workspaceIdentity?.trim() || workspacePath`、`remoteSessionId` 和 pinned/archived membership 不受状态
    合并影响。
-5. 手机的 running-first 排序继续消费最终 `displayStatus`，因此 stale cache 不再把终态行错误置顶或把
-   真实运行行压回普通时间排序。
+5. 当时（2026-09）手机的 running-first 排序消费最终 `displayStatus`，因此 stale cache 不再把终态行错误置顶或把
+   真实运行行压回普通时间排序。**现行口径**：手机首页 running-first 已于 2026-09-24 取消（见上文分区规则），
+   首页「最近」是时间类视图；宽屏远控共用的项目侧栏组织类区域自 2026-12-03 起按 Host `sort_order` 手动顺序，
+   运行态同样不参与排序。状态投影只影响行内容与图标，不再影响任何排序层。
 
 Focused 回归覆盖所有 phase 与冲突 cache 的组合；本次不新增 conversation E2E，因为没有新增交互、
 command 或 delivery 行为，运行时 NDJSON 已证明 sessions-index 在错误窗口持续发布正确 phase，缺陷位于

@@ -26,16 +26,6 @@ function taskAddress(task: ProjectTaskRef, remoteSessionId?: string | null): Win
     ...(identity?.kind === "server" ? { sourceServerId: identity.sourceServerId } : {}),
   };
 }
-/** 已查看事件读取唯一 owner 的 marker；不借用 UI 行缓存，也不跨 Source 使用本机服务。 */
-export function readProjectTaskMeta(
-  ports: ProjectTaskPorts,
-  task: ProjectTaskRef,
-  remoteSessionId?: string | null,
-) {
-  return ports.controller
-    ? ports.controller.getTaskMeta({ address: taskAddress(task, remoteSessionId) })
-    : ports.service.getTaskMeta(task);
-}
 /** 两个列表入口共用完整地址与命令路由；组织态和 CLI 事实仍各自只由原 owner 写入。 */
 export async function mutateProjectTask(
   ports: ProjectTaskPorts,

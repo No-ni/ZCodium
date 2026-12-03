@@ -18,7 +18,10 @@ import type {
   TraceContext,
 } from "../deps.js";
 import { prepareRuntimeProviderRequest, throwIfTurnAborted } from "../helpers/index.js";
-import { projectMessagesForAuxiliaryModelMediaPolicy } from "../helpers/media-budget.js";
+import {
+  markMediaPolicySettled,
+  projectMessagesForAuxiliaryModelMediaPolicy,
+} from "../helpers/media-budget.js";
 import type { AgentRuntimeInternal } from "../internal.js";
 import { isRuntimeAttachmentEntry, type RuntimeMessageEntry } from "../../agent/message-history.js";
 import { createRefreshRuntimeHeadersBeforeModelAttempt } from "./model-runtime-headers.js";
@@ -323,7 +326,9 @@ async function generateTargetCompletionVerificationText(
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       using statusSink = this.createModelStatusSink(input.traceContext, input.events);
-      const invocationContext = {
+      // 目标验证已在上面做显式辅助投影（其事件记录投影后消息是既有行为），这里只打标记
+      // 让句柄层投影网放行，避免重复投影。
+      const invocationContext = markMediaPolicySettled({
         metadata: traceContextToLogContext(input.traceContext),
         modelCall: {
           operation: "goal_completion_verification" as const,
@@ -335,7 +340,7 @@ async function generateTargetCompletionVerificationText(
           model: input.model,
           traceContext: input.traceContext,
         }),
-      };
+      }, input.request.messages);
       return await runWithModelInvocationContext(invocationContext, () =>
         runAuxiliaryModelRequest(input.model, {
           abortSignal: input.abortSignal,

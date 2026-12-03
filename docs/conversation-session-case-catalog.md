@@ -1,10 +1,24 @@
 # Conversation Session Case Catalog
 
-ZCodium 模型渠道候选场景：[ZC4-RESPONSES-01 与 ZC4-IMAGE-01](specs/zcodium/acceptance.md)，验证所有 Responses 模板缺省关闭、显式设置保留、续接链隔离、`session_cannot_continue` 会话级无状态回退（含冷恢复、新会话隔离、渠道更新与协议往返）、图片预算与无新图步骤的实际出站；[ZC4-COMPRESS-01 与 ZC4-GH-01](specs/zcodium/acceptance.md) 验证渠道草稿和手动检查。
+ZCodium 模型渠道候选场景：[ZC4-RESPONSES-01 与 ZC4-IMAGE-01](specs/zcodium/acceptance.md)，验证所有 Responses 模板缺省关闭、显式设置保留、续接链隔离、`session_cannot_continue` 会话级无状态回退（含冷恢复、新会话隔离、渠道更新与协议往返）、图片预算与无新图步骤的实际出站（含子代理 / 工作流 actor / sampling 出站受同一策略管控）；[ZC4-COMPRESS-01 与 ZC4-GH-01](specs/zcodium/acceptance.md) 验证渠道草稿和手动检查。
 
 ZCodium 定制场景：[ZC4-REQUESTS-01 会话请求记录](specs/zcodium/acceptance.md)，验证独立侧页、按会话归属的逐次出站记录及缓存率。[ZC4-REQUESTS-02](specs/zcodium/acceptance.md) 验证可见时实时窗口、顶部入场、辅助筛选、限量、首读恢复与连接隔离；Fork 仍是新会话，不验继承或回填。
 
 2026-11-12：本轮 33 个候选文件完成正式独立夹具与默认回放后转正；当前状态与逐文件证据见[覆盖矩阵](testing/conversation-session-e2e-coverage-matrix.md#2026-11-12-对话与会话候选转正)。旧日期的 pending 记录仅表示当时状态。
+
+## 空响应、侧栏未读与手动排序（2026-12-03，accepted / E2E 候选）
+
+规格：[空响应判定](specs/zcodium/product-boundaries.md)、[流式错误与重试](../apps/zcode-cli/docs/design/v2/model/stream-error-retry.md)、[任务未读状态](ui/task-unread-state.md)、[组织类区域手动排序](ui/task-grouped-view.md#组织类区域手动排序2026-12-03)。验收场景见 [ZC4-EMPTY-01 / ZC4-UNREAD-01 / ZC4-ROW-01 / ZC4-ORDER-01](specs/zcodium/acceptance.md)。
+
+- **空响应（扩展既有 I73 家族）**。I73 锚定零计费分支。CLI 定向场景覆盖非零计费空正文、重发后成功且无首个尝试残留、思考尾段丢弃与恢复预算、原始输出上限标记大小写和空格变体。桌面和手机快照对同一终态的验收仍为候选。
+- **图片策略出站（扩展 ZC4-IMAGE-01）**。子代理和工作流 actor 独立计步，sampling 和借用会话 app 的 workspace 生成使用辅助预算。CLI 定向场景检查同一输入只投影一次、同一上下文的新输入重新投影、子运行时收到的实际出站负载。旧或独立 Host 与无活动会话的独立 workspace app 走能力过滤和 40 MiB 兜底。桌面、手机冷恢复及真实 Provider 仍为候选。
+- **侧栏未读（扩展 TSL04 / MRO03 / SBV07 家族）**。TSL46 先验证已打开任务完成后出现未读，再验证主动点击清读，以及下一轮完成生成新 marker。内容区点击以真实点击命中子元素，滚动保持 marker。被动切回、分屏、通知、手机回放及延迟写入的 CAS 仍需按验收补证据。
+- **右键 × 悬停（扩展 TSL43 家族）**：既有 TSL43 只测悬停出现/移出关闭。菜单非模态 + 操作条仅真实 hover/键盘焦点显示、归档二次确认保留为新增交叉候选，未跑。
+- **手动排序（新家族）**：项目内 / 未归类任务区 / 全局置顶区单节点拖动排序、新任务插顶、位置稳定、移入与新置顶落目标区域顶部、跨设备一致与并发过期拒绝。无任何既有 E2E，全部为候选、未跑。
+
+以上新增语义均**未**取得桌面 E2E 通过证据；按 e2e-case-lifecycle，矩阵行保持候选/pending，不得记作 covered。
+
+启动检查、历次修正和实际执行的命令见[维护历史](specs/zcodium/maintenance-history.md#外审优化复核)。
 
 ## 会话活动退出确认（SAC，2026-11-12 accepted）
 
@@ -3280,6 +3294,9 @@ field overlay ────────────┘
 | TSL41 | A/B 项目共用 cwd，父会话明确属于 A；父会话未归类作为对照                                                                                                                                                                                          | 真实 fork、切走、冷启动、移动 child 到 B 后重复恢复                                                                                                                                                                                                                                       | forkInheritsParentProjectOnce                                    | child 首次入库原子继承父 project_id（含 NULL）；仅在目标项目容器出现；重复事实与重启保留用户移动；同 Host/workspace 读父行，缺失失败；summary/reconcile 首次路径一致                                                                                                                                                                                                                                                                                                                                                                         | accepted |
 | TSL42 | 已建立会话，任务行在按项目与按分组视图可见；未读过滤关闭                                                                                                                                                                                          | 单击任务行，再双击任务行，输入新标题并回车                                                                                                                                                                                                                                                | taskRowDoubleClickRename                                         | 单击只打开会话且不出现重命名弹窗；双击只打开一个重命名弹窗并预填当前标题；Enter 后 header data-title 与任务行文本更新，tasks-index 持久化；按分组行同样生效；按未读视图与触摸端不启用                                                                                                                                                                                                                                                                                                                                                        | accepted |
 | TSL43 | desktop 已建立本地会话，默认工作区是 Git 仓库；任务行在按项目与按分组视图可见；另有一个远程会话行作对照                                                                                                                                           | 悬停本地任务行，移出到会话区，再切到按分组视图悬停同一行；最后悬停远程会话行                                                                                                                                                                                                              | taskRowIdentityHoverCard                                         | 两种视图都显示同一张任务卡：工作区/worktree 标签、任务 cwd 路径、最近活动、分支；worktree 任务路径与 Git 查询使用 cwd 而不是 workspacePath；远程会话行同样显示任务卡和设备徽标，但不显示地址、连接类型、状态详情或设置入口；本地任务固定使用本机 home/Git，同路径远程标签页不得改变查询 Host；Web remote/触屏不出现卡片；移出后关闭                                                                                                                                                                                                          | accepted |
+| TSL44 | desktop 已建立本地会话；任务行在按项目与按分组视图可见；鼠标可真实移入/移出，键盘可 Tab 到行 | 右键任务行后分别用行外点击、菜单项（复制路径）、Escape 关闭菜单并把鼠标移出；再真实 Tab 聚焦行；再悬停点击归档进入二次确认后移出鼠标并按 Escape；最后普通悬停/移出 | taskRowContextMenuHoverResidue | 三种关闭路径后移出鼠标，行内不得残留置顶/归档操作条（分组行不得残留自身操作按钮）；右键菜单非模态，不吞掉行外指针；真实键盘 `:focus-visible` 焦点仍显示操作条，鼠标回灌焦点不显示；归档二次确认在鼠标移出后保留，Escape 取消；普通悬停显示、移出隐藏回归不变。Web remote/触屏不启用悬停操作条 | accepted |
+| TSL45 | desktop 未归类「任务」区已有三条本地会话（先建 A、再 B、再 C），组织视图为按项目；手动顺序已种子化 | 观察新任务落位；把 A 拖到 C 上半；给排在末尾的 B 追加一轮对话；切到时间线视图再切回按项目 | sidebarManualTaskOrder | 新任务插所在区域顶部（C、B、A）；区内拖动是唯一改顺序的方式，A 拖到 C 上方后为 A、C、B 并持久化 `tasks-index.sort_order` 0..n-1；B 的 updatedAt 前进不得重排手动顺序或改写 sort_order；时间线视图仍按最近更新排（B 最前），切回组织视图恢复 A、C、B；拖动不得冒泡成「移动到原项目」的无效提交。项目内/置顶区代表、跨设备一致与并发过期拒绝另列候选 | accepted |
+| TSL46 | desktop 已建立本地正式 session 并保持开启 | 等首轮完成并写未读，主动清读后再运行一轮，然后切走、回到会话并验证内容区真实点击。再次完成后点任务行清读 | sidebarUnreadOnCompletionAndClick | 正打开的任务完成后亮蓝点且写 `unread_at`。每次完成对应独立 marker，切到别的任务保留。真实内容点击和任务行选中均按 CAS 清除，由行与 Host 持久状态共同确认。触摸、分屏、通知与 SSH/WSL 验收另行采证 | accepted |
 
 TSL08 补充默认本地项目失效代表：冷启动选中的目录不可用时，进入「任务」的无项目草稿，
 `activeTaskId=null`、`draftProjectId=null`，composer 可输入，原目录不被重建；renderer 刷新后保持。
@@ -4269,6 +4286,8 @@ MRO02 追加回归（accepted / pending）：目录就绪期间丢失首个能�
 MRO02 验证（2026-10-13）：受控 Web 1024/390px × 中英文 × 深浅主题 8/8，通过真实 RPC、项目服务和隔离 SQLite 验证目录集合、窗口变化、项目置顶与 Source 查询隔离（`.tmp/remote-project-directory-summary.json`）。真实 Electron + Chrome 1440/390px + 独立 Linux SSH 容器用例 1/1 PASS，运行 `r3-server-wrc-directory-20261013-p2d`，同时断言窗口目录与 Source 实际项目集合。新 Source 的首次引导经真实 Escape 退出作为用例前置；先前两轮停在引导遮挡，不计通过。仍为 pending，不计实体手机、Windows/WSL 或 formal/Docker 准入；无模型请求。
 
 MRO03（accepted / formal，2026-10-13）：桌面查看其它任务、Web/手机前台实际显示 T，T 完成后不写未读；退首页、后台或断线时完成则写未读，返回前台/重连重新声明后按权威 marker 清除。宽窄屏覆盖草稿晋升，同路径不同 Source 由定向时序测试覆盖。单一 desktop writer 的定向时序测试证明：写入途中查看、写入已回包后查看、慢读取期间离开再完成保留新 marker、过期 owner/bridge 不提交、重复有效查看不擦除手动未读。E2E 使用隔离桌面、loopback relay 与 case-local 受控回放，断言 UI、状态事件和持久 marker；无真实模型额度，不修改 sidebar 生命周期或 Controller gap 恢复。本地正式入口 `packages/desktop/test/e2e/conversation-session/remote/mobile/conversation-session-web-remote-unread.test.ts`，SSH 正式入口 `packages/desktop/test/e2e/conversation-session/remote/mobile/conversation-session-web-remote-unread-ssh.test.ts`，Web reporter 与协议/schema测试补充事件/前台边界；独立 SSH 入口验证真实 SSH Source 的前台完成保持已读、离开后完成置未读、返回后清除的核心闭环，使用独立容器与受控回放，不将 MRO02 的目录导航当成远端未读覆盖。
+
+MRO03 现行断言（2026-12-03，待回放）。宽窄屏和 SSH 场景均检查前台完成后产生未读，内容点击或从首页显式打开后清除。断线恢复和原生后台切回保持 marker，随后通过真实内容点击清除。下列 10 月的记录保留对应版本的运行证据。
 
 MRO03 入口适配（2026-11-10）：远控主导航隐藏插件市场；宽屏通过「新建任务」进入空草稿，窄屏返回任务首页，以实际查看上报为空确认已离开原任务。随后仍断言完成写入未读、回看清除，不用已移除的插件市场入口代替离开行为。
 

@@ -21,6 +21,7 @@ import {
   resolveModelRetryBudgetFromTaskType,
 } from "./model-request-session-type.js";
 import { getOffPeakModelBinding } from "../off-peak/model-binding.js";
+import { withMediaPolicyLayer } from "../helpers/media-budget.js";
 import { readSessionFeatures } from "../session-features/contract.js";
 
 export function createRuntimeModel(
@@ -42,15 +43,21 @@ export function createRuntimeModel(
       recoverable: true,
     });
   }
-  const model = withRuntimeInvocationLayer(
+  // 图片策略投影网绑在 runtime 调用层与 off-peak 包装之间：所有出站句柄都经本工厂，因此没有
+  // 逐调用退出口；off-peak 每次 attempt 过网重新投影，语义幂等。既有准入/重试预算/会话类型的
+  // 绑定与层合并顺序不变，网只是新增层。
+  const model = withMediaPolicyLayer(
+    withRuntimeInvocationLayer(
+      runtime,
+      runtime.modelFactory({ ...factoryInput, selection: factoryInput.selection }),
+      scope === "workspace"
+        ? "other"
+        : resolveModelRequestSessionTypeFromTaskType(runtime.config.taskType),
+      retryBudget,
+      // 工作区独立请求会借用同一工作区里某个会话的 runtime，不能带上那个会话的能力标签。
+      scope !== "workspace",
+    ),
     runtime,
-    runtime.modelFactory({ ...factoryInput, selection: factoryInput.selection }),
-    scope === "workspace"
-      ? "other"
-      : resolveModelRequestSessionTypeFromTaskType(runtime.config.taskType),
-    retryBudget,
-    // 工作区独立请求会借用同一工作区里某个会话的 runtime，不能带上那个会话的能力标签。
-    scope !== "workspace",
   );
   return getOffPeakModelBinding(input.requestDependencies)?.wrap(model) ?? model;
 }

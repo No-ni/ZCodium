@@ -9,7 +9,7 @@ import type {
   ModelUsage,
   TraceContext,
 } from "../deps.js";
-import { normalizeModelToolCallsForRuntime } from "../helpers/index.js";
+import { markMediaPolicySettled, normalizeModelToolCallsForRuntime } from "../helpers/index.js";
 import type { RuntimeModelTextResult } from "../types.js";
 
 type CompactSummaryModelRequest = {
@@ -241,8 +241,11 @@ function compactModelStream(
   input: RunCompactSummaryModelRequestInput,
   request: CompactSummaryModelRequest,
 ): AsyncIterable<ModelStreamEvent> {
-  return runWithModelInvocationContext(invocationContext(request), () =>
-    input.model.streamText(cleanRequest(request)),
+  // compact 在 compact-active 里已做显式辅助投影（其事件记录投影后消息是既有行为），
+  // 这里只打标记让句柄层投影网放行，避免重复投影。
+  return runWithModelInvocationContext(
+    markMediaPolicySettled(invocationContext(request), request.messages),
+    () => input.model.streamText(cleanRequest(request)),
   );
 }
 

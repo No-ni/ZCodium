@@ -378,7 +378,13 @@ function GroupedTaskRowComponent({
       onKeyDown={handleKeyDown}
       onMouseEnter={() => setTaskRowHovered(true)}
       onMouseLeave={() => setTaskRowHovered(false)}
-      onFocusCapture={() => setTaskRowFocusWithin(true)}
+      onFocusCapture={(event) => {
+        // 修复原因：与 TaskListItem 同一口径，只认真实键盘焦点。右键聚焦 + 菜单关闭回焦
+        // 会让操作条在鼠标早已离开行时重新点亮并常驻。
+        if (event.target.matches(":focus-visible")) {
+          setTaskRowFocusWithin(true);
+        }
+      }}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
           setTaskRowFocusWithin(false);
@@ -488,7 +494,9 @@ function GroupedTaskRowComponent({
 
   // grouped row 不能用原生 button 承载整行；行内还有菜单、关闭、文件树等 button，外层继续用 role=button，避免嵌套 button 破坏键盘和右键菜单语义。
   return (
-    <ContextMenu onOpenChange={setContextMenuOpen}>
+    // 非模态对齐项目行菜单先例：不锁外部指针、不给外部内容加 aria-hidden。
+    // 关菜单后的焦点回灌由行内操作条的 :focus-visible 守卫兜底，不靠拦截回焦。
+    <ContextMenu modal={false} onOpenChange={setContextMenuOpen}>
       {tooltipsDisabled ? (
         // overlay 拖拽时指针下方的真实 row 仍可能被 Radix 识别为 hover，跳过触发器避免底层 row 或 action 弹出悬浮卡片。
         <ContextMenuTrigger asChild>{interactiveTaskRow}</ContextMenuTrigger>

@@ -11,6 +11,7 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type TouchEvent as ReactTouchEvent,
@@ -118,6 +119,9 @@ const ROW_OVERSCAN = 2;
 const RUNNING_WORK_DURATION_TICK_MS = 1000;
 const USER_SCROLL_INTENT_TTL_MS = 1200;
 const LAYOUT_SCROLL_GUARD_MS = 250;
+// 触摸从按下到抬起移动超过该距离即视为滚动手势，不再把随后可能派发的 click 当查看。
+const CONTENT_TAP_MOVE_TOLERANCE_PX = 8;
+const SUPPRESS_CONTENT_CLICK_MS = 400;
 const CONTENT_WIDTH_RESIZE_SETTLE_MS = 120;
 const SCROLL_MEMORY_RESTORE_TOLERANCE_PX = 1;
 
@@ -306,6 +310,11 @@ export interface ConversationTimelineProps {
   turnNavigatorDirectoryRevision?: number;
   /** 与旧 ChatView 对齐：composer dock 属于同一个滚动视口，sticky 到滚动容器底部。 */
   bottomDock?: ReactNode;
+  /**
+   * 会话滚动容器内任意 pointerdown 的“点击会话”通知。
+   * 只允许做已读（CAS）副作用，不得导航/切 tab；由 shell 注入，timeline 不解析服务。
+   */
+  onMarkTaskRead?: () => void;
   /** 分享选择面板所在的共享父容器；用于把 dock 的真实位置写入同一坐标系。 */
   selectionPanelLayoutContainerRef?: { current: HTMLElement | null };
   /**
@@ -397,6 +406,7 @@ function ConversationTimelineImpl({
   onLoadAllOlder,
   turnNavigatorDirectoryRevision = 0,
   bottomDock,
+  onMarkTaskRead,
   selectionPanelLayoutContainerRef,
   backgroundScrollLocked = false,
   emptyState,
@@ -585,6 +595,15 @@ function ConversationTimelineImpl({
   }>({ intent: "none", observedAt: 0 });
   const touchClientYRef = useRef<number | null>(null);
   const scrollbarPointerIdRef = useRef<number | null>(null);
+  // 内容区 pointerdown 只登记候选点击；只有浏览器派发 click（且不是触摸滚动）才清未读。
+  const contentPointerRef = useRef<{
+    pointerId: number;
+    touch: boolean;
+    clientX: number;
+    clientY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressContentClickUntilRef = useRef(0);
   const layoutScrollGuardUntilRef = useRef(0);
   const userAdjustedScrollSinceRestoreRef = useRef(false);
   const suppressVirtualizerAdjustmentDuringRestoreRef = useRef(false);
@@ -945,6 +964,7 @@ function ConversationTimelineImpl({
     userScrollIntentRef.current = { intent: "none", observedAt: 0 };
     touchClientYRef.current = null;
     scrollbarPointerIdRef.current = null;
+    contentPointerRef.current = null;
   }, []);
 
   const getActiveUserScrollIntent = useCallback((): TimelineUserScrollIntent => {
@@ -993,6 +1013,10 @@ function ConversationTimelineImpl({
       const previousClientY = touchClientYRef.current;
       if (nextClientY === undefined || previousClientY === null) return;
       markUserScrollIntent(timelineTouchScrollIntent(previousClientY, nextClientY));
+      if (Math.abs(nextClientY - previousClientY) > CONTENT_TAP_MOVE_TOLERANCE_PX) {
+        // 触摸滚动进入“已移动”状态；即使平台在 touchend 后仍补发 click，也不得当成查看。
+        suppressContentClickUntilRef.current = Date.now() + SUPPRESS_CONTENT_CLICK_MS;
+      }
       touchClientYRef.current = nextClientY;
     },
     [markUserScrollIntent],
@@ -1017,20 +1041,77 @@ function ConversationTimelineImpl({
 
   const handlePointerDownCapture = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
-      // 内容区点击（尤其 composer 发送）不是滚动意图；只有 scrollbar/空白命中
-      // scroll container 自身时才登记未知方向，随后由真实 scroll 落点裁决。
-      if (event.target !== event.currentTarget) return;
+      // 内容层 min-h-full 铺满滚动容器，所以消息、消息内按钮、选文字、内容空白都命中子元素。
+      // 命中容器自身的只有原生滚动条与 scrollbar-gutter 预留槽：那是滚动手势而不是查看会话，
+      // 按验收「仅滚动不消蓝点」不得清未读。pointerdown 只登记候选，真正已读在 click/tap 确认后触发。
+      if (event.target !== event.currentTarget) {
+        suppressContentClickUntilRef.current = 0;
+        contentPointerRef.current = {
+          pointerId: event.pointerId,
+          touch: event.pointerType !== "mouse",
+          clientX: event.clientX,
+          clientY: event.clientY,
+          moved: false,
+        };
+        return;
+      }
+      // scrollbar/预留槽命中 scroll container 自身时登记未知方向，随后由真实 scroll 落点裁决。
       scrollbarPointerIdRef.current = event.pointerId;
       markUserScrollIntent("unknown");
     },
     [markUserScrollIntent],
   );
 
+  const handlePointerMoveCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const pointer = contentPointerRef.current;
+    if (!pointer || pointer.pointerId !== event.pointerId) return;
+    if (
+      pointer.touch &&
+      (Math.abs(event.clientX - pointer.clientX) > CONTENT_TAP_MOVE_TOLERANCE_PX ||
+        Math.abs(event.clientY - pointer.clientY) > CONTENT_TAP_MOVE_TOLERANCE_PX)
+    ) {
+      pointer.moved = true;
+      suppressContentClickUntilRef.current = Date.now() + SUPPRESS_CONTENT_CLICK_MS;
+    }
+  }, []);
+
   const handlePointerEndCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (scrollbarPointerIdRef.current === event.pointerId) {
       scrollbarPointerIdRef.current = null;
     }
+    const pointer = contentPointerRef.current;
+    if (pointer?.pointerId === event.pointerId) {
+      if (pointer.moved) {
+        suppressContentClickUntilRef.current = Date.now() + SUPPRESS_CONTENT_CLICK_MS;
+      }
+      contentPointerRef.current = null;
+    }
   }, []);
+
+  const handlePointerCancelCapture = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (scrollbarPointerIdRef.current === event.pointerId) {
+      scrollbarPointerIdRef.current = null;
+    }
+    if (contentPointerRef.current?.pointerId === event.pointerId) {
+      contentPointerRef.current = null;
+    }
+  }, []);
+
+  const handleContentClickCapture = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      // click 由浏览器在 tap/点击成立后派发；滚轮、拖原生滚动条和触摸滚动（含已超出容差的
+      // 平台补发 click）都不清未读。命中容器自身仍是滚动条/预留槽手势。
+      if (event.target === event.currentTarget) return;
+      if (Date.now() < suppressContentClickUntilRef.current) {
+        suppressContentClickUntilRef.current = 0;
+        return;
+      }
+      // 点击会话内容任意位置都算用户查看了当前会话；只通知宿主走共享 CAS 已读合同，
+      // 不导航、不 preventDefault，也不替代上面的滚动意图判定。
+      onMarkTaskRead?.();
+    },
+    [onMarkTaskRead],
+  );
 
   useLayoutEffect(() => {
     // 修复原因：浮窗展开态输入区曾是滚动容器内的 sticky 层，滚动条一直延伸到输入框后面。
@@ -2008,9 +2089,11 @@ function ConversationTimelineImpl({
         data-total-row-count={totalCount}
         data-following={backToBottomVisible ? "false" : "true"}
         data-loading-older={loadingOlder ? "true" : "false"}
+        onClickCapture={handleContentClickCapture}
         onKeyDownCapture={handleKeyDownCapture}
-        onPointerCancelCapture={handlePointerEndCapture}
+        onPointerCancelCapture={handlePointerCancelCapture}
         onPointerDownCapture={handlePointerDownCapture}
+        onPointerMoveCapture={handlePointerMoveCapture}
         onPointerUpCapture={handlePointerEndCapture}
         onScroll={handleScroll}
         onTouchCancelCapture={handleTouchEndCapture}

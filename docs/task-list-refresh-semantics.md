@@ -5,7 +5,8 @@
 > 消费语义从未被定义成契约：① `workspace_task_list_changed` 的 reason 分类学；② sessions-index
 > `lastActivityAt` 的"活动"定义。本文是这两个语义的事实源。当前项目侧栏由
 > `packages/ui/src/project-sidebar/useProjectTree.ts` 消费列表变化，自动未读由同目录
-> `useProjectUnreadSignals.ts` 处理，回归见 `packages/ui/test/projectTreeBackgroundUnread.test.ts`。
+> `useProjectUnreadSignals.ts` 处理（完成即未读，不再按查看状态补记），验收见
+> [ZC4-UNREAD-01](specs/zcodium/acceptance.md#zc4-unread-01-任务未读判定)。
 
 ## 1. reason → UI 刷新级别矩阵
 
@@ -31,17 +32,21 @@
 
 `task_status_changed` 还可携带可选的 `unreadSignal="background_terminal"`。v4 sessions-index 的
 host syncer 不知道每个窗口正在查看哪个 task，所以 Host 只负责判定“这个终态是否值得
-提醒”，renderer 再执行完整任务地址的查看判定。普通后台终态、Goal `verified` 和真实 error 携带
+提醒”。普通后台终态、Goal `verified` 和真实 error 携带
 signal；Goal `active/paused/verifying/notSatisfied/failed` 不携带。打开/恢复历史任务、compact/goal
 快照收敛等普通 status 广播也不携带，禁止仅根据 terminal status 猜测新完成。renderer 收到
-signal 且任务未被桌面或有效 Web 前台查看时调用 `setTaskUnread(true)`；这次归属变更会再发出
+signal 即调用 `setTaskUnread(true)`，**不再判断任务是否正被查看**（完成即未读）；这次归属变更会再发出
 `task_meta_changed`，由它触发 unread membership join 重拉。
 
-项目侧栏接入 Controller 后，明确的后台终态信号仍必须送达窗口的唯一未读处理者。Host 从原 workspace event 转发窄的 live signal，不从 sessions-index snapshot、重连重放或历史读取推断新完成；信号携带完整任务地址。只向 desktop-continuous 的 local/base attachment 提供自动未读信号，远端 scope attachment 与手机共享同一持久 `unreadAt`，不产生第二个自动写者。普通没有 Controller 的 Web 路径由同一个项目树 owner 消费原事件。
+项目侧栏接入 Controller 后，明确的终态完成信号仍必须送达窗口的唯一未读处理者。Host 从原 workspace event 转发窄的 live signal，不从 sessions-index snapshot、重连重放或历史读取推断新完成；信号携带完整任务地址。只向 desktop-continuous 的 local/base attachment 提供自动未读信号，远端 scope attachment 与手机共享同一持久 `unreadAt`，不产生第二个自动写者。普通没有 Controller 的 Web 路径由同一个项目树 owner 消费原事件。
 
-窗口以完整 workspaceKey + taskId 识别任务，按桌面导航与下述有效 Web 查看事实判断是否需要置未读。同一终态去重；并发写入由持久 owner 原子分配不同 marker，每个回包只代表自身写入。持久写成功后刷新现有项目树，不另建已提交未读状态。若写入期间用户已查看任务，只用该次写入回包的精确 `unreadAt` 做已读 CAS；Controller 不得用后续刷新读到的另一版 marker 替代本次 mutation 的回包。服务换代或 owner 卸载后，旧回包不再发起写入。回归覆盖本地/远端身份隔离、活动任务、普通 status、重复终态、写入失败及迟到回包。
+窗口以完整 workspaceKey + taskId 识别任务。同一终态去重；并发写入由持久 owner 原子分配不同 marker，每个回包只代表自身写入。持久写成功后刷新现有项目树，不另建已提交未读状态。**已读只由点击入口触发**（任务行点击含重复点当前行、会话内容区点击、通知点击、手机打开），不再由“窗口回到前台且任务仍在面前”自动清除；点击已读只用被点击行快照、该次写入回包的精确 `unreadAt`，或通知/内容区入口在入口快照与 query row 之间取到的较大已知 marker 做 CAS，Controller 不得用后续刷新读到的另一版 marker 替代本次 mutation 的回包。服务换代或 owner 卸载后，旧回包不再发起写入。回归覆盖本地/远端身份隔离、普通 status、重复终态、写入失败及迟到回包。
 
 ### 已连接 Web 的实际查看状态（2026-10-13）
+
+> 2026-12-03 起，查看事实**不再参与桌面未读的写入或自动清除判定**（完成即未读、点击即已读）。
+> 本节描述的 `mobileTaskView` 上报与校验链路保留原有传输合同，供导航恢复与远控语义使用；
+> 手机打开任务的已读仍走点击入口的 compare-and-clear。清理该链路中已无消费者的未读分支属于独立议题。
 
 自动未读判定认可桌面原有完整导航事实，或已连接 Web 前台实际显示同一完整任务地址。手机首页、设置/其它主视图、被 inert 层覆盖的聊天、后台页面、草稿与断线都不算查看。宽屏与窄屏共用查看上报入口，草稿提升为任务、任务切换、可见性变化和卸载立即更新；不能仅凭组件已挂载或缓存 activeTaskId 推断。浏览器前台按 Page Visibility 的可见状态判断。
 
@@ -57,41 +62,38 @@ bootstrap 的查看 epoch 只在现有 version guard 确认当前请求代际与
     visible/resume → 读取当前实际显示 → 原连接恢复/重新配对 → 声明 T → 精确 CAS
 ```
 
-只有 desktop 目录 owner 消费 Web 查看事件并自动收敛未读，Web 只上报，不能因共享 hook 成为第二个自动写者。完成信号与新有效查看事件在同一 writer 内按完整 workspaceKey + taskId 串行处理，其他任务可并发。若查看发生于未读写入途中，只清此次写入回包的 marker；若写入已经完成，新的查看事件通过 Controller 的精确 getTaskMeta(address) 读取所属 Source 当前 marker 后 CAS。读取与 CAS 在该任务串行链中占同一个位置，禁止慢读取越过后续完成、误清新 marker。链只管理在途操作，不是新的业务 accepted queue 或持久状态。
+Web 只上报查看事实，不能因共享 hook 成为第二个自动写者。桌面未读写入与点击已读仍在同一 writer 内按完整 workspaceKey + taskId 串行处理，其他任务可并发。点击已读若发生于未读写入途中（任务行选中、通知点击、会话内容区确认点击一致），只清此次写入回包的 marker；内容区点击经 `notifyTaskContentReadIntent` 接入同一 `clicked` 协同，写回后调用同一个共享 CAS 合同。若写入已经完成，点击入口只使用自身已知快照（被点击行 marker 或 task query row 的当前 marker）做 CAS，不在点击后读取任意最新 Host marker；因此迟到的旧 CAS 只会 no-op，不会清掉下一轮完成。读取与 CAS 在该任务串行链中占同一个位置，禁止慢读取越过后续完成、误清新 marker。链只管理在途操作，不是新的业务 accepted queue 或持久状态。**查看事件本身不再触发已读命令。**
 
-Controller 精确读取沿现有 source/attachment 校验路由到所属 TaskService，异步 IO 前后都验证 owner 未换代；不通过列表缓存或吞错后的投影读取 marker。卸载、身份变化、读取或写入失败不制造本地假已读；错误沿既有日志和刷新路径保留。重复同一有效查看状态不执行已读命令，避免 render、轮询或重发擦掉手动未读。有效查看转为空后再次声明同任务属于新的查看，应清除断线/离开期间产生的未读。
+点击入口按现有 source/attachment 路由校验服务实例；异步 IO 前后都验证 owner 未换代。卸载、身份变化、读取或写入失败不制造本地假已读；错误沿既有日志和刷新路径保留。重复点击同一已读任务不产生多余写入（无未读时 no-op），避免 render、轮询或重发擦掉手动未读。查看状态变化本身不清除未读；断线/离开期间产生的未读保留到用户点击该会话。
 
 宽窄断点变化只切换布局，不代表离开任务。查看上报与手机 Home/chat 导航由布局分支之外的同一 owner 持有；连续显示同一任务时不得因子组件卸载产生 `T → null → T`，必须保留手动未读。真正切到 Home、遮盖聊天、后台或卸载仍立即撤销查看；不使用延时合并事件。
 
 ```text
-Web 前台实际显示 T → Main 校验当前连接/bridge/序号 → 桌面唯一 writer
-U1 完成 → mark-unread(11) → 查看 T → owner 读取 + CAS(11) → 离开
+Web 前台实际显示 T → Main 校验当前连接/bridge/序号 → 查看事实上报（不再驱动未读）
+U1 完成 → mark-unread(11) → 点击 T → 入口已知 marker + CAS(11) → 离开
                                                      → U2 完成 → mark-unread(12)
 ```
 
-回归 MRO03 覆盖宽窄屏、前台/Home/后台、草稿晋升、断线重连、同路径不同 Source；时序回归覆盖在途写、已完成写后查看、慢读期间离开再完成、旧 marker 不清新 marker、旧 owner 回包和重复查看不清手动未读。保留原 desktop-continuous 与 mobile replayable、Host 显式完成信号、单库 CAS 和排序时间语义。
+回归 MRO03 覆盖宽窄屏、前台/Home/后台、草稿晋升、断线重连、同路径不同 Source 的查看上报；未读时序回归覆盖在途写、已完成写后点击、慢读期间离开再完成、旧 marker 不清新 marker、旧 owner 回包和重复点击不清手动未读。保留原 desktop-continuous 与 mobile replayable、Host 显式完成信号、单库 CAS 和排序时间语义。
 
-桌面查看分支必须同时匹配活动 tab、workspace 的 `activeTaskId` 和当前导航条目的完整
-`workspaceKey + taskId`。在途写入的“已查看”记录只消费导航 owner 的完整地址提交事件：
-`setActiveTaskId` 完成原子更新后发布；设置页返回已有任务时由返回动作发布。事件不保存第二份
-导航状态。跨工作区点击 B/T2 时，先激活 B 会短暂暴露 B 缓存的 T1；草稿还可能保留 B/T1 的历史，
-因此任何原始 tab/session store 通知都不能单独证明 T1 被查看。空导航、自动化或插件市场也不能
-作为查看任务的证据。保留真正打开后又切走的记录和精确 marker CAS，不通过延时合并 store 通知。
+桌面导航 owner 仍发布完整地址提交事件：`setActiveTaskId` 完成原子更新后发布；设置页返回已有任务时由返回动作发布。事件不保存第二份导航状态。跨工作区点击 B/T2 时，先激活 B 会短暂暴露 B 缓存的 T1；草稿还可能保留 B/T1 的历史，
+因此任何原始 tab/session store 通知都不能单独证明 T2 被点击。空导航、自动化或插件市场也不能
+作为点击任务的证据。该事件现在只驱动**点击已读**，不再作为抑制未读写入的 active-task guard：完成信号一律写未读，切走或被动切回都不自动清除，不通过延时合并 store 通知。
 
 ```text
-A → 点击 B/T2 → 激活 B（缓存 T1，历史可能仍是 B/T1）→ 不发布查看事件
-             → 原子提交 B/T2 → 完整地址事件 → 只确认 T2
-T1 未读回包 → 无 T1 查看事实 → 保留该次 marker
+A → 点击 B/T2 → 激活 B（缓存 T1，历史可能仍是 B/T1）→ 不发布点击事件
+             → 原子提交 B/T2 → 完整地址事件 → 只对 T2 走已读 CAS
+T1 完成 → 一律 mark-unread → 保留该次 marker，直到用户点击 T1
 ```
 
-Host 收到明确完成信号后立即转发，不等待列表 IO，确保窗口的查看记录覆盖列表读取期间。未读 mutation 负责等待已在途读取收口；若精确任务地址仍无投影行，再刷新一次并验证 source 未换代，然后执行原写入。已知任务的旧读取失败不应吞掉完成信号；缺行且刷新失败则拒绝写入。前台完成后切走，以及后台完成后在读取期间查看再切走，均不能重新制造未读。
+Host 收到明确完成信号后立即转发，不等待列表 IO。未读 mutation 负责等待已在途读取收口；若精确任务地址仍无投影行，再刷新一次并验证 source 未换代，然后执行原写入。已知任务的旧读取失败不应吞掉完成信号；缺行且刷新失败则拒绝写入。完成即未读，因此「前台完成后切走」不再需要离开补记，也不存在「读取期间查看再切走」的抑制分支。
 
 首次打开远程项目时，已读请求先验证当前 attachment 的完整 sessionId、workspaceIdentity 与 cwd，再按稳定 Source 身份定位侧栏早已存在的任务行；有 sourceServerId 的投影不要求反向补上后来才创建的 logical sessionId。没有稳定 Source ID 的旧路径仍按 sessionId 精确匹配。身份验证后的异步读取结束时再次检查 attachment，拒绝已经换代的旧请求。
 
 ```text
-后台终态 → Host 显式 live signal → 窗口 base owner 的 active-task guard
+终态完成 → Host 显式 live signal → 窗口 base owner（无 active-task guard）
                                   → 既有 mark-unread 等待任务行就绪 → 持久 unreadAt → 项目树
-                                  → 期间已查看：对本次 marker 做 mark-read CAS
+点击会话（任务行 / 内容区 / 通知 / 手机） → 被点击行快照 marker → mark-read CAS
 ```
 
 `task_deleted` 的整表刷新仍是隐藏项 `total/hasMore` 的兜底；对已命中可见缓存的任务可以先做增量移除。

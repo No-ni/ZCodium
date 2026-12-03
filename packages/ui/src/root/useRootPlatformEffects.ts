@@ -21,6 +21,14 @@ import {
 } from "@/root/rootPlatformWorkspaceSync.js";
 import { useOptionalBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import {
+  markTaskReadWithCompareAndClear,
+  readTaskQueryCacheTargetByTaskId,
+  readTaskQueryCacheUnreadAt,
+  resolveNewestKnownUnreadAt,
+  resolveTaskReadServices,
+} from "@/hooks/taskReadClear.js";
+import { buildTaskWorkspaceKey } from "@/lib/taskQueryCache.js";
+import {
   createShareImportIntent,
   isShareImportIntentSame,
   resolveShareImportFailurePresentation,
@@ -269,12 +277,27 @@ export function useRootPlatformEffects({
       logger.info("[Root] onTaskNotificationClick:", taskId);
       // 遍历所有 workspace 找到 taskId 所属的 workspace，然后激活对应 tab 并切换任务
       const workspaces = useZCodeSessionStore.getState().workspaces;
+      // 修复原因：legacy taskListCache 在 v4 正常桌面路径恒为 null（唯一写入方是 bot 频道，
+      // 且被 !== null 门禁挡住），只读它会让后台任务的通知点击连激活都做不到。
+      // 先按 taskId 反查 task query cache 的权威行，再回落 optimistic 池与 legacy 缓存。
+      const queryTarget = readTaskQueryCacheTargetByTaskId(taskId);
       for (const [workspacePath, workspaceState] of Object.entries(workspaces)) {
-        const taskMeta = workspaceState.taskListCache?.find((task) => task.taskId === taskId);
-        const hasTask = workspaceState.activeTaskId === taskId || Boolean(taskMeta);
+        const taskMeta =
+          workspaceState.taskListCache?.find((task) => task.taskId === taskId) ??
+          workspaceState.optimisticTaskListByTaskId[taskId];
+        // workspaces 的键就是 identity-or-path，与 buildTaskWorkspaceKey 同口径。
+        const queryHit =
+          queryTarget &&
+          buildTaskWorkspaceKey(queryTarget.workspacePath, queryTarget.workspaceIdentity) ===
+            workspacePath
+            ? queryTarget
+            : undefined;
+        const hasTask =
+          workspaceState.activeTaskId === taskId || Boolean(taskMeta) || Boolean(queryHit);
         if (hasTask) {
-          const targetWorkspacePath = taskMeta?.workspacePath ?? workspacePath;
-          const targetWorkspaceIdentity = taskMeta?.workspaceIdentity;
+          const targetWorkspacePath =
+            taskMeta?.workspacePath ?? queryHit?.workspacePath ?? workspacePath;
+          const targetWorkspaceIdentity = taskMeta?.workspaceIdentity ?? queryHit?.workspaceIdentity;
           // 通知点击会从全局 workspace store 反查 task。
           // 远端任务必须用 task meta 自带的 workspaceIdentity 激活和选中，否则会落到 path-only 桶。
           activateTabByPath(
@@ -284,6 +307,53 @@ export function useRootPlatformEffects({
           useZCodeSessionStore
             .getState()
             .setActiveTaskId(targetWorkspacePath, taskId, targetWorkspaceIdentity);
+          // 通知点击也是“打开任务”的正式入口，必须与任务行/会话内容点击共用同一份
+          // compare-and-clear 合同；只激活任务会让蓝点永远卡在刚打开的任务上。
+          const targetTask = {
+            taskId,
+            workspacePath: targetWorkspacePath,
+            ...(targetWorkspaceIdentity
+              ? { workspaceIdentity: targetWorkspaceIdentity }
+              : {}),
+          };
+          const queryUnreadAt = readTaskQueryCacheUnreadAt(targetTask);
+          // 修复原因：旧条件要求 legacy 行快照自带数字 unreadAt，v4 下永远不成立，已读分支不可达。
+          // 改为「任一权威快照解析到 marker」即进入；unreadAt 严格递增，取已知最大 marker 做 CAS。
+          const expectedUnreadAt = resolveNewestKnownUnreadAt(
+            taskMeta?.unreadAt,
+            queryHit?.unreadAt,
+            queryUnreadAt,
+          );
+          if (typeof expectedUnreadAt === "number") {
+            const targetWorkspaceKey = buildTaskWorkspaceKey(
+              targetWorkspacePath,
+              targetWorkspaceIdentity,
+            );
+            const targetTab = tabs.find(
+              (tab) =>
+                isWorkspaceTab(tab) &&
+                buildTaskWorkspaceKey(tab.workspacePath, tab.workspaceIdentity) ===
+                  targetWorkspaceKey,
+            );
+            const resolvedRemoteSessionId =
+              targetTab && isWorkspaceTab(targetTab) ? targetTab.remoteSessionId : undefined;
+            const isRemoteWorkspace = Boolean(
+              targetWorkspaceIdentity ||
+              resolvedRemoteSessionId ||
+              (targetTab && isWorkspaceTab(targetTab) && targetTab.remoteTarget),
+            );
+            void markTaskReadWithCompareAndClear({
+              targetTask,
+              expectedUnreadAt,
+              previousUnreadAt: queryUnreadAt,
+              services: resolveTaskReadServices({
+                remoteSessionId: resolvedRemoteSessionId,
+                isRemoteWorkspace,
+                baseServices,
+              }),
+              logLabel: "[Root] 通知点击时",
+            });
+          }
           return;
         }
       }
@@ -347,6 +417,8 @@ export function useRootPlatformEffects({
   }, [
     activeWorkspaceIdentity,
     activeWorkspacePath,
+    baseServices,
+    activateTabByPath,
     platform,
     startNewTaskFromActiveWorkspace,
     tabs,

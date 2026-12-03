@@ -2092,6 +2092,10 @@ export const zcodeTaskMetaSchema = z.object({
   // off_peak_task_id 索引投影列（兜底/反查）。
   offPeakTaskId: nonEmptyStringSchema.optional(),
   unreadAt: z.number().int().nonnegative().optional(),
+  // Host 组织态手动顺序（tasks.sort_order 投影）。新任务插顶用 min-1，可为负；
+  // 不声明会让任何按本 schema 解析帧的客户端静默 strip 掉排序，手动顺序退回时间序。
+  // meta_json 序列化仍剥离该字段，列是唯一真相，不形成第二份持久化。
+  sortOrder: z.number().int().optional(),
   status: zcodeTaskPersistStatusSchema.optional(),
   lastError: z
     .object({

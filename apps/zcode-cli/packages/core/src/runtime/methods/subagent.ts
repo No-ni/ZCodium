@@ -416,6 +416,8 @@ export function createDefaultSubagentPort(
             // HTTP client port，导致工具在真正发请求前抛出配置错误，而不是网络请求失败。
             httpClientPort: deps.httpClientPort,
             imageProcessorPort: deps.imageProcessorPort,
+            // 修复原因：child 漏继承 resolver 会让子代理整段跳过图片策略，出站接近原图触发上游 413。
+            resolveModelImagePolicy: this.resolveModelImagePolicy,
             pdfDocumentPort: deps.pdfDocumentPort,
             memoryRoot: persistentMemory?.rootDir,
             ...childMcpAccess.deps,

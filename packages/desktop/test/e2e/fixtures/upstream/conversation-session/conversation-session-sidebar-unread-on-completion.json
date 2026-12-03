@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "caseName": "conversation-session-sidebar-unread-on-completion",
+  "spec": "./test/e2e/conversation-session/task-management/conversation-session-sidebar-unread-on-completion.test.ts",
+  "fixtures": [
+    {
+      "id": "sidebar-unread-on-completion-title",
+      "description": "未读新口径首发的 case-local 标题生成响应。",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "首发会触发默认 title sidecar；固定 marker 响应避免回退共享 provider fixture。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_TSL46_SEED"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":\"sidebar-unread-on-completion-title\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"Unread On Completion E2E\\\"}\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":64,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":8,\"service_tier\":\"standard\"}}"
+      }
+    },
+    {
+      "id": "sidebar-unread-on-completion-seed",
+      "description": "建立一个可由侧栏未读蓝点观察的正式 V4 session。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "该 case 验证完成即未读与点击已读的本地闭环，模型回复只用于确定性建立正式 session。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_TSL46_SEED"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "sidebar-unread-on-completion-seed",
+          "inputTokens": 80,
+          "outputTokens": 8,
+          "text": "TSL46_SEED_OK"
+        }
+      }
+    },
+    {
+      "id": "sidebar-unread-on-completion-open-round",
+      "description": "保持任务打开时再跑一轮，验证完成即未读。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "只需要一轮确定性的终态完成来触发 tasks-index unread_at；回复内容本身不是断言目标。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_TSL46_ROUND_OPEN"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "sidebar-unread-on-completion-open-round",
+          "inputTokens": 96,
+          "outputTokens": 8,
+          "text": "TSL46_ROUND_OPEN_OK"
+        }
+      }
+    },
+    {
+      "id": "sidebar-unread-on-completion-content-round",
+      "description": "点会话内容区前制造一轮新的终态未读。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "只需要一轮确定性的终态完成来触发新的 CAS marker；回复内容本身不是断言目标。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_TSL46_ROUND_CONTENT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "sidebar-unread-on-completion-content-round",
+          "inputTokens": 96,
+          "outputTokens": 8,
+          "text": "TSL46_ROUND_CONTENT_OK"
+        }
+      }
+    },
+    {
+      "id": "sidebar-unread-on-completion-row-round",
+      "description": "点任务行前制造一轮新的终态未读。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "只需要一轮确定性的终态完成来触发新的 CAS marker；回复内容本身不是断言目标。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_TSL46_ROUND_ROW"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "sidebar-unread-on-completion-row-round",
+          "inputTokens": 96,
+          "outputTokens": 8,
+          "text": "TSL46_ROUND_ROW_OK"
+        }
+      }
+    }
+  ]
+}

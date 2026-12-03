@@ -1,19 +1,28 @@
 import { createHash } from "node:crypto";
-import type { ImageProcessorPort, ModelImageContentBlock } from "@zcode/contracts";
+import {
+  modelDescriptorOf,
+  type ImageProcessorPort,
+  type ModelImageContentBlock,
+} from "@zcode/contracts";
 import type { ModelImagePolicy } from "@zcode/shared";
 import {
   CoreErrorType,
   MEDIA_BUDGET_CURRENT_ATTACHMENT_TOO_LARGE_ERROR_CODE,
   createCoreError,
+  getCurrentModelInvocationContext,
   modelMessageContentToText,
+  runWithModelInvocationContext,
   traceContextToLogContext,
 } from "../deps.js";
 import type {
   Logger,
+  Model,
   ModelInputFormat,
   ModelInputMessage,
+  ModelInvocationContext,
   ModelMessageContent,
   ModelMessageContentBlock,
+  ModelRequest,
   TraceContext,
 } from "../deps.js";
 import {
@@ -546,4 +555,97 @@ function sumMediaBytes(mediaBlocks: MediaBlockRef[]): number {
 
 function mediaKey(input: Pick<MediaBlockRef, "blockIndex" | "messageIndex">): string {
   return `${input.messageIndex}:${input.blockIndex}`;
+}
+
+/**
+ * 出站图片策略的单闸门投影网。
+ *
+ * 修复原因：图片策略此前是「每个调用点自觉投影 + 每个 runtime 工厂自觉传 resolver」的 opt-in 结构。
+ * 子代理 / workflow child 漏传 resolver，MCP sampling 与 workspace 生成漏做投影，出站携带接近原图
+ * 触发上游 413。调用点和工厂只会越来越多，靠记性必然复发。这里照抄准入端口与重试预算的成熟做法
+ * （见 runtime-model.ts 句柄工厂注释）：全仓出站模型句柄只有 createRuntimeModel 一个工厂，
+ * 本层在那里绑定一次，没有逐调用退出口。闸门放在媒体模块而不是新文件，复用既有 media-budget 投影，
+ * 不新增模块边界。
+ *
+ * turn / compact / 目标验证在自己的边界完成完整投影并打「已结算」标记，本层见标记放行；其余一切
+ * 调用由本层按辅助语义投影（能力 + 单图整形 + 字节/张数预算 + 40 MiB），不按步淘汰、不保护历史图、
+ * 不推进或写入主对话淘汰状态。无 resolver 的旧 Host / 独立 CLI 不读 Host 设置，但仍由 helper 的
+ * 无 resolver 分支保住能力投影 + 40 MiB 兜底，与既有行为一致。
+ *
+ * 标记绑定的是最终出站 `messages` 引用，而不是整个调用上下文：同一上下文里嵌套发起的另一组带图
+ * 输入仍必须过网；off-peak 换票会浅拷贝请求对象但复用同一 `messages`，因此不能只比对
+ * `ModelRequest` 对象身份。标记放在调用上下文本身（模块私有 Symbol，不改 contracts 类型），内层
+ * 可能被延后调用（off-peak 的 streamText 要到第一次 next() 才调内层），只有调用上下文会经
+ * `runWithModelInvocationContext` 的迭代器包装跨过 next() 边界，其余包装层以对象展开合并上下文，
+ * Symbol 键因此一路传到内层。子代理继承父句柄时子的网在外层：子的 resolver 生效、投影后打标记，
+ * 父的内层网见同一 `messages` 放行。
+ */
+const MEDIA_POLICY_SETTLED_MESSAGES = Symbol("mediaPolicySettledMessages");
+
+type SettledInvocationContext = ModelInvocationContext & {
+  [MEDIA_POLICY_SETTLED_MESSAGES]?: ModelInputMessage[];
+};
+
+/** 调用方在预检并提交之后标记本次最终出站输入。 */
+export function markMediaPolicySettled<T extends ModelInvocationContext>(
+  context: T,
+  messages: ModelInputMessage[],
+): T & SettledInvocationContext {
+  // 每层调用保存自己的引用，嵌套请求退出后不会改变外层的标记。
+  return { ...context, [MEDIA_POLICY_SETTLED_MESSAGES]: messages };
+}
+
+function isMediaPolicySettled(messages: ModelInputMessage[]): boolean {
+  const current: SettledInvocationContext | undefined = getCurrentModelInvocationContext();
+  return current?.[MEDIA_POLICY_SETTLED_MESSAGES] === messages;
+}
+
+export function withMediaPolicyLayer(model: Model, runtime: ImagePolicyRuntime): Model {
+  const settle = async (request: ModelRequest): Promise<ModelRequest> => {
+    if (isMediaPolicySettled(request.messages)) return request;
+    // 复用既有辅助投影，零新增投影逻辑；无图时其内部门控不读 Host 设置，纯文本零往返。
+    // 无 resolver 的旧 Host / 独立 CLI 也走这里：helper 的无 resolver 分支仍做能力投影 + 40 MiB
+    // 兜底且不读 Host。此前在这里提前 return 原 model，会把该免费兜底整个跳过，memory 提取/dream
+    // 在无 resolver 的 runtime 上直发原始媒体，属回归；单闸门必须对所有出站句柄成立，没有
+    // 「无 resolver 就整层退出」的口子。
+    const { messages } = await projectMessagesForAuxiliaryModelMediaPolicy(
+      request.messages,
+      model.properties.inputFormat,
+      runtime,
+      request.abortSignal,
+    );
+    return messages === request.messages ? request : { ...request, messages };
+  };
+
+  const settledContext = (messages: ModelInputMessage[]): ModelInvocationContext =>
+    markMediaPolicySettled({ ...getCurrentModelInvocationContext() }, messages);
+
+  const wrapped: Model = {
+    ...modelDescriptorOf(model),
+    bind(options) {
+      return withMediaPolicyLayer(model.bind(options), runtime);
+    },
+    generateText(request) {
+      // 投影是异步的，先结算再打标记进入内层，避免内层网重复投影。
+      return (async () => {
+        const projected = await settle(request);
+        return runWithModelInvocationContext(settledContext(projected.messages), () =>
+          model.generateText(projected),
+        );
+      })();
+    },
+    streamText(request) {
+      const current = { ...getCurrentModelInvocationContext() };
+      // Model.streamText 契约同步返回 AsyncIterable，而投影是异步的：用 async generator 承接，
+      // 再由 runWithModelInvocationContext 的迭代器包装把上下文带过每次 next()。
+      async function* projectedStream() {
+        const projected = await settle(request);
+        yield* runWithModelInvocationContext(settledContext(projected.messages), () =>
+          model.streamText(projected),
+        );
+      }
+      return runWithModelInvocationContext(current, () => projectedStream());
+    },
+  };
+  return Object.freeze(wrapped);
 }

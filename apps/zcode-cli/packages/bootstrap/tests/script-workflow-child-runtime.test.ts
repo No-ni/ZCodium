@@ -452,6 +452,35 @@ describe("script workflow child runtime — 与父会话共享 model factory", (
     } as unknown as ScriptWorkflowAgentRuntimeDeps;
   }
 
+  it("child runtime 继承 deps 里的图片策略 resolver，而不是只靠 imageProcessorPort", async () => {
+    const parentRuntime = createTestAgentRuntime(
+      parentSessionId,
+      { workingDirectory: tempRoot },
+      { eventStore: createInMemorySessionEventStore() },
+    );
+    const resolveModelImagePolicy = vi.fn(async () => undefined);
+    const deps = await baseDeps(parentRuntime);
+    deps.modelFactory = createTestModelFactoryFromAdapter({
+      async generateText() {
+        throw new Error("not called");
+      },
+    });
+    deps.resolveModelImagePolicy = resolveModelImagePolicy;
+
+    const actorRuntime = await createScriptWorkflowAgentRuntime({
+      childSessionId: createSessionId("dwf-actor-image-policy"),
+      deps,
+      request: { opts: {} } as never,
+      traceContext: createRootTraceContext({ sessionId: parentSessionId }),
+    });
+
+    // child 只继承 imageProcessorPort 时 turn 投影会跳过图片策略；resolver 必须是父会话同一个。
+    expect(
+      (actorRuntime as unknown as { resolveModelImagePolicy?: unknown })
+        .resolveModelImagePolicy,
+    ).toBe(resolveModelImagePolicy);
+  });
+
   it("child 用 deps 里父会话的 factory 造 Model，并以父会话当前的选择为基线", async () => {
     const parentModelFactory = vi.fn(
       (target: { selection: ModelSelection }): Model => ({

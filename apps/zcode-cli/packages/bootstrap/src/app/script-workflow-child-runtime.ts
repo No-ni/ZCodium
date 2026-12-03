@@ -35,6 +35,7 @@ import {
   type WorkflowWebSearchBudgetPort,
   type WorkflowSubmitPort,
 } from "@zcode/contracts";
+import type { ModelImagePolicy } from "@zcode/shared";
 import { collectDisabledPaths } from "../skill-command-overrides.js";
 import { parseProviderQualifiedModelSelection } from "./provider-registry-selection.js";
 import type { ZCodeAppOptions } from "./types.js";
@@ -49,6 +50,8 @@ export interface ScriptWorkflowAgentRuntimeDeps {
   fileSystemPort: FileSystemPort;
   httpClientPort?: HttpClientPort;
   imageProcessorPort: ImageProcessorPort;
+  /** 图片请求策略解析器：child 与父会话共用同一份 Host 设置读取，不各自快照。 */
+  resolveModelImagePolicy?: () => Promise<ModelImagePolicy | undefined>;
   pdfDocumentPort?: PdfDocumentPort;
   logger: Logger;
   /** 父会话的 model factory：child 与主 turn 从同一份 Registry 视图造 Model，不各自冻结。 */
@@ -264,6 +267,8 @@ function createRuntimeDeps(
         timeoutMs: deps.configResult.config.network.timeout,
       }),
     imageProcessorPort: deps.imageProcessorPort,
+    // 修复原因：workflow child 漏继承 resolver 会让子代理整段跳过图片策略，出站接近原图触发上游 413。
+    resolveModelImagePolicy: deps.resolveModelImagePolicy,
     pdfDocumentPort: deps.pdfDocumentPort,
     logger: deps.logger,
     modelFactory: deps.modelFactory,

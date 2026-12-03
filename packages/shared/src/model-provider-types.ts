@@ -90,3 +90,28 @@ export type ModelConnectivityResult =
         readonly code?: "provider-unavailable" | "model-unavailable";
       };
     };
+
+/**
+ * 模型终止原因的跨层分类。
+ *
+ * Core 与 adapter 的空响应/输出上限判定必须同口径：只做 `trim` + 大小写归一化，
+ * 不靠任意错误文本的模糊匹配。Provider 原始标记的展示与诊断仍使用原值。
+ */
+const ABNORMAL_MODEL_FINISH_REASONS = new Set(["other", "unknown", "error"]);
+const OUTPUT_LIMIT_RAW_FINISH_REASONS = new Set(["max_tokens", "max_output_tokens"]);
+
+function normalizeModelFinishReason(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim().toLowerCase() : undefined;
+}
+
+/** 规则 B 的异常终止白名单：明确表示非正常结束的归一化值。 */
+export function isAbnormalModelFinishReason(value: unknown): boolean {
+  const normalized = normalizeModelFinishReason(value);
+  return normalized !== undefined && ABNORMAL_MODEL_FINISH_REASONS.has(normalized);
+}
+
+/** 输出上限的 Provider 原始标记；超窗标记由各调用方的既有优先级路径单独处理。 */
+export function isOutputLimitRawFinishReason(value: unknown): boolean {
+  const normalized = normalizeModelFinishReason(value);
+  return normalized !== undefined && OUTPUT_LIMIT_RAW_FINISH_REASONS.has(normalized);
+}

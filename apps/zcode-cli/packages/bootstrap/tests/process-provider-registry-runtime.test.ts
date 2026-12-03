@@ -696,7 +696,7 @@ describe("process provider registry runtime", () => {
       ["custom"],
     );
     expect(JSON.parse(await readFile(personalFilePath, "utf8"))).toMatchObject({
-      schemaVersion: 1,
+      schemaVersion: 2,
       config: {
         providerConfigRules: {
           providerRules: [
