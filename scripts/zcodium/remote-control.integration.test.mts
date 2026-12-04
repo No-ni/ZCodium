@@ -129,6 +129,15 @@ function harness(
   return { manager, attachments, released, ports };
 }
 
+async function waitFor(check: () => boolean, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.ok(check(), "condition did not become true");
+}
+
 async function endpoint(t: TestContext, mode: "lan" | "relay", knownKey?: string) {
   const deviceKey = knownKey ?? randomBytes(32).toString("base64url");
   const listener = await startSelfHostedRelay({
@@ -365,6 +374,48 @@ for (const mode of ["lan", "relay"] as const)
       else await assert.rejects(fetch(site.transportOrigin + "/remote/v4"));
     },
   );
+
+test(
+  "LAN reissues a usable pairing grant after the paired terminal disconnects",
+  { timeout: 15_000 },
+  async (t) => {
+    const site = await endpoint(t, "lan");
+    const { manager } = harness(t, async () => site.endpoint);
+    const start = await manager.startAuthorized(
+      windowId,
+      context,
+      manager.authorizeStart(windowId, context),
+    );
+    const firstQr = start.qrUrl;
+    assert.ok(firstQr);
+    const firstPairing = await exchange(site, firstQr);
+    const mobile = await terminal(t, site, firstPairing);
+    await waitFor(() => manager.getStatus(windowId).mobileConnected === true);
+    // exchange 成功即消费授权；旧码不能再次使用。
+    const consumedGrant = new URLSearchParams(new URL(firstQr).hash.slice(1)).get("pair");
+    assert.equal(
+      (await post(site, "zcodium/exchange", { sid: firstPairing.sid, grant: consumedGrant }))
+        .status,
+      401,
+    );
+    mobile.close();
+    // 宽限确认断开后重新签发，并回到等待态。
+    await waitFor(() => {
+      const status = manager.getStatus(windowId);
+      return (
+        status.status === "running" &&
+        !status.mobileConnected &&
+        !!status.qrUrl &&
+        status.qrUrl !== firstQr
+      );
+    }, 10_000);
+    const nextQr = manager.getStatus(windowId).qrUrl;
+    assert.ok(nextQr);
+    const nextPairing = await exchange(site, nextQr);
+    await terminal(t, site, nextPairing);
+    await waitFor(() => manager.getStatus(windowId).mobileConnected === true);
+  },
+);
 
 test(
   "Main does not start a replacement before an overlapping previous stop completes",

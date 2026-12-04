@@ -1,4 +1,5 @@
 import type { WebRemoteControlStatus } from "@zcode/shared";
+import { WebSocket } from "ws";
 
 async function remoteStatus(): Promise<WebRemoteControlStatus> {
   const json = await browser.execute(async () => {
@@ -11,6 +12,54 @@ async function remoteStatus(): Promise<WebRemoteControlStatus> {
     return JSON.stringify(await bridge.getWebRemoteControlStatus());
   });
   return JSON.parse(json) as WebRemoteControlStatus;
+}
+
+/** 用 relay 公开 HTTP/WS 模拟手机终端：消费二维码授权、取 token、建连到 matched。 */
+async function pairTestPhone(qrUrl: string): Promise<{ close(): void }> {
+  const url = new URL(qrUrl);
+  const origin = url.origin;
+  const sid = url.searchParams.get("sid");
+  const grant = new URLSearchParams(url.hash.slice(1)).get("pair");
+  if (!sid || !grant) throw new Error("二维码缺少 sid/pair");
+  const exchange = await fetch(origin + "/api/v1/remote/zcodium/exchange", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin },
+    body: JSON.stringify({ sid, grant }),
+  });
+  if (!exchange.ok) throw new Error("exchange failed: " + exchange.status);
+  const session = ((await exchange.json()) as { data?: { session?: string } }).data?.session;
+  if (!session) throw new Error("exchange missing session");
+  const tokenResponse = await fetch(origin + "/api/v1/remote/token", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, authorization: "Bearer " + session },
+    body: JSON.stringify({ role: "terminal" }),
+  });
+  if (!tokenResponse.ok) throw new Error("terminal token failed: " + tokenResponse.status);
+  const token = ((await tokenResponse.json()) as { data?: { token?: string } }).data?.token;
+  if (!token) throw new Error("terminal token missing");
+  // relay 的终端 WS 会校验 Origin 与页面同源；Node ws 默认不发送 Origin，必须显式带上。
+  const socket = new WebSocket(
+    origin.replace(/^http/, "ws") + "/api/v1/remote/ws2?token=" + token,
+    {
+      origin,
+    },
+  );
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("terminal auth timeout")), 10_000);
+    socket.on("open", () => socket.send(JSON.stringify({ type: "auth_init", device_sid: sid })));
+    socket.on("message", (raw) => {
+      const message = JSON.parse(raw.toString()) as { type?: string; pair_status?: string };
+      if (message.type === "auth_ack" && message.pair_status === "matched") {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    socket.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+  return { close: () => socket.close() };
 }
 
 // ZC4-RC-02 / RC-03：候选要求隔离用户目录、无中继配置、同网私有 IPv4 及桌面内置手机页面。
@@ -51,6 +100,24 @@ describe("ZCodium 手机远控连接方式", () => {
     await qr.waitForDisplayed({ timeout: 20_000 });
     expect((await remoteStatus()).sessionId).toBe(first.sessionId);
     expect((await remoteStatus()).qrUrl === first.qrUrl).toBe(true);
+
+    // 手机配对再断开：宽限确认后应重签下一次扫码授权，不能继续展示已消费的码。
+    const phone = await pairTestPhone(first.qrUrl ?? "");
+    await browser.waitUntil(async () => (await remoteStatus()).mobileConnected === true, {
+      timeout: 10_000,
+      timeoutMsg: "手机终端未进入已连接状态",
+    });
+    phone.close();
+    await browser.waitUntil(
+      async () => {
+        const status = await remoteStatus();
+        if (status.status !== "running" || !status.qrUrl || status.qrUrl === first.qrUrl) {
+          return false;
+        }
+        return new URLSearchParams(new URL(status.qrUrl).hash.slice(1)).get("pair")?.length === 43;
+      },
+      { timeout: 20_000, timeoutMsg: "终端断开后未重签二维码" },
+    );
 
     await $('[data-testid="web-remote-control-mode-relay"]').click();
     await $('[data-testid="web-remote-control-relay-origin"]').setValue("https://relay.invalid");

@@ -6,6 +6,8 @@
 
 bootstrap 请求只读取响应。version guard 校验当前请求代际与版本后，同步通过 `onAccepted` 提交查看 epoch 等接受副作用；失效、释放或版本不匹配的回包不得产生该副作用。
 
+自托管/LAN 扫码入口的 exchange 请求复用 adapter 的 `withWebRemoteControlHttpSignal` 合并取消与 15 秒期限，不直接调用 `AbortSignal.any/timeout`；exchange 成功前保留 URL fragment 中的一次性授权，失败页重试或重载仍能携带该授权，成功换取页面会话后才清除。缺少或形状非法的授权不发起请求。桌面续签保持 SID 不变，同一标签页重新扫码可能只改 fragment；入口监听 `hashchange`，出现新的 `#pair` 时整页重载后重新 exchange。exchange 401 属于配对授权失效，显示二维码已使用/过期文案；页面会话失效才使用 session-expired。
+
 失效通知按 bridge identity 幂等消费，raw adapter 的首次 degraded 转换是唯一恢复入口。
 恢复中的已选任务不因 bootstrap 工作区候选缺席而丢失；缺席目标沿既有 Host 任务导航核验，
 明确离线的候选保留断线语义，无 taskId 的草稿不进入任务导航。不得缓存旧 remoteSessionId。

@@ -79,11 +79,14 @@ const WEB_REMOTE_CONTROL_SCREEN_COPY = {
       tone: "warning",
       badge: "校验失败",
       title: "手机连接已失效",
-      description: "当前页面的二维码参数无效，请扫描桌面端的最新二维码。",
+      description: "当前二维码已使用或已过期。请在桌面端重新生成二维码后再扫描。",
       detailLabel: "失败原因",
       nextStepsTitle: "下一步",
-      nextSteps: ["不要复用旧截图或旧链接。", "回到桌面端扫描最新二维码。"],
-      action: "重新连接",
+      nextSteps: [
+        "不要复用旧截图、旧链接或已打开过的页面。",
+        "在桌面端点击「重新生成二维码」后扫描新码。",
+      ],
+      action: "重新加载",
     },
     "desktop-bootstrap-timeout": {
       tone: "warning",
@@ -110,12 +113,15 @@ const WEB_REMOTE_CONTROL_SCREEN_COPY = {
     },
     "relay-unavailable": {
       tone: "danger",
-      badge: "中转异常",
-      title: "无法连接中转服务",
-      description: "手机端无法稳定连接 Web 远程控制中转服务。",
+      badge: "连接异常",
+      title: "无法连接远程控制服务",
+      description: "手机端无法建立远程控制连接，请确认手机与电脑网络互通。",
       detailLabel: "连接详情",
       nextStepsTitle: "下一步",
-      nextSteps: ["检查手机网络是否可访问外网。", "如果电脑端仍在线，可以稍后刷新重试。"],
+      nextSteps: [
+        "检查手机网络，并确认手机与电脑处于同一可互通的网络。",
+        "如果电脑端仍在线，可以稍后刷新重试。",
+      ],
       action: "重试",
     },
     "unsupported-action": {
@@ -220,14 +226,15 @@ const WEB_REMOTE_CONTROL_SCREEN_COPY = {
       tone: "warning",
       badge: "Invalid connection",
       title: "Mobile Connection Invalid",
-      description: "The QR parameters are invalid. Scan the latest desktop QR code.",
+      description:
+        "This QR code was already used or has expired. Generate a new QR code on desktop and scan it again.",
       detailLabel: "Failure detail",
       nextStepsTitle: "Next steps",
       nextSteps: [
-        "Do not reuse an old screenshot or copied link.",
-        "Scan the latest desktop QR code.",
+        "Do not reuse an old screenshot, copied link, or an already opened page.",
+        "Generate a new QR code on desktop, then scan the new code.",
       ],
-      action: "Try Again",
+      action: "Reload",
     },
     "desktop-bootstrap-timeout": {
       tone: "warning",
@@ -259,12 +266,16 @@ const WEB_REMOTE_CONTROL_SCREEN_COPY = {
     },
     "relay-unavailable": {
       tone: "danger",
-      badge: "Relay unavailable",
-      title: "Relay Unavailable",
-      description: "This phone cannot maintain a connection to the Web remote control relay.",
+      badge: "Connection issue",
+      title: "Cannot Reach Remote Control",
+      description:
+        "This phone could not establish the remote control connection. Make sure the phone and computer can reach each other.",
       detailLabel: "Connection detail",
       nextStepsTitle: "Next steps",
-      nextSteps: ["Check the phone network.", "Refresh later if desktop is still online."],
+      nextSteps: [
+        "Check the phone network and confirm the phone and computer are on a reachable network.",
+        "Refresh later if desktop is still online.",
+      ],
       action: "Retry",
     },
     "unsupported-action": {

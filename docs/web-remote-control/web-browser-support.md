@@ -26,7 +26,7 @@ Vite 只转换语法，不补运行时 API。代码或依赖使用的 API 若高
 - core-js 先检测原生实现，新版浏览器上不覆盖原生方法。
 - 只在 `packages/web` 引入；`packages/ui` 不负责补环境，桌面端不加载这些模块。
 - 新增上表以外、且高于语法基线的 API 时，同步更新本表和 `main.tsx` 开头的导入。pdf.js 用到的 API 不列入本表，见下一节。
-- `AbortSignal.any`（Chrome 116）不补 polyfill，`packages/web` 不直接调用。合并调用方取消与请求期限时，用 `AbortController` 加 `setTimeout`，期限覆盖到正文读取完成；远控请求复用 `withWebRemoteControlHttpSignal`，Web 登录在 `webRegionalOAuth.ts` 内用同样写法。`AbortSignal.timeout`（Chrome 103）在基线内，可直接使用。
+- `AbortSignal.any`（Chrome 116）不补 polyfill，`packages/web` 不直接调用。合并调用方取消与请求期限时，用 `AbortController` 加 `setTimeout`，期限覆盖到正文读取完成；远控请求复用 `withWebRemoteControlHttpSignal`，Web 登录在 `webRegionalOAuth.ts` 内用同样写法。`AbortSignal.timeout`（Chrome 103）在基线内，但手机远控入口（扫码 exchange、terminal token、设备列表）不得直接调用：微信等内置 WebView 可能低于正式支持基线，统一走 `withWebRemoteControlHttpSignal`，并在 exchange 成功前保留失败重试所需的一次性授权。
 
 ## PDF 预览（pdf.js）
 
@@ -48,5 +48,6 @@ pdf.js 在两个独立的全局作用域里运行：页面主线程，以及 `pa
 - ZCT-2118215639243444224：Chrome 109 打开远控会话，某一轮含 Hook 执行记录时，`ConversationHookDetailsAction` 调用 `executions.toSorted` 抛 `TypeError`，区域错误边界显示“这块界面出了点问题”。加 polyfill 后该会话正常渲染。E2E：`packages/desktop/test/e2e/conversation-session/hooks/conversation-session-hooks-mobile.test.ts`（HK-MOB-01，pending），默认用新版 Chrome；设置 `ZCODE_E2E_MOBILE_BROWSER_EXECUTABLE` 可指定低版本浏览器。
 - Chrome/Edge 111–125 打开以字符串 URL 为数据源的 PDF 预览（例如手机输入框中粘贴的 PDF 附件，数据源是 blob URL），pdf.js 抛 `TypeError: URL.parse is not a function`。react-pdf 在 effect 中同步抛出该错误，整个会话区域被错误边界替换为“这块界面出了点问题”。改用 legacy 构建后，PDF 正常渲染，且使用真实 Worker。E2E：`packages/desktop/test/e2e/conversation-session/presentation/conversation-session-pdf-preview-mobile.test.ts`（PDF-MOB-01，pending），浏览器选择方式与 HK-MOB-01 相同。
 - 3.18.0 发布验收 Case 69：Chrome 113 点击「通过浏览器授权登录」后立即提示授权未完成。`webRegionalOAuth.ts` 在 `/api/v1/oauth/cli/init` 请求前调用 `AbortSignal.any`，抛 `TypeError`，授权弹窗随即关闭。改用 `AbortController` 合并取消与 15 秒期限后，初始化、轮询、取消和超时在 Chrome 113 上按原语义工作。
+- 自托管/LAN 扫码入口曾直接调用 `AbortSignal.timeout(10_000)` 发 exchange。微信内置浏览器等旧内核缺少该方法时，fetch 前抛 `TypeError`，被统一渲染成“无法连接中转服务”；且入口已提前清除 `#pair`，失败页重试只会得到“手机连接已失效”。入口改用 `withWebRemoteControlHttpSignal` 并在 exchange 成功后才清 fragment 后，旧内核可完成配对，失败重试仍携带原授权。桌面续签二维码时 SID 不变，同一标签页再次扫码只改 fragment 不会重新执行入口；入口监听 `hashchange` 并整页重载，新授权才能重新 exchange。exchange 401 显示“已使用或已过期”，不误报成页面会话结束。E2E：`packages/web/test/e2e/remote-control/transport/manual-review/pending/remote-qr-rescan.mjs`（pending）。
 - 3.18.0–3.18.2 区域登录在 App 内置浏览器失败：`window.open` 返回 `null` 时立即提示“授权流程未完成”；Android WebView 在当前页打开弹窗会销毁原页轮询；iOS 原页进入后台后暂停。区域登录改为同页跳转，不再使用弹窗，见[区域登录同页跳转](./web-remote-login.md#区域登录同页跳转)。E2E：`regional-login.mjs` 的 `no-popup` 场景把 `window.open` 置为返回 `null` 后仍完成登录。
 - 构建后在产物中能找到上表各项的 polyfill，且 core-js 代码位于入口 chunk 的业务代码之前；PDF chunk 与 `pdf.worker.min-*.mjs` 来自 `pdfjs-dist/legacy/build/`。

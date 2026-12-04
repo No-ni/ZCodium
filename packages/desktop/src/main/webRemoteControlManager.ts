@@ -176,6 +176,17 @@ interface WindowControlRuntime {
   pendingOutboundPayloads: WebRemoteControlAppPayload[];
   pendingOutboundPayloadTimer?: ReturnType<typeof setTimeout>;
   mobileDisconnectGraceTimer?: ReturnType<typeof setTimeout>;
+  /** 等待手机期间续签二维码授权的计时器；停止、配对或换 SID 时清除。 */
+  pairingGrantRefreshTimer?: ReturnType<typeof setTimeout>;
+  /** 当前二维码授权的签发时间，用于重连后按剩余有效期安排续签。 */
+  pairingGrantIssuedAt?: number;
+  /**
+   * 当前二维码授权已被手机 exchange 消费（或已配对过），不能再用于扫码。
+   * 与 hasEverPaired 区分：重签成功后保持 hasEverPaired，但二维码重新可用。
+   */
+  pairingGrantConsumed: boolean;
+  /** 手机终端经宽限确认断开后重签二维码；由所属 start 生命周期注入。 */
+  refreshPairingGrantAfterDisconnect?: () => void;
 }
 
 interface WebRemoteControlManagerDependencies {
@@ -266,6 +277,13 @@ export interface WebRemoteControlMobileLogPullTarget {
 // 这里等待到 30s，避免在 device 已经快进入 waiting_terminal 时过早销毁可用连接。
 const EXTERNAL_RELAY_QR_READY_TIMEOUT_MS = 30_000;
 const MOBILE_DISCONNECT_STATUS_GRACE_MS = 3_000;
+/**
+ * 自托管/LAN 配对授权由 relay 在签发 2 分钟后失效，且 exchange 成功即消费。
+ * 等待手机期间提前续签，避免弹窗长期展示已经失效的二维码。
+ */
+const PAIRING_GRANT_REFRESH_MS = 90_000;
+/** 续签失败后的短重试间隔；当前二维码可能仍在有效期内，不能因此结束会话。 */
+const PAIRING_GRANT_REFRESH_RETRY_MS = 15_000;
 
 function createFailure(
   reason: WebRemoteControlFailureReason,
@@ -733,6 +751,14 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     runtime.mobileDisconnectGraceTimer = undefined;
   }
 
+  function clearPairingGrantRefreshTimer(runtime: WindowControlRuntime): void {
+    if (!runtime.pairingGrantRefreshTimer) {
+      return;
+    }
+    clearTimeout(runtime.pairingGrantRefreshTimer);
+    runtime.pairingGrantRefreshTimer = undefined;
+  }
+
   function buildRuntimeStatus(runtime: WindowControlRuntime): WebRemoteControlStatus {
     const target = getRuntimeStatusTarget(runtime);
     return {
@@ -790,6 +816,8 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       runtime.status = "running";
       runtime.mobileConnected = false;
       emitRuntimeStatus(runtime);
+      // 宽限窗口内没有恢复 paired，说明终端确实断开；旧授权已消费，立即为下一次扫码重签。
+      runtime.refreshPairingGrantAfterDisconnect?.();
     }, MOBILE_DISCONNECT_STATUS_GRACE_MS);
   }
 
@@ -949,6 +977,8 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     disposeRuntimeBridgeResources(runtime);
     clearPendingOutboundPayloadTimer(runtime);
     clearMobileDisconnectGraceTimer(runtime);
+    clearPairingGrantRefreshTimer(runtime);
+    runtime.refreshPairingGrantAfterDisconnect = undefined;
     runtime.pendingOutboundPayloads.length = 0;
     runtime.transport.dispose();
     const lifecycle = windowLifecycles.get(windowId);
@@ -992,6 +1022,8 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     disposeRuntimeBridgeResources(runtime);
     clearPendingOutboundPayloadTimer(runtime);
     clearMobileDisconnectGraceTimer(runtime);
+    clearPairingGrantRefreshTimer(runtime);
+    runtime.refreshPairingGrantAfterDisconnect = undefined;
     runtime.pendingOutboundPayloads.length = 0;
     runtime.transport.dispose();
     const retiring = retireWindowEndpoint(windowId, lifecycle, runtime);
@@ -1995,6 +2027,8 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
         let runtime: WindowControlRuntime;
         let readySettled = false;
         let pairingRequest: Promise<void> | undefined;
+        // 与 pairingRequest 一一对应；旧请求迟到时不能清掉新请求的 dedupe 标记。
+        let pairingRequestToken: object | undefined;
         const deleteSelfHostedDevice = async (sid: string) => {
           try {
             await http.delete(sid, login.jwt, AbortSignal.timeout(2000));
@@ -2023,6 +2057,94 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
               ),
             EXTERNAL_RELAY_QR_READY_TIMEOUT_MS,
           );
+          function clearPairingGrantRefresh() {
+            if (!runtime) return;
+            clearPairingGrantRefreshTimer(runtime);
+          }
+
+          function schedulePairingGrantRefresh(sid: string, delayMs?: number): void {
+            if (!runtime || !sid || signal.aborted || runtime.status === "error") return;
+            clearPairingGrantRefresh();
+            // 只在等待手机时续签；已配对或正在重连时由状态迁移重新触发。
+            if (runtime.transportState !== "waiting_terminal" || runtime.mobileConnected) return;
+            // 重连可能跨过原定续签时刻；按签发年龄算剩余时间，已到期则立即续签。
+            const issuedAt = runtime.pairingGrantIssuedAt;
+            const remainingMs =
+              delayMs ??
+              (issuedAt === undefined
+                ? PAIRING_GRANT_REFRESH_MS
+                : Math.min(
+                    PAIRING_GRANT_REFRESH_MS,
+                    Math.max(0, PAIRING_GRANT_REFRESH_MS - (Date.now() - issuedAt)),
+                  ));
+            runtime.pairingGrantRefreshTimer = setTimeout(() => {
+              if (!runtime) return;
+              runtime.pairingGrantRefreshTimer = undefined;
+              if (signal.aborted || runtimes.get(windowId) !== runtime || deviceSid !== sid) return;
+              if (runtime.transportState !== "waiting_terminal" || runtime.mobileConnected) return;
+              void requestPairingGrant(sid);
+            }, remainingMs);
+          }
+
+          function requestPairingGrant(sid: string): Promise<void> {
+            if (pairingRequest) return pairingRequest;
+            if (!sid) return Promise.resolve();
+            // Bugfix: 旧请求在换 SID 后迟到时，finally 不能清掉新请求的 dedupe 标记；
+            // 否则并发的两次签发可能乱序回包，最后显示被后一次覆盖的旧授权。
+            const token = {};
+            const request = (async () => {
+              try {
+                // 自托管端点的凭据只绑定本次窗口启动；重新读取以沿用 start 的同一校验规则。
+                const current = await currentLogin();
+                const grant = await http.pairingGrant(sid, current.jwt, signal);
+                if (
+                  signal.aborted ||
+                  runtime.status === "error" ||
+                  runtimes.get(windowId) !== runtime ||
+                  deviceSid !== sid
+                )
+                  return;
+                // 配对授权只放 fragment，避免随 HTTP 请求或 Referrer 发出。
+                const url = new URL(createQrUrl(sid, mobileRemoteControlUrl));
+                url.hash = new URLSearchParams({ pair: grant }).toString();
+                runtime.qrUrl = runtime.connectUrl = url.href;
+                runtime.pairingGrantIssuedAt = Date.now();
+                runtime.pairingGrantConsumed = false;
+                emitRuntimeStatus(runtime);
+                finish();
+                schedulePairingGrantRefresh(sid);
+              } catch (error) {
+                if (
+                  signal.aborted ||
+                  runtime.status === "error" ||
+                  runtimes.get(windowId) !== runtime ||
+                  deviceSid !== sid
+                )
+                  return;
+                if (!readySettled) {
+                  finish(error instanceof Error ? error : new Error(String(error)));
+                  void stopWindowRuntime(windowId, "pairing-grant-failed");
+                  return;
+                }
+                // 当前二维码可能仍在有效期内；续签失败只记录并短间隔重试，不终止会话。
+                dependencies.logger.warn("[web-remote-control] pairing grant refresh failed", {
+                  windowId,
+                  session: sid,
+                  retryInMs: PAIRING_GRANT_REFRESH_RETRY_MS,
+                });
+                schedulePairingGrantRefresh(sid, PAIRING_GRANT_REFRESH_RETRY_MS);
+              } finally {
+                if (pairingRequestToken === token) {
+                  pairingRequest = undefined;
+                  pairingRequestToken = undefined;
+                }
+              }
+            })();
+            pairingRequest = request;
+            pairingRequestToken = token;
+            return request;
+          }
+
           const transport = createTransport({
             relayWsUrl,
             ...(endpoint?.webSocketAgent ? { webSocketAgent: endpoint.webSocketAgent } : {}),
@@ -2060,6 +2182,8 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
                   if (!lifecycle.closeLocalEndpoint)
                     runtime.revokePairing = () => deleteSelfHostedDevice(registeredSid);
                   pairingRequest = undefined;
+                  pairingRequestToken = undefined;
+                  clearPairingGrantRefresh();
                 }
               } else {
                 deviceSid = await register(forceRegistration, transportSignal);
@@ -2068,6 +2192,9 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
                 // 同 SID 重连不会重签授权；不能清空已签发的二维码。
                 if (!dependencies.selfHosted || runtime.deviceSid !== deviceSid) {
                   runtime.qrUrl = runtime.connectUrl = "";
+                  runtime.pairingGrantIssuedAt = undefined;
+                  runtime.pairingGrantConsumed = true;
+                  clearPairingGrantRefresh();
                 }
                 runtime.deviceSid = deviceSid;
               }
@@ -2078,30 +2205,24 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
               if (runtimes.get(windowId) !== runtime) return;
               if (dependencies.selfHosted) {
                 mapTransportState(runtime, state);
-                if (state === "waiting_terminal" || state === "paired") {
-                  const sid = deviceSid;
-                  pairingRequest ??= http
-                    .pairingGrant(sid, login.jwt, signal)
-                    .then((grant) => {
-                      if (signal.aborted || runtimes.get(windowId) !== runtime || deviceSid !== sid)
-                        return;
-                      // 配对授权只放 fragment，避免随 HTTP 请求或 Referrer 发出。
-                      const url = new URL(createQrUrl(sid, mobileRemoteControlUrl));
-                      url.hash = new URLSearchParams({ pair: grant }).toString();
-                      runtime.qrUrl = runtime.connectUrl = url.href;
-                      emitRuntimeStatus(runtime);
-                      finish();
-                    })
-                    .catch((error: Error) => {
-                      if (
-                        !signal.aborted &&
-                        runtimes.get(windowId) === runtime &&
-                        deviceSid === sid
-                      ) {
-                        finish(error);
-                        void stopWindowRuntime(windowId, "pairing-grant-failed");
-                      }
-                    });
+                if (state === "waiting_terminal") {
+                  // 首次等待，或已配对终端断开后回到等待态：旧授权已消费/可能过期，重新签发。
+                  // 短暂 relay 抖动仍标记 mobileConnected，交给 3 秒宽限确认，避免无意义轮换。
+                  if (!runtime.mobileConnected) {
+                    if (!runtime.qrUrl || runtime.pairingGrantConsumed) {
+                      void requestPairingGrant(deviceSid);
+                    } else if (!runtime.pairingGrantRefreshTimer) {
+                      // 已签发且未消费的二维码不能因反复重连而轮换；按授权年龄恢复续签。
+                      schedulePairingGrantRefresh(deviceSid);
+                    }
+                  }
+                } else if (state === "paired") {
+                  // 已配对后不再续签；当前二维码已在 exchange 时消费，等断线回到 waiting 再重签。
+                  runtime.pairingGrantConsumed = true;
+                  clearPairingGrantRefresh();
+                  // auth_ack 直接 matched 的兜底：没有二维码时仍签发一次，避免启动窗口空转。
+                  if (!runtime.qrUrl) void requestPairingGrant(deviceSid);
+                  else finish();
                 }
                 if (state === "kicked") finish(new Error("session-conflict"));
                 return;
@@ -2179,7 +2300,20 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
             mobileConnected: false,
             hasEverPaired: false,
             hasObservedSendReadyForPairing: false,
+            pairingGrantConsumed: true,
             pendingOutboundPayloads: [],
+          };
+          // 终端经 3 秒宽限确认断开后由 mapTransportState 调用；沿用当前 SID 重签下一次扫码授权。
+          runtime.refreshPairingGrantAfterDisconnect = () => {
+            if (
+              !dependencies.selfHosted ||
+              signal.aborted ||
+              runtime.status === "error" ||
+              runtimes.get(windowId) !== runtime
+            )
+              return;
+            if (runtime.transportState !== "waiting_terminal" || runtime.mobileConnected) return;
+            void requestPairingGrant(deviceSid);
           };
           runtimes.set(windowId, runtime);
           // 启动前的 await 期间远端可能已连上，那次窗口同步还找不到 runtime，这里补读最新快照。

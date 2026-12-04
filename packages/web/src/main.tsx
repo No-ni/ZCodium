@@ -76,6 +76,7 @@ import {
   createWebRemoteControlAppPayloadRequester,
   createWebRemoteControlRelayRequestRecovery,
   createWebRemoteControlLifecycleRecovery,
+  withWebRemoteControlHttpSignal,
   WEB_REMOTE_CONTROL_DEFAULT_THEME,
   resolveWebRemoteControlInitialTheme,
   collectWebRemoteControlMobileDeviceInfo,
@@ -245,44 +246,57 @@ async function startSelfHostedRemoteControl(): Promise<void> {
   const url = new URL(window.location.href);
   const grant = new URLSearchParams(url.hash.slice(1)).get("pair");
   const params = parseWebRemoteControlExternalQrParams(url.searchParams);
-  // 初次进入就去掉配对授权；重连沿用当前页内存会话，刷新要重新扫码。
-  url.hash = "";
-  window.history.replaceState(window.history.state, "", url.href);
   if (!params?.deviceSid || !grant || !/^[A-Za-z0-9_-]{43}$/.test(grant)) {
+    url.hash = "";
+    window.history.replaceState(window.history.state, "", url.href);
     renderWebRemoteControlFailure({ reason: "invalid-mobile-connection" });
     return;
   }
   const controller = new AbortController();
   let session: string;
   try {
-    const response = await fetch("/api/v1/remote/zcodium/exchange", {
-      method: "POST",
-      mode: "same-origin",
-      credentials: "omit",
-      redirect: "error",
-      referrerPolicy: "no-referrer",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sid: params.deviceSid, grant }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok)
-      throw new WebRemoteControlV2ConnectionError(
-        response.status === 401 ? "auth-required" : "relay-unavailable",
-      );
-    const result = (await response.json()) as { data?: { session?: unknown } };
+    // Bugfix: 不能直接用 AbortSignal.timeout——微信内置浏览器等旧内核缺少该 API 时，
+    // fetch 之前就抛错并被误报为“无法连接中转服务”。复用统一的 AbortController helper。
+    const result = await withWebRemoteControlHttpSignal(
+      controller.signal,
+      async (requestSignal) => {
+        const response = await fetch("/api/v1/remote/zcodium/exchange", {
+          method: "POST",
+          mode: "same-origin",
+          credentials: "omit",
+          redirect: "error",
+          referrerPolicy: "no-referrer",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sid: params.deviceSid, grant }),
+          signal: requestSignal,
+        });
+        if (!response.ok)
+          throw new WebRemoteControlV2ConnectionError(
+            response.status === 401 ? "auth-required" : "relay-unavailable",
+          );
+        return (await response.json()) as { data?: { session?: unknown } };
+      },
+    );
     const value = result.data?.session;
     if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value))
       throw new Error("invalid_session");
     session = value;
   } catch (error) {
+    // Bugfix: exchange 成功前保留 fragment 中的一次性授权，失败页“重试”或页面重载
+    // 仍可再次 exchange；提前清 hash 会把可恢复失败变成“手机连接已失效”。
+    // Bugfix: 401 是配对授权被消费/过期，不是已建立页面会话的终结；必须提示换新二维码，
+    // 不能显示 session-expired 的“重新开启远控”。
     renderWebRemoteControlFailure({
       reason:
         error instanceof WebRemoteControlV2ConnectionError && error.reason === "auth-required"
-          ? "session-expired"
+          ? "invalid-mobile-connection"
           : "relay-unavailable",
     });
     return;
   }
+  // 成功换取页面会话后才去掉配对授权；重连沿用当前页内存会话，刷新要重新扫码。
+  url.hash = "";
+  window.history.replaceState(window.history.state, "", url.href);
   const getToken = createWebRemoteControlV2TokenClient(url.origin);
   await bootstrapExternalRelayWebRemoteControl({
     params: { ...params, deviceSid: params.deviceSid },
@@ -1687,6 +1701,12 @@ async function bootstrapExternalRelayWebRemoteControl(
 async function bootstrapWebApp() {
   if (isWebRemoteControlRoute()) {
     document.documentElement.lang = resolveWebRemoteControlScreenLocale(navigator.language);
+    // Bugfix: 桌面刷新二维码时 SID 不变，同一标签页再次扫码通常只改 URL fragment，
+    // 浏览器不会重新执行入口，页面会停在旧的失败态。收到新的 #pair 时整页重载，
+    // 让 exchange 使用最新的一次性授权；自身清除 fragment 用 replaceState，不会触发这里。
+    window.addEventListener("hashchange", () => {
+      if (new URLSearchParams(window.location.hash.slice(1)).get("pair")) window.location.reload();
+    });
     await startSelfHostedRemoteControl();
     return;
   }

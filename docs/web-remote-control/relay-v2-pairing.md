@@ -193,6 +193,31 @@ HTTP401 置 `auth-required` 并停止自动重连；其他4xx、无效响应或�
 
 Renderer 可达依赖面仅 `authorizeStart/startAuthorized/stop/getStatus`；刷新二维码的按钮、确认弹窗、平台方法和 IPC 删除，不新增 UI 文案。桌面 continuous 与手机 replayable 的业务 owner、workspaceIdentity 隔离、snapshot/gap 与 acknowledged replay 保持不变。
 
+### 配对授权续签（ZCodium LAN/自托管直连）
+
+ZCodium 的 LAN 与弹窗自托管中继在 V2 设备协议之上增加短期、一次性配对授权：`POST /api/v1/remote/zcodium/grant` 签发 43 字符授权，2 分钟后失效；手机 `POST /api/v1/remote/zcodium/exchange` 成功即删除该授权并换取页面会话。授权只放在二维码 fragment，不进入 HTTP 请求、Referrer 或日志。
+
+Main manager 独占授权与二维码的签发时机：
+
+1. 设备进入 `waiting_terminal` 且当前没有有效二维码时签发；签发成功后二维码立即投影到 `qrUrl/connectUrl`。
+2. 等待期间在授权到期前续签并刷新二维码，避免桌面继续展示已过期授权。续签沿用当前 SID，不改设备身份；新授权覆盖旧授权后，界面必须同步到最新二维码。
+3. 终端配对成功后停止续签；当前二维码已被 exchange 消费，但仍在弹窗中可见。
+4. 终端断开并经既有 3 秒宽限确认回到 `waiting_terminal` 后重新签发，供下一次扫码；短暂 relay 抖动恢复为 `paired` 时不重签，避免无意义轮换。
+5. 续签失败不终止已建立的 runtime：保留当前二维码并稍后重试；首次签发失败仍按原规则结束启动。
+6. 停止、终态错误、重新注册新 SID 时取消续签计时器；旧 SID、旧窗口或停止后迟到的签发结果不得覆盖当前二维码。
+
+手机入口在 exchange 失败时保留 fragment。桌面续签沿用同一 SID，同一标签页再次扫码通常只改变 URL fragment，浏览器不会重新执行入口；入口因此监听 `hashchange`，出现新的 `#pair` 时整页重载，让最新授权重新 exchange。exchange 返回 401 表示配对授权已消费或过期，界面显示“当前二维码已使用或已过期”，不能套用页面会话结束文案。
+
+```text
+waiting_terminal ──签发──► 二维码有效 ──每 90 秒到期前续签──► 新二维码
+       │                        │
+       │                        └─手机 exchange 成功──► paired：停止续签
+       └─终端断开 + 3 秒宽限确认──► 重新签发（沿用 SID）
+停止/终态错误/新 SID ──► 取消计时器，丢弃迟到结果
+```
+
+授权续签只改变二维码在等待态的有效性，不改变配对协议的一次性语义、SID 隔离、终端接管规则，也不改变桌面 continuous 与手机 replayable 的业务 owner。
+
 ## 桌面登录门禁与恢复（04）
 
 `auth-required` 表示远控等待应用登录：不显示二维码或复制链接，不注册设备、不申请 token、不连接 relay，也不创建 host、远程 session 或 Agent runtime。弹窗登录按钮关闭远控弹窗并复用现有 `requestLoginEntry`。它不是全局 OAuth 登出命令；HTTP 401 仅停止远控。
@@ -310,12 +335,14 @@ HTTP401 或重连前 JWT 缺失：关闭连接、清除本地会话、回登录�
 
 ### 浏览器 HTTP 取消兼容
 
-terminal token 与设备列表 HTTP adapter 不依赖 `AbortSignal.any()`、`AbortSignal.timeout()` 或 `throwIfAborted()`。缺少这些方法时，仍须完成真实请求和配对，不能在构造请求参数时抛错并持续重连。
+terminal token、设备列表 HTTP adapter 以及自托管/LAN 扫码入口的 exchange 不依赖 `AbortSignal.any()`、`AbortSignal.timeout()` 或 `throwIfAborted()`。缺少这些方法时，仍须完成真实请求和配对，不能在构造请求参数时抛错并持续重连；锁屏扫码入口失败时，也不能把“浏览器缺少 API”误报成“无法连接中转服务”。
 
-两个 adapter 共用请求作用域的 `AbortController`，将调用方取消和既有 15 秒期限连接到同一请求信号。期限覆盖 fetch 和完整正文读取；收到响应头时不能提前释放。调用方已取消时不发请求；成功、HTTP/业务错误、网络失败、取消或超时后，均清理定时器和调用方监听。提前拒绝 HTTP 状态时也终止未读正文，避免取消期限后留下无期限请求。HTTP 401、业务错误与可重试网络错误沿用原分类，不吞错或返回部分正文。
+扫码入口与两个 adapter 共用请求作用域的 `AbortController`，将调用方取消和既有 15 秒期限连接到同一请求信号。期限覆盖 fetch 和完整正文读取；收到响应头时不能提前释放。调用方已取消时不发请求；成功、HTTP/业务错误、网络失败、取消或超时后，均清理定时器和调用方监听。提前拒绝 HTTP 状态时也终止未读正文，避免取消期限后留下无期限请求。HTTP 401、业务错误与可重试网络错误沿用原分类，不吞错或返回部分正文。
+
+扫码入口在 exchange 成功前保留 URL fragment 中的一次性授权：失败页“重试”、页面重载或同一标签页重新进入仍能携带该授权重试；成功换取页面会话后才清除 fragment。缺少或形状非法的授权仍直接进入 `invalid-mobile-connection`，不发起请求。
 
 ```text
-修复前：token / list → 缺少静态 API → fetch 未执行 → 重连 / 列表失败
+修复前：token / list / 扫码 exchange → 缺少静态 API → fetch 未执行 → 重连 / 列表失败 / 无法连接中转服务
 修复后：入口 / transport 的取消信号 → 请求内 AbortController → fetch + 完整正文
                                                ├─ 15 秒期限
                                                └─ finally 清理计时器 / 监听
@@ -323,7 +350,7 @@ terminal token 与设备列表 HTTP adapter 不依赖 `AbortSignal.any()`、`Abo
 
 helper 只拥有一次 HTTP 请求的取消资源；导航由 Entry 持有，socket/generation/重试由 transport 持有。配对协议、账号隔离、桌面 continuous 和手机 replayable 的状态归属不变。
 
-回归：两种静态 API 分别缺失及同时缺失时，token/list 成功；取消覆盖请求头和正文阶段，已取消输入零请求，正文期限与成功/异常清理均有 adapter 测试；真实 loopback relay 验证配对和 bootstrap 透传。ML08 pending 浏览器用例覆盖扫码直连、无码选设备到配对发送 bootstrap，矩阵为三种 API 缺失 × 两入口 × 手机/宽屏 × 深浅主题，交错使用中英文。此证据不替代真机浏览器、生产 relay 或用户现场事故验证。
+回归：两种静态 API 分别缺失及同时缺失时，token/list/exchange 成功；取消覆盖请求头和正文阶段，已取消输入零请求，正文期限与成功/异常清理均有 adapter 测试；真实 loopback relay 验证配对和 bootstrap 透传。ML08 pending 浏览器用例覆盖扫码直连、无码选设备到配对发送 bootstrap，矩阵为三种 API 缺失 × 两入口 × 手机/宽屏 × 深浅主题，交错使用中英文。`remote-qr-rescan.mjs`（pending）覆盖 exchange 401 文案、失败保留一次性授权，以及同一标签页出现新 `#pair` 时整页重载并重新 exchange。此证据不替代真机浏览器、生产 relay 或用户现场事故验证。
 
 2026-10-19 本地验证：修复前兼容回归 27 项失败，浏览器缺少 `any` 时 token/WS/bootstrap 均为零；候选的未读错误正文清理另以 2 项失败测试确认。最终受影响 UT 为 21 文件、223 项通过；ML08 的 24 组浏览器回归均只取一次 token、建立一次 WS 并配对发送 bootstrap，证据在 `.tmp/remote-abort-api-compat-e2e/`。正常环境、缺少 `any`、缺少 `timeout` 的真实 HTTP/WS 探针均配对成功。typecheck、桌面 E2E typecheck、lint、architecture 和改动文件格式检查通过；lint 告警位于未修改文件。真机与生产环境仍未验证，用例保持 pending。
 
@@ -331,22 +358,22 @@ helper 只拥有一次 HTTP 请求的取消资源；导航由 Entry 持有，soc
 
 以下表格保留 05 阶段文案；06 已以设备列表替代无 SID 扫码占位，并启用“选择其他设备”。当前设备列表及归属失败动作以 06 为准；失败页次级动作在主按钮下方使用 Button ghost。
 
-| 页面/元素            | zh-CN                                                | en-US                                                                       |
-| -------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------- |
-| 登录标题             | 登录后继续使用 Web 远程控制                          | Sign In To Continue                                                         |
-| 登录说明             | 请选择与电脑端相同的登录平台，并使用同一账号。       | Choose the same sign-in provider and account as on your computer.           |
-| Z.AI 登录按钮        | 连接 Z.ai 继续使用（全球）                           | Connect to Z.ai (Global)                                                    |
-| BigModel 登录按钮    | 连接 BigModel 继续使用（中国）                       | Connect to BigModel (CN)                                                    |
-| 无 sid 标题          | 请扫描桌面二维码                                     | Scan the desktop QR code                                                    |
-| 无 sid 说明          | 在电脑端打开 Web 远程控制，再用手机扫描二维码连接。  | Open Web remote control on your computer, then scan its QR code to connect. |
-| 归属失败标题         | 该设备不属于当前账号                                 | This device does not belong to this account                                 |
-| 归属失败说明         | 请使用与电脑端相同的账号登录。                       | Sign in with the same account as the computer.                              |
-| 归属失败主按钮       | 重新连接                                             | Try Again                                                                   |
-| 归属失败次级按钮     | 切换账号                                             | Switch account                                                              |
-| 预留设备动作（隐藏） | 选择其他设备                                         | Choose another device                                                       |
-| 参数失败标题         | 手机连接已失效                                       | Mobile Connection Invalid                                                   |
-| 参数失败说明         | 当前页面的二维码参数无效，请扫描桌面端的最新二维码。 | The QR parameters are invalid. Scan the latest desktop QR code.             |
-| 参数失败按钮         | 重新连接                                             | Try Again                                                                   |
+| 页面/元素            | zh-CN                                                        | en-US                                                                                              |
+| -------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| 登录标题             | 登录后继续使用 Web 远程控制                                  | Sign In To Continue                                                                                |
+| 登录说明             | 请选择与电脑端相同的登录平台，并使用同一账号。               | Choose the same sign-in provider and account as on your computer.                                  |
+| Z.AI 登录按钮        | 连接 Z.ai 继续使用（全球）                                   | Connect to Z.ai (Global)                                                                           |
+| BigModel 登录按钮    | 连接 BigModel 继续使用（中国）                               | Connect to BigModel (CN)                                                                           |
+| 无 sid 标题          | 请扫描桌面二维码                                             | Scan the desktop QR code                                                                           |
+| 无 sid 说明          | 在电脑端打开 Web 远程控制，再用手机扫描二维码连接。          | Open Web remote control on your computer, then scan its QR code to connect.                        |
+| 归属失败标题         | 该设备不属于当前账号                                         | This device does not belong to this account                                                        |
+| 归属失败说明         | 请使用与电脑端相同的账号登录。                               | Sign in with the same account as the computer.                                                     |
+| 归属失败主按钮       | 重新连接                                                     | Try Again                                                                                          |
+| 归属失败次级按钮     | 切换账号                                                     | Switch account                                                                                     |
+| 预留设备动作（隐藏） | 选择其他设备                                                 | Choose another device                                                                              |
+| 参数失败标题         | 手机连接已失效                                               | Mobile Connection Invalid                                                                          |
+| 参数失败说明         | 当前二维码已使用或已过期。请在桌面端重新生成二维码后再扫描。 | This QR code was already used or has expired. Generate a new QR code on desktop and scan it again. |
+| 参数失败按钮         | 重新加载                                                     | Reload                                                                                             |
 
 截图矩阵：登录门禁 / 无 SID / device-not-owned × 390px / 1024px × Zai Light / Zai Dark × zh-CN / en-US，共24张；pending 用例 `packages/web/test/e2e/remote-control/authentication/manual-review/pending/remote-login-v2.mjs`，不自动转正。测试接缝沿用本票已定义的前置编排 + 注入 auth/fetch/location/storage/transport，以及真实 loopback 假 relay。
 
@@ -684,11 +711,11 @@ Docker 镜像构建不在本轮验证范围。分享镜像验证本地 COPY 源�
 
 以下沿用父 spec 的依赖记录，尚未在本次任务重新取得生产验收证据；不能据此宣布生产可发布。
 
-| 外部依赖                                                   | 归属         | 放行证据                                                                                                      |
-| ---------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------- |
-| 生产 zcode-server 部署 V2 HTTP/WS                          | 服务端维护方 | token 接口无 JWT 返回 401，合法账号完成设备注册与一次性 token 配对                                            |
-| `/api/v1/remote/ws2` 精确路由，同 MID 双端落同一实例       | 网关维护方   | 无 token 返回 401，同 MID 稳定配对，滚动后恢复                                                                |
-| `/remote/v4` 按 `app_version` 取 OSS index，资源按目录路由 | 网关维护方   | 两个版本加载各自资源，release-manifest 返回 JSON，不能是 SPA HTML                                             |
+| 外部依赖                                                   | 归属         | 放行证据                                                                                              |
+| ---------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------- |
+| 生产 zcode-server 部署 V2 HTTP/WS                          | 服务端维护方 | token 接口无 JWT 返回 401，合法账号完成设备注册与一次性 token 配对                                    |
+| `/api/v1/remote/ws2` 精确路由，同 MID 双端落同一实例       | 网关维护方   | 无 token 返回 401，同 MID 稳定配对，滚动后恢复                                                        |
+| `/remote/v4` 按 `app_version` 取 OSS index，资源按目录路由 | 网关维护方   | 两个版本加载各自资源，release-manifest 返回 JSON，不能是 SPA HTML                                     |
 | ZAI/BigModel OAuth 回调白名单                              | OAuth 提供方 | `https://zcode.z.ai/remote/v4` 与 `https://zcode.z.ai/remote/v4` 已登记，测试环境真实登录后回跳原 URL |
 
 发布顺序：生产服务端 V2 → 网关 WS 与 OSS 规则 → OAuth 白名单 → 手机页面新版本目录 → 同版本桌面 App。网关支持版本目录前不运行手动 latest job。当前根版本为 `3.13.0`，覆盖测试 OSS 的同版本目录前必须知会仍使用该版本 V1 桌面的同事。
