@@ -10,17 +10,21 @@
         "kind": "common",
         "timingPolicy": "fast-text",
         "source": "synthetic",
-        "syntheticReason": "真实标题请求通过 thinking.type=disabled 与 reasoning_effort=none 明确关闭思考；旧 matcher 禁止整个 thinking 字段导致 Missing Fixture 500。"
+        "syntheticReason": "自定义渠道关闭思考时按协议标准省略思考字段，不发送 GLM 私有 thinking 开关；matcher 同时排除这些字段，避免误命中 max 业务 fixture。"
       },
       "match": {
         "method": "POST",
         "pathIncludes": "/chat/completions",
         "bodyIncludes": [
-          "Generate a concise title",
-          "\"reasoning_effort\":\"none\"",
-          "\"thinking\":{\"type\":\"disabled\"}"
+          "Generate a concise title"
         ],
-        "bodyExcludes": ["extra_body", "chat_template_kwargs"]
+        "bodyExcludes": [
+          "extra_body",
+          "chat_template_kwargs",
+          "\"thinking\"",
+          "enable_thinking",
+          "reasoning_effort"
+        ]
       },
       "response": {
         "statusCode": 200,

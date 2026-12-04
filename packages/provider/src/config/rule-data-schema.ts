@@ -29,6 +29,13 @@ export const modelMatchConfigRuleSchema = z
     config: modelConfigDataSchema,
   })
   .strict();
+// 协议级兜底只按 API Schema 匹配，不按模型名；自定义渠道也使用这层。
+export const protocolConfigRuleSchema = z
+  .object({
+    apiTypeMatch: patternSchema,
+    config: modelConfigDataSchema,
+  })
+  .strict();
 export const modelApiMatchConfigRuleSchema = modelMatchConfigRuleSchema.extend({
   apiTypeMatch: patternSchema,
 });
@@ -55,6 +62,8 @@ export const manualProviderModelConfigRuleSchema = providerModelConfigRuleSchema
 export const builtinModelConfigRulesSchema = z
   .object({
     modelRules: z.array(modelMatchConfigRuleSchema),
+    // 兼容 revision 45 及更早的动态 Release：缺少该层时按空数组解析。
+    protocolRules: z.array(protocolConfigRuleSchema).default([]),
     modelApiRules: z.array(modelApiMatchConfigRuleSchema),
     providerSiteRules: z.array(providerSiteMatchConfigRuleSchema),
     templateModelRules: z.array(templateModelConfigRuleSchema),
@@ -174,6 +183,7 @@ function checkUniqueIds(
 }
 
 export type ModelMatchConfigRuleData = z.infer<typeof modelMatchConfigRuleSchema>;
+export type ProtocolConfigRuleData = z.infer<typeof protocolConfigRuleSchema>;
 export type ModelApiMatchConfigRuleData = z.infer<typeof modelApiMatchConfigRuleSchema>;
 export type ProviderSiteMatchConfigRuleData = z.infer<typeof providerSiteMatchConfigRuleSchema>;
 export type TemplateModelConfigRuleData = z.infer<typeof templateModelConfigRuleSchema>;

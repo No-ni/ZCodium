@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": 45,
+  "revision": 46,
   "config": {
     "providerConfigRules": {
       "templateRules": [
@@ -2827,6 +2827,47 @@
               },
               "maxOutputTokens": {
                 "max": 65536
+              }
+            }
+          }
+        }
+      ],
+      "protocolRules": [
+        {
+          "apiTypeMatch": "anthropic-messages",
+          "config": {
+            "optionSpecs": {
+              "reasoningLevel": {
+                "map": "reasoningLevel == \"disabled\"\n  ? {\n      \"thinking\": {\n        \"type\": \"disabled\"\n      }\n    }\n  : {\n      \"thinking\": {\n        \"type\": \"adaptive\"\n      },\n      \"output_config\": {\n        \"effort\": reasoningLevel == \"enabled\" ? \"high\" : reasoningLevel\n      }\n    }"
+              },
+              "maxOutputTokens": {
+                "map": "{'max_tokens': maxOutputTokens}"
+              }
+            }
+          }
+        },
+        {
+          "apiTypeMatch": "openai-chat-completions",
+          "config": {
+            "optionSpecs": {
+              "reasoningLevel": {
+                "map": "reasoningLevel == \"disabled\" || reasoningLevel == \"none\"\n  ? {}\n  : {\n      \"reasoning_effort\": reasoningLevel == \"enabled\" ? \"high\" : reasoningLevel\n    }"
+              },
+              "maxOutputTokens": {
+                "map": "{'max_completion_tokens': maxOutputTokens}"
+              }
+            }
+          }
+        },
+        {
+          "apiTypeMatch": "openai-responses",
+          "config": {
+            "optionSpecs": {
+              "reasoningLevel": {
+                "map": "reasoningLevel == \"disabled\" || reasoningLevel == \"none\"\n  ? {}\n  : {\n      \"reasoning\": {\n        \"effort\": reasoningLevel == \"enabled\" ? \"high\" : reasoningLevel\n      }\n    }"
+              },
+              "maxOutputTokens": {
+                "map": "{'max_output_tokens': maxOutputTokens}"
               }
             }
           }

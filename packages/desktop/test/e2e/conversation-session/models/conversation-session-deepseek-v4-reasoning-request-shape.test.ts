@@ -72,7 +72,7 @@ describe("会话区 DeepSeek V4 思考档位请求字段 E2E", () => {
     modelProviderReplayServer = null;
   });
 
-  it("I15: DeepSeek V4 默认 max/会话内 high 应生成对应 OpenAI-compatible 请求字段", async function () {
+  it("I15: DeepSeek V4 默认 max/会话内 high 只生成标准 reasoning_effort", async function () {
     this.timeout(240000);
 
     await prepareV4ConversationE2E({ skipProvider: true });
@@ -348,8 +348,11 @@ function assertUpstreamV4Request(
   expectedLevel: string,
 ) {
   expect(record.path).toContain("/chat/completions");
+  // 自定义渠道只使用 chat 协议标准字段，不套用 DeepSeek 官方 thinking 开关。
   expect(readNestedString(record.requestJson, ["reasoning_effort"])).toBe(expectedLevel);
-  expect(readNestedString(record.requestJson, ["thinking", "type"])).toBe("enabled");
+  expect(readNestedValue(record.requestJson, ["thinking"])).toBeUndefined();
+  expect(readNestedValue(record.requestJson, ["enable_thinking"])).toBeUndefined();
+  expect(readNestedValue(record.requestJson, ["reasoning"])).toBeUndefined();
   expect(readNestedValue(record.requestJson, ["chat_template_kwargs"])).toBeUndefined();
   expect(readNestedValue(record.requestJson, ["extra_body"])).toBeUndefined();
 }

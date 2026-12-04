@@ -121,12 +121,15 @@ flowchart TD
 
 ```text
 modelRules                    型号通用能力
-  → modelApiRules             型号 × API 协议差异
+  → protocolRules             协议标准请求字段，所有渠道
+  → modelApiRules             型号 × API 协议差异，仅官方端点
   → providerSiteRules         具体 Base URL 的差异，可限定型号和协议
-  → templateModelRules        templateId + modelId 精确覆盖
+  → templateModelRules        templateId + modelId 精确覆盖，端点须与模板一致
   → builtinProviderModelRules 固定 providerId + modelId 精确覆盖
   → Personal 精确规则         用户覆盖
 ```
+
+`protocolRules` 是 revision 46 新增的协议层：只按 `apiTypeMatch` 匹配，不按模型名，所有渠道都执行。Chat Completions 只写 `reasoning_effort`，关闭档省略思考字段；Responses 只写 `reasoning.effort`；Anthropic Messages 写 `thinking`/`output_config`。`modelApiRules` 中按型号维护的厂商私有字段（`thinking`、`enable_thinking`、`reasoning` 等）只在渠道的 `api.type + baseUrl` 仍命中内置 Provider/模板官方端点时执行；自建 Base URL、代理或已改端点的实例跳过这些规则，只保留协议标准层。`templateModelRules` 还要求实例端点仍与 `templateId` 对应模板一致。
 
 同层按数组顺序执行，后项只覆盖声明字段，无“最具体匹配优先”、长度排序或额外 priority。省略表示继承，`null` 表示显式清除，具体值表示覆盖；数组值按字段合同替换，不能期待自动合并思考档位。设置页的 Effective 值不能整份写回 Personal。
 
@@ -135,6 +138,7 @@ modelRules                    型号通用能力
 | 数组                        | 匹配字段                                         |
 | --------------------------- | ------------------------------------------------ |
 | `modelRules`                | `modelMatch`                                     |
+| `protocolRules`             | `apiTypeMatch`                                   |
 | `modelApiRules`             | `modelMatch + apiTypeMatch`                      |
 | `providerSiteRules`         | `modelMatch + baseUrlMatch`，可选 `apiTypeMatch` |
 | `templateModelRules`        | `templateId + modelId`                           |

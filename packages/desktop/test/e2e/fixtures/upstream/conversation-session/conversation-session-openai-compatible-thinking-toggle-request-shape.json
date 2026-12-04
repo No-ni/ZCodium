@@ -15,8 +15,14 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/chat/completions",
-        "bodyIncludes": ["Generate a concise title", "\"enable_thinking\":false"],
-        "bodyExcludes": ["extra_body", "chat_template_kwargs", "reasoning_effort"]
+        "bodyIncludes": ["Generate a concise title"],
+        "bodyExcludes": [
+          "extra_body",
+          "chat_template_kwargs",
+          "reasoning_effort",
+          "enable_thinking",
+          "\"thinking\""
+        ]
       },
       "response": {
         "statusCode": 200,

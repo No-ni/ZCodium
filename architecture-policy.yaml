@@ -2727,6 +2727,10 @@ exceptions:
     rule: unmanaged-new-file
     paths: [packages/provider/src/config/provider-data-schema.ts]
     reason: 已准入的 v4 渠道 schema 只增加可选压缩字段，延续相同配置所有者与公开入口；不接管整个 provider 模块。
+  - id: zcodium-provider-protocol-rule-schema
+    rule: unmanaged-new-file
+    paths: [packages/provider/src/config/rule-data-schema.ts]
+    reason: 已准入的 v4 模型规则 schema 只增加协议级标准兜底规则定义和向后兼容默认值，延续同一配置所有者与解析入口；渠道身份判定留在既有 ProviderConfigResolver，不接管整个 provider 模块。
   - id: zcodium-v4-phase-pills-react-jsx-type
     rule: unmanaged-new-file
     paths: [packages/ui/src/app-shell/WorkflowRunPhasePills.tsx]

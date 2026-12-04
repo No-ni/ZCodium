@@ -25,6 +25,7 @@ import {
   serializeRegistryProviderConfig,
   type ProviderConfigResolution,
   type RegistryModelConfigObject,
+  type ResolvedProvider,
 } from "./resolver.js";
 import { resolveInitialModelSelection } from "./model-selection-config.js";
 import {
@@ -250,6 +251,8 @@ export class ProviderSettingsFacade {
         modelId: input.modelId,
         apiType: provider.config.api?.type,
         baseUrl: provider.config.api?.baseUrl,
+        officialChannel: provider.officialChannel,
+        templateChannel: provider.templateChannel,
       });
       return Object.freeze({
         inheritedConfig: config.toJSON(),
@@ -267,6 +270,8 @@ export class ProviderSettingsFacade {
       modelId: input.modelId,
       apiType: provider.config.api?.type,
       baseUrl: provider.config.api?.baseUrl,
+      officialChannel: provider.officialChannel,
+      templateChannel: provider.templateChannel,
     });
     let personalRules = snapshot.config.personalModels;
     if (input.originalModelId !== input.modelId) {
@@ -287,6 +292,8 @@ export class ProviderSettingsFacade {
       modelId: input.modelId,
       apiType: provider.config.api?.type,
       baseUrl: provider.config.api?.baseUrl,
+      officialChannel: provider.officialChannel,
+      templateChannel: provider.templateChannel,
     });
     return Object.freeze({
       inheritedConfig: inheritedConfig.toJSON(),
@@ -596,8 +603,10 @@ function requireSnapshot(source: ProviderRegistryFacadeSource): ProviderRegistry
 function requireEffectiveProvider(
   snapshot: ProviderRegistryServiceSnapshot,
   providerId: ProviderId,
-): ProviderConfigRule {
-  const provider = snapshot.resolution.effectiveProviders.getRule(providerId);
+): ResolvedProvider {
+  const provider = snapshot.resolution.resolvedProviders.find(
+    (candidate) => candidate.providerId === providerId,
+  );
   if (!provider) throw new Error(`Provider 不存在: ${providerId}`);
   return provider;
 }

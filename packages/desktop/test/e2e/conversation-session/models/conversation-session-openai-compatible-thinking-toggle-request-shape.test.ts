@@ -52,7 +52,7 @@ describe("会话区 OpenAI-compatible 思考开关请求字段 E2E", () => {
     modelProviderReplayServer = null;
   });
 
-  it("I65: Qwen/Kimi custom provider 应生成各自的 direct thinking toggle", async function () {
+  it("I65: custom provider 只发送 chat 协议标准思考字段", async function () {
     this.timeout(360000);
 
     await prepareV4ConversationE2E({ skipProvider: true });
@@ -62,9 +62,9 @@ describe("会话区 OpenAI-compatible 思考开关请求字段 E2E", () => {
     const qwenProvider = await createProvider(QWEN_MODEL, `Qwen Toggle E2E ${runId}`);
     await selectProviderModel(qwenProvider, QWEN_MODEL);
     // 表单不保存 reasoning metadata；首发先验证 Agent resolver 的 enabled 默认请求，
-    // 会话投影建立后再验证 UI 档位并切换 off。
+    // 会话投影建立后再验证 UI 档位并切换 off。自定义渠道不套用官方模型开关字段。
     await sendToggleRequest({
-      assertRequest: (requestJson) => assertQwenRequest(requestJson, true),
+      assertRequest: (requestJson) => assertStandardReasoningRequest(requestJson, "high"),
       level: ENABLED_LEVEL,
       marker: `E2E_QWEN_THINKING_ENABLED_${runId}`,
       modelId: QWEN_MODEL,
@@ -72,7 +72,7 @@ describe("会话区 OpenAI-compatible 思考开关请求字段 E2E", () => {
     });
     await assertSelectedThoughtLevel(ENABLED_LEVEL);
     await sendToggleRequest({
-      assertRequest: (requestJson) => assertQwenRequest(requestJson, false),
+      assertRequest: (requestJson) => assertStandardReasoningRequest(requestJson, null),
       level: OFF_LEVEL,
       marker: `E2E_QWEN_THINKING_DISABLED_${runId}`,
       modelId: QWEN_MODEL,
@@ -81,13 +81,13 @@ describe("会话区 OpenAI-compatible 思考开关请求字段 E2E", () => {
     const kimiProvider = await createProvider(KIMI_MODEL, `Kimi Toggle E2E ${runId}`);
     await selectProviderModel(kimiProvider, KIMI_MODEL);
     await sendToggleRequest({
-      assertRequest: (requestJson) => assertKimiRequest(requestJson, "enabled"),
+      assertRequest: (requestJson) => assertStandardReasoningRequest(requestJson, "high"),
       level: ENABLED_LEVEL,
       marker: `E2E_KIMI_THINKING_ENABLED_${runId}`,
       modelId: KIMI_MODEL,
     });
     await sendToggleRequest({
-      assertRequest: (requestJson) => assertKimiRequest(requestJson, "disabled"),
+      assertRequest: (requestJson) => assertStandardReasoningRequest(requestJson, null),
       level: OFF_LEVEL,
       marker: `E2E_KIMI_THINKING_DISABLED_${runId}`,
       modelId: KIMI_MODEL,
@@ -183,19 +183,15 @@ async function assertSelectedThoughtLevel(expectedLevel: string) {
   );
 }
 
-function assertQwenRequest(requestJson: unknown, enabled: boolean) {
-  expect(readNestedBoolean(requestJson, ["enable_thinking"])).toBe(enabled);
-  assertNoWrappedOrSiblingReasoning(requestJson, "thinking");
-}
-
-function assertKimiRequest(requestJson: unknown, type: "disabled" | "enabled") {
-  expect(readNestedString(requestJson, ["thinking", "type"])).toBe(type);
-  assertNoWrappedOrSiblingReasoning(requestJson, "enable_thinking");
-}
-
-function assertNoWrappedOrSiblingReasoning(requestJson: unknown, absentDirectKey: string) {
-  expect(readNestedValue(requestJson, [absentDirectKey])).toBeUndefined();
-  expect(readNestedValue(requestJson, ["reasoning_effort"])).toBeUndefined();
+// 自定义渠道按 chat 协议标准字段兜底：只发 reasoning_effort，关闭时省略。
+function assertStandardReasoningRequest(
+  requestJson: unknown,
+  expectedEffort: "high" | null,
+) {
+  expect(readNestedString(requestJson, ["reasoning_effort"])).toBe(expectedEffort);
+  expect(readNestedValue(requestJson, ["thinking"])).toBeUndefined();
+  expect(readNestedValue(requestJson, ["enable_thinking"])).toBeUndefined();
+  expect(readNestedValue(requestJson, ["reasoning"])).toBeUndefined();
   expect(readNestedValue(requestJson, ["extra_body"])).toBeUndefined();
   expect(readNestedValue(requestJson, ["chat_template_kwargs"])).toBeUndefined();
 }
@@ -203,11 +199,6 @@ function assertNoWrappedOrSiblingReasoning(requestJson: unknown, absentDirectKey
 function readNestedString(value: unknown, path: string[]) {
   const result = readNestedValue(value, path);
   return typeof result === "string" ? result : null;
-}
-
-function readNestedBoolean(value: unknown, path: string[]) {
-  const result = readNestedValue(value, path);
-  return typeof result === "boolean" ? result : null;
 }
 
 function readNestedValue(value: unknown, path: string[]) {

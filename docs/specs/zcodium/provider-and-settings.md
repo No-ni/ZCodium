@@ -25,6 +25,8 @@
 - OpenAI 模板不预置模型成员。新建实例从空模型列表开始，保存连接信息后由用户手动获取模型；升级前的存量实例通过个人配置 `schemaVersion 1 → 2` 一次性迁移，把原 13 个模板成员按原有效顺序并入个人成员并保留启停，其他字段不重写。迁移只处理 `templateId=openai` 的个人实例。
 - GPT 家族的智能容量使用 `272,000` 硬上限，即使模型目录明确返回更大上下文也按 272K 显示和执行；关闭智能配置后的完整手动值不在裁剪范围内。其他模型继续使用原有 `≥ 1,000,000 → 400,000` 规则。
 - 未适配的现代 GPT（4o/4.1/5+，排除 image/audio/realtime/tts/transcribe/oss）由通用 `modelRules` 兜底：默认文本与图片、思考档位 `low/medium/high/xhigh/max`，不声明 PDF、视频、音频和结构化输出。已知 GPT 的精确规则在兜底之后叠加，继续覆盖上下文、能力和档位；OpenAI Chat Completions 只发送 `reasoning_effort`，Responses 继续发送 `reasoning.effort`。
+- 思考参数映射按协议与渠道身份分层。`protocolRules` 只按 API type 提供标准兜底：Chat Completions 用 `reasoning_effort`、Responses 用 `reasoning.effort`、Anthropic Messages 用 `thinking`/`output_config`；关闭档位省略思考字段，不发送 `none` 或私有开关。按模型名维护的 `modelApiRules` 厂商字段（如 `thinking`、`enable_thinking`、`reasoning` 对象）只在渠道端点仍命中内置 Provider 或内置模板时生效。自建 Base URL、代理、或已修改模板端点的实例视为自定义渠道，跳过这些厂商字段，只保留协议标准层、模型能力事实和个人显式 Map。
+- `templateModelRules` 只在该 Provider 的 `api.type + baseUrl` 仍与 `templateId` 对应模板一致时生效；端点已改的实例按自定义渠道处理。旧动态 Release 缺少 `protocolRules` 时保留原模型级规则，避免降级后丢失思考字段。
 
 ```mermaid
 sequenceDiagram

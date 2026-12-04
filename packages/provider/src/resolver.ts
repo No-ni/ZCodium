@@ -18,6 +18,8 @@ import {
   ProviderConfigMap,
   type ProviderTemplateMap,
   type ProviderId,
+  isSameModelEndpoint,
+  modelEndpointKey,
 } from "./config/index.js";
 import { resolveOwnedOrder } from "./owned-order.js";
 import type { AccountProviderStates } from "./account-provider-state.js";
@@ -162,6 +164,10 @@ export interface ResolvedProvider extends Pick<ProviderConfigRule, "templateId" 
   readonly config: ProviderConfig;
   readonly templateConfig?: ProviderConfig;
   readonly effectiveBuiltinConfig?: ProviderConfig;
+  /** 端点命中内置 Provider/模板；false 时按自定义渠道只使用协议标准字段。 */
+  readonly officialChannel: boolean;
+  /** 端点仍与 templateId 对应模板一致；false 时不套用模板规则。 */
+  readonly templateChannel: boolean;
   readonly providerIssues: readonly ConfigValidationIssue[];
   readonly models: readonly ResolvedProviderModel[];
 }
@@ -237,6 +243,11 @@ export class ProviderConfigResolver {
       input.zcodeBuiltinModelRules,
       input.personalModels,
     );
+    // 渠道身份取内置 Provider/模板的官方端点集合；个人实例只要仍指向同一端点就沿用官方合同。
+    const officialEndpoints = collectOfficialEndpoints(
+      effectiveBuiltinProviders,
+      providerTemplates,
+    );
     const issues: ConfigValidationIssue[] = [];
     const resolvedProviders: ResolvedProvider[] = [];
     const registryProviders: Provider[] = [];
@@ -260,6 +271,11 @@ export class ProviderConfigResolver {
           message: `Provider Template 不存在: ${templateId}`,
         });
       }
+      const channelScope = resolveProviderChannelScope({
+        api: config.api,
+        templateConfig,
+        officialEndpoints,
+      });
       issues.push(...providerIssues);
       const builtinModelIds = config.builtinModelIds ?? [];
       const personalModelIds = config.personalModelIds ?? [];
@@ -287,6 +303,7 @@ export class ProviderConfigResolver {
           modelId,
           apiType: config.api?.type,
           baseUrl: config.api?.baseUrl,
+          ...channelScope,
         });
         const effectiveBuiltinConfig = input.zcodeBuiltinModelRules.resolve({
           providerId,
@@ -294,6 +311,7 @@ export class ProviderConfigResolver {
           modelId,
           apiType: config.api?.type,
           baseUrl: config.api?.baseUrl,
+          ...channelScope,
         });
         const registryModelResult = createRegistryModelConfig(modelConfig, [
           ...providerPath,
@@ -328,6 +346,7 @@ export class ProviderConfigResolver {
         ...(effectiveBuiltinProviders.get(providerId)
           ? { effectiveBuiltinConfig: effectiveBuiltinProviders.get(providerId) }
           : {}),
+        ...channelScope,
         providerIssues: Object.freeze([...providerIssues]),
         models: Object.freeze(models),
       });
@@ -376,6 +395,42 @@ function uniqueInOrder(modelIds: readonly ModelId[]): readonly ModelId[] {
     if (seen.has(modelId)) return false;
     seen.add(modelId);
     return true;
+  });
+}
+
+export interface ProviderChannelScope {
+  readonly officialChannel: boolean;
+  readonly templateChannel: boolean;
+}
+
+/** 官方端点取内置 Provider 与内置模板的 API type + Base URL；个人实例共用同一份集合。 */
+export function collectOfficialEndpoints(
+  providers: ProviderConfigMap,
+  templates?: ProviderTemplateMap,
+): ReadonlySet<string> {
+  const endpoints = new Set<string>();
+  for (const [, config] of providers.entries()) {
+    const key = modelEndpointKey(config.api);
+    if (key !== undefined) endpoints.add(key);
+  }
+  for (const [, template] of templates?.entries() ?? []) {
+    const key = modelEndpointKey(template.config.api);
+    if (key !== undefined) endpoints.add(key);
+  }
+  return endpoints;
+}
+
+export function resolveProviderChannelScope(input: {
+  readonly api: ProviderConfig["api"];
+  readonly templateConfig?: ProviderConfig;
+  readonly officialEndpoints: ReadonlySet<string>;
+}): ProviderChannelScope {
+  const key = modelEndpointKey(input.api);
+  return Object.freeze({
+    officialChannel: key !== undefined && input.officialEndpoints.has(key),
+    templateChannel:
+      input.templateConfig !== undefined &&
+      isSameModelEndpoint(input.api, input.templateConfig.api),
   });
 }
 

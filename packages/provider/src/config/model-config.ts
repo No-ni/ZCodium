@@ -28,6 +28,7 @@ import {
   type ManualProviderModelConfigRuleData,
   type TemplateModelConfigRuleData,
   type ModelMatchConfigRuleData,
+  type ProtocolConfigRuleData,
   type ModelApiMatchConfigRuleData,
   type ProviderSiteMatchConfigRuleData,
   type BuiltinModelConfigRulesData,
@@ -339,6 +340,7 @@ export type ProviderModelConfigRule = RuleWithConfig<ProviderModelConfigRuleData
 export type ManualProviderModelConfigRule = RuleWithConfig<ManualProviderModelConfigRuleData>;
 export type TemplateModelConfigRule = RuleWithConfig<TemplateModelConfigRuleData>;
 export type ModelMatchConfigRule = RuleWithConfig<ModelMatchConfigRuleData>;
+export type ProtocolConfigRule = RuleWithConfig<ProtocolConfigRuleData>;
 export type ModelApiMatchConfigRule = RuleWithConfig<ModelApiMatchConfigRuleData>;
 export type ProviderSiteMatchConfigRule = RuleWithConfig<ProviderSiteMatchConfigRuleData>;
 
@@ -348,6 +350,7 @@ export type ModelConfigRule =
   | (ManualProviderModelConfigRule & { readonly type: "manual-provider-model" })
   | (TemplateModelConfigRule & { readonly type: "template-model" })
   | (ModelMatchConfigRule & { readonly type: "model" })
+  | (ProtocolConfigRule & { readonly type: "protocol" })
   | (ModelApiMatchConfigRule & { readonly type: "model-api" })
   | (ProviderSiteMatchConfigRule & { readonly type: "provider-site" });
 type ExactModelConfigRule = Extract<
@@ -361,6 +364,13 @@ export interface ModelConfigRuleResolutionInput {
   readonly modelId: string;
   readonly apiType?: string | null;
   readonly baseUrl?: string | null;
+  /**
+   * 当前渠道是否命中内置 Provider/模板的官方端点。
+   * false 时不套用按模型名维护的 model-api 厂商字段；缺省 true 保持既有调用语义。
+   */
+  readonly officialChannel?: boolean;
+  /** 当前渠道端点是否仍与 templateId 对应模板一致；false 时不套用模板规则。 */
+  readonly templateChannel?: boolean;
 }
 
 const LARGE_CONTEXT_THRESHOLD = 1_000_000;
@@ -414,7 +424,19 @@ export class ModelConfigRules {
     let result = ModelConfig.empty();
     let manual = false;
     const baseUrl = input.baseUrl == null ? undefined : normalizeBaseURLForRuleMatch(input.baseUrl);
+    // 渠道级规则只在渠道身份仍成立时生效：厂商模型字段只给官方端点，
+    // 模板字段只给端点仍与模板一致的实例；自定义渠道只保留协议标准兜底。
+    // 旧 Release 没有协议层时保持原行为，避免动态配置降级后丢失思考字段。
+    const apiType = input.apiType;
+    const hasProtocolDefault =
+      apiType != null &&
+      this.#rules.some(
+        (rule) => rule.type === "protocol" && matchesRule(rule.apiTypeMatch, apiType),
+      );
+    const skipModelApi = input.officialChannel === false && hasProtocolDefault;
+    const skipTemplateRules = input.templateChannel === false && hasProtocolDefault;
     for (const rule of this.#rules) {
+      if (rule.type === "model-api" && skipModelApi) continue;
       if (isExactModelRule(rule)) {
         if (rule.providerId !== input.providerId || rule.modelId !== input.modelId) continue;
         manual = rule.type === "manual-provider-model";
@@ -428,8 +450,17 @@ export class ModelConfigRules {
         continue;
       }
       if (rule.type === "template-model") {
-        if (rule.templateId === input.templateId && rule.modelId === input.modelId)
+        if (
+          !skipTemplateRules &&
+          rule.templateId === input.templateId &&
+          rule.modelId === input.modelId
+        )
           result = result.overlay(rule.config);
+        continue;
+      }
+      if (rule.type === "protocol") {
+        if (apiType == null || !matchesRule(rule.apiTypeMatch, apiType)) continue;
+        result = result.overlay(rule.config);
         continue;
       }
       // 只放宽推荐规则匹配，不改真实请求里的模型 ID。
@@ -537,6 +568,7 @@ export class ModelConfigRules {
   toZCodeBuiltinJSON(): BuiltinModelConfigRulesData {
     return builtinModelConfigRulesSchema.parse({
       modelRules: this.#collect("model"),
+      protocolRules: this.#collect("protocol"),
       modelApiRules: this.#collect("model-api"),
       providerSiteRules: this.#collect("provider-site"),
       templateModelRules: this.#collect("template-model"),
@@ -572,6 +604,26 @@ function isExactModelRule(rule: ModelConfigRule): rule is ExactModelConfigRule {
 
 function matchesRule(pattern: string, value: string, ignoreCase = false): boolean {
   return new RegExp(`^(?:${pattern})$`, ignoreCase ? "i" : undefined).test(value);
+}
+
+interface ModelEndpoint {
+  readonly type?: string | null;
+  readonly baseUrl?: string | null;
+}
+
+/** 渠道身份以规范化后的 API type + Base URL 为准；尾部斜杠、Host 大小写不造成差异。 */
+export function modelEndpointKey(api: ModelEndpoint | null | undefined): string | undefined {
+  if (!api?.type || !api.baseUrl) return undefined;
+  const baseUrl = normalizeBaseURLForRuleMatch(api.baseUrl);
+  return baseUrl === undefined ? undefined : `${api.type}\0${baseUrl}`;
+}
+
+export function isSameModelEndpoint(
+  left: ModelEndpoint | null | undefined,
+  right: ModelEndpoint | null | undefined,
+): boolean {
+  const leftKey = modelEndpointKey(left);
+  return leftKey !== undefined && leftKey === modelEndpointKey(right);
 }
 
 function normalizeBaseURLForRuleMatch(value: string): string | undefined {

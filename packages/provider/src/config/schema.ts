@@ -83,6 +83,12 @@ export function parseZCodeBuiltinModelConfigRules(input: unknown): ModelConfigRu
       type: "model" as const,
       config: createModelConfig(rule.config),
     })),
+    // 协议标准兜底先于模型名/站点/模板规则；官方渠道后层规则仍可覆盖它。
+    ...parsed.protocolRules.map((rule) => ({
+      ...rule,
+      type: "protocol" as const,
+      config: createModelConfig(rule.config),
+    })),
     ...parsed.modelApiRules.map((rule) => ({
       ...rule,
       type: "model-api" as const,

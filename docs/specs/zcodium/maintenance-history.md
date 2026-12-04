@@ -576,3 +576,11 @@
 - 基于本地 `main` 的 `cc1c7c6d0`。会话内容区的用户主动滚动（wheel、touch、键盘滚动键、原生滚动条拖动）现在与点击共用 `handleConversationMarkRead` 和 CAS 已读合同；`ConversationTimeline.handleScroll` 只接受方向明确的用户意图（`awayFromBottom`/`towardBottom`），`unknown` 仅在指针仍按住滚动容器（原生滚动条拖动）时采纳；流式自动贴底、滚动记忆恢复、历史前插和测高补偿等程序化 scroll 不触发。因此触摸按住、按下滚动条预留槽但未拖动这类「交互进行中」状态不会再被随后的程序化 scroll 借道清读。被动切回、仅悬停仍保持未读；纯 overlay 滚动条不向页面派发指针事件，只能以滚轮/触摸/键盘为准。
 - 同步更新定制总表、任务未读 spec、ZC4-UNREAD-01 验收、刷新语义、skill I7、E2E 覆盖矩阵与 2026-12-02 计划注记。TSL46 pending 候选改为验证点击、滚轮、触摸、拖原生滚动条分别清读，并增加无用户意图 scroll、按住预留槽后程序化 scroll 不得清读的断言；用例仍未在 Electron 运行。
 - 验证：`tsc -b` 全链与 UI/桌面 E2E 类型检查 exit 0；根 `lint` 527 warnings / 0 errors；`architecture:check --changed` violations 0 / new 0；`docs:stale-phrases:check` 通过；`git diff --check` 无空白错误。未提交、推送、打包或安装，未运行真实 Electron/手机 E2E。
+
+## 2026-12-04 自定义渠道只发送协议标准思考字段
+
+- 基于本地 `main` 的 `10de34518`。问题根因是 `modelApiRules` 只按 `modelId + apiType` 匹配，通用兜底又会给所有 Chat Completions 请求同时写 `thinking`、`enable_thinking`、`reasoning` 和 `reasoning_effort`；自定义渠道只要模型 ID 命中官方型号，就会收到厂商私有字段。按照已确认口径，兜底改为按渠道身份分层，而不是按模型名猜厂商合同。
+- 实现：内置模型规则新增 `protocolRules`（`apiTypeMatch`），顺序在 `modelRules` 之后、`modelApiRules` 之前。Chat 只映射 `reasoning_effort`，关闭档返回空对象；Responses 只映射 `reasoning.effort`；Anthropic Messages 映射 `thinking` 与 `output_config`。`ModelConfigRules.resolve` 增加 `officialChannel` / `templateChannel`：前者为 false 时跳过 `modelApiRules`，后者为 false 时跳过 `templateModelRules`；`ProviderConfigResolver` 以内置 Provider/模板的 `api.type + baseUrl` 集合判定渠道，个人实例端点未改时仍沿用官方合同。旧动态 Release 缺少 `protocolRules` 时保持原模型级规则，避免降级丢字段。个人显式 Map 在规则末尾继续覆盖。
+- 配置：正式/测试配置 revision `45 → 46`，两侧同步增加三条 `protocolRules`。Model 规则 84、协议规则 3、Model+API 规则 74、正式 Site 规则 58、测试 Site 规则 70、模板精确规则 317、固定 Provider 精确规则 30。正式 SHA-256 `95d630de6f99b104ad50035bb585076be8246ddc35f99b1193003b175683fb66`，测试 `87c3f4fd41d09041c76466d33167341385e2c4e6405ec88c60b914b03a66e411`。
+- 回归：新增 `model-provider-channel-scope.test.ts` 4/4，覆盖自定义渠道标准字段、官方模板实例保留厂商合同、个人显式 Map 优先、旧 Release 兼容；受影响 adapters wire 测试 112/112 通过。I14/I15/I65 的桌面 E2E 断言、replay matcher 和案例目录/覆盖矩阵已改为「自定义渠道只发标准字段、关闭档省略」，但未在 Electron 实跑。Provider 与 adapters 类型检查通过；根类型检查、Lint、架构检查和桌面 E2E 待本轮收口执行。未提交、推送、触发工作流、打包或安装。
+- 未验证：官方 GLM/Kimi/Qwen 等真实端点仍使用原厂商字段（未发真实请求）；自定义渠道接入真实第三方网关的完整成功/失败路径；手机远控与远端 Host 的配置投影。`output_config` 仍按 Anthropic 官方字段保留，第三方 Anthropic 兼容网关兼容性待实测。

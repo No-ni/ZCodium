@@ -52,7 +52,7 @@ describe("会话区 GLM-5.2 思考档位请求字段 E2E", () => {
     modelProviderReplayServer = null;
   });
 
-  it("I14: GLM-5.2 max/disabled 应生成对应 OpenAI-compatible 请求字段", async function () {
+  it("I14: GLM-5.2 max/disabled 只生成标准 reasoning_effort", async function () {
     this.timeout(240000);
 
     await prepareV4ConversationE2E({ skipProvider: true });
@@ -162,22 +162,22 @@ async function assertSelectedThoughtLevel(expectedLevel: string) {
   }
 }
 
-// 当前通用 Chat Completions 映射显式展开开关和 effort，禁止套 extra_body。
+// 自定义渠道只使用 chat 协议标准字段，禁止套用 GLM 私有开关或 extra_body。
 function assertGlm52MaxRequest(requestJson: unknown) {
   expect(readNestedString(requestJson, ["reasoning_effort"])).toBe(GLM52_MAX_LEVEL);
   expect(readNestedValue(requestJson, ["chat_template_kwargs"])).toBeUndefined();
-  expect(readNestedValue(requestJson, ["thinking"])).toEqual({ type: "enabled" });
-  expect(readNestedValue(requestJson, ["enable_thinking"])).toBe(true);
-  expect(readNestedValue(requestJson, ["reasoning"])).toEqual({ effort: "max" });
+  expect(readNestedValue(requestJson, ["thinking"])).toBeUndefined();
+  expect(readNestedValue(requestJson, ["enable_thinking"])).toBeUndefined();
+  expect(readNestedValue(requestJson, ["reasoning"])).toBeUndefined();
   expect(readNestedValue(requestJson, ["extra_body"])).toBeUndefined();
 }
 
 function assertGlm52NoThinkRequest(requestJson: unknown) {
-  expect(readNestedString(requestJson, ["reasoning_effort"])).toBe("none");
+  expect(readNestedValue(requestJson, ["reasoning_effort"])).toBeUndefined();
   expect(readNestedValue(requestJson, ["chat_template_kwargs"])).toBeUndefined();
-  expect(readNestedValue(requestJson, ["thinking"])).toEqual({ type: "disabled" });
-  expect(readNestedValue(requestJson, ["enable_thinking"])).toBe(false);
-  expect(readNestedValue(requestJson, ["reasoning"])).toEqual({ effort: "none" });
+  expect(readNestedValue(requestJson, ["thinking"])).toBeUndefined();
+  expect(readNestedValue(requestJson, ["enable_thinking"])).toBeUndefined();
+  expect(readNestedValue(requestJson, ["reasoning"])).toBeUndefined();
   expect(readNestedValue(requestJson, ["extra_body"])).toBeUndefined();
 }
 
