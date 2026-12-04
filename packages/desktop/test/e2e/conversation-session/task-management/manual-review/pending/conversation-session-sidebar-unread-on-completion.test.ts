@@ -2,7 +2,7 @@ import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { TID_TASK_ITEM, TID_V4_TIMELINE, testId } from "@zcode/shared/test-ids";
-import { clearAppData, clickTestIdByDom } from "#e2e/helpers/desktop-app";
+import { clearAppData } from "#e2e/helpers/desktop-app";
 import {
   getV4PaneSnapshot,
   prepareV4ConversationE2E,
@@ -17,28 +17,31 @@ import {
 } from "#e2e/helpers/v4-conversation";
 import { ensureUpstreamProviderForE2E } from "#e2e/helpers/upstream-provider";
 
-const CASE_TIMEOUT_MS = 240_000;
+const CASE_TIMEOUT_MS = 360_000;
 const SEED_MARKER = "E2E_TSL46_SEED";
 const SEED_REPLY = "TSL46_SEED_OK";
 const OPEN_ROUND_MARKER = "E2E_TSL46_ROUND_OPEN";
 const OPEN_ROUND_REPLY = "TSL46_ROUND_OPEN_OK";
-const CONTENT_ROUND_MARKER = "E2E_TSL46_ROUND_CONTENT";
-const CONTENT_ROUND_REPLY = "TSL46_ROUND_CONTENT_OK";
-const ROW_ROUND_MARKER = "E2E_TSL46_ROUND_ROW";
-const ROW_ROUND_REPLY = "TSL46_ROUND_ROW_OK";
+const WHEEL_ROUND_MARKER = "E2E_TSL46_ROUND_WHEEL";
+const WHEEL_ROUND_REPLY = "TSL46_ROUND_WHEEL_OK";
+const TOUCH_ROUND_MARKER = "E2E_TSL46_ROUND_TOUCH";
+const TOUCH_ROUND_REPLY = "TSL46_ROUND_TOUCH_OK";
+const SCROLLBAR_ROUND_MARKER = "E2E_TSL46_ROUND_SCROLLBAR";
+const SCROLLBAR_ROUND_REPLY = "TSL46_ROUND_SCROLLBAR_OK";
 
 /**
- * 未读新口径：终态完成即未读（不论用户是否看着），浏览器确认 click/tap 后即已读。
- * 该候选验证 seed 完成未读 → 真实内容点击清除 → 再次完成新 marker → 切走保持 →
- * 内容子元素点击清除 → 触摸滚动/拖滚动条保持 → 任务行点击清除的完整闭环。
+ * 未读新口径：终态完成即未读（不论用户是否看着）；浏览器确认 click/tap 或用户主动滚动
+ * （滚轮、触摸、键盘、拖原生滚动条）后即已读，程序化贴底/恢复/测高补偿不清。
+ * 该候选验证 seed 完成未读 → 内容点击清除 → 再完成 → 切走保持 → 任务行点击清除 →
+ * 滚轮清除 → 触摸滚动清除 → 拖滚动条清除的完整闭环。
  */
-describe("TSL46：任务完成即未读，点击会话内容区或任务行清除", () => {
+describe("TSL46：任务完成即未读，点击或主动滚动清除", () => {
   after(async () => {
     await browser.electron.restoreAllMocks();
     await clearAppData();
   });
 
-  it("正打开任务完成后亮蓝点，切走保持；点内容区与点任务行分别按 CAS 清除", async function () {
+  it("正打开任务完成后亮蓝点，切走保持；点击与主动滚动分别按 CAS 清除", async function () {
     this.timeout(CASE_TIMEOUT_MS);
 
     await prepareV4ConversationE2E();
@@ -98,52 +101,67 @@ describe("TSL46：任务完成即未读，点击会话内容区或任务行清�
     // 本候选不伪造 blur/focus 断言；该子场景保留给人工复核，产品侧也已取消聚焦自动清除。
     // （未覆盖：被动回到前台后保持未读。）
 
-    // e. 回到原任务再跑一轮制造新的未读。回到原任务本身是任务行已读入口，
-    // 这里不在该点击上做断言，只把它作为进入会话内容区点击的前置导航。
+    // e. 任务行点击是已读入口：回到原任务时清除 open 轮 marker。
     await selectV4TaskById(taskId);
+    await waitForTaskUnreadIndicator(taskId, false, "点击任务行后 open 轮蓝点没有消失");
+    await waitForTaskIndexUnread(taskId, null, "点击任务行后 open 轮 tasks-index 仍是未读");
+
+    // f. 滚轮是已读入口；先验证无用户意图的程序化 scroll 不会误清。
     await sendV4PromptAndWaitAccepted(
-      `${CONTENT_ROUND_MARKER}: Reply with exactly "${CONTENT_ROUND_REPLY}".`,
-      CONTENT_ROUND_MARKER,
-      "会话内容区清除前的 prompt 没有被接受",
+      `${WHEEL_ROUND_MARKER}: Reply with exactly "${WHEEL_ROUND_REPLY}".`,
+      WHEEL_ROUND_MARKER,
+      "滚轮清除前的 prompt 没有被接受",
     );
-    await waitForTerminalCompletion(CONTENT_ROUND_REPLY, "会话内容区清除前的轮次没有到达终态");
-    const contentUnreadAt = await waitForTaskIndexUnreadValue(
+    await waitForTerminalCompletion(WHEEL_ROUND_REPLY, "滚轮清除前的轮次没有到达终态");
+    const wheelUnreadAt = await waitForTaskIndexUnreadValue(
       taskId,
-      "新轮次完成后没有写入 tasks-index unread_at",
+      "滚轮轮次完成后没有写入 tasks-index unread_at",
     );
-    expect(contentUnreadAt).toBeGreaterThan(openUnreadAt);
-    await waitForTaskUnreadIndicator(taskId, true, "新轮次完成后没有重新显示蓝点");
+    expect(wheelUnreadAt).toBeGreaterThan(openUnreadAt);
+    await waitForTaskUnreadIndicator(taskId, true, "滚轮轮次完成后没有重新显示蓝点");
+    expect(await dispatchProgrammaticTimelineScroll()).toBe(true);
+    await assertTaskStaysUnread(taskId, wheelUnreadAt, "程序化滚动后蓝点或 marker 被清除");
+    // 只按滚动条预留槽不拖动：交互意图不等于用户滚动，随后的程序化 scroll 仍不得清读。
+    expect(await pressTimelineScrollbarWithoutScrolling()).toBe(true);
+    expect(await dispatchProgrammaticTimelineScroll()).toBe(true);
+    await assertTaskStaysUnread(taskId, wheelUnreadAt, "按住预留槽后的程序化滚动清了未读");
+    expect(await dispatchTimelineWheelScroll()).toBe(true);
+    await waitForTaskUnreadIndicator(taskId, false, "滚轮滚动后蓝点没有消失");
+    await waitForTaskIndexUnread(taskId, null, "滚轮滚动后 tasks-index 仍是未读");
 
-    // f. 真实内容子元素点击 → 已读；滚动容器自身（滚动条）不参与。
-    expect(await clickTimelineContent()).toBe(true);
-    await waitForTaskUnreadIndicator(taskId, false, "点击会话内容子元素后蓝点没有消失");
-    await waitForTaskIndexUnread(taskId, null, "点击会话内容子元素后 tasks-index 仍是未读");
-
-    // g. 再跑一轮完成 → 重新未读；触摸滚动和拖原生滚动条均不得清除，点任务行才清除。
+    // g. 触摸拖拽滚动是已读入口。
     await sendV4PromptAndWaitAccepted(
-      `${ROW_ROUND_MARKER}: Reply with exactly "${ROW_ROUND_REPLY}".`,
-      ROW_ROUND_MARKER,
-      "任务行清除前的 prompt 没有被接受",
+      `${TOUCH_ROUND_MARKER}: Reply with exactly "${TOUCH_ROUND_REPLY}".`,
+      TOUCH_ROUND_MARKER,
+      "触摸滚动清除前的 prompt 没有被接受",
     );
-    await waitForTerminalCompletion(ROW_ROUND_REPLY, "任务行清除前的轮次没有到达终态");
-    const rowUnreadAt = await waitForTaskIndexUnreadValue(
+    await waitForTerminalCompletion(TOUCH_ROUND_REPLY, "触摸滚动清除前的轮次没有到达终态");
+    const touchUnreadAt = await waitForTaskIndexUnreadValue(
       taskId,
-      "再次完成后没有写入 tasks-index unread_at",
+      "触摸轮次完成后没有写入 tasks-index unread_at",
     );
-    expect(rowUnreadAt).toBeGreaterThan(contentUnreadAt);
-    await waitForTaskUnreadIndicator(taskId, true, "再次完成后没有重新显示蓝点");
-
+    expect(touchUnreadAt).toBeGreaterThan(wheelUnreadAt);
+    await waitForTaskUnreadIndicator(taskId, true, "触摸轮次完成后没有重新显示蓝点");
     expect(await dispatchTimelineTouchScroll()).toBe(true);
-    await assertTaskStaysUnread(taskId, rowUnreadAt, "触摸滚动后蓝点或 tasks-index marker 被清除");
-    expect(await dispatchTimelineScrollbarGesture()).toBe(true);
-    await assertTaskStaysUnread(taskId, rowUnreadAt, "拖原生滚动条后蓝点或 tasks-index marker 被清除");
+    await waitForTaskUnreadIndicator(taskId, false, "触摸滚动后蓝点没有消失");
+    await waitForTaskIndexUnread(taskId, null, "触摸滚动后 tasks-index 仍是未读");
 
-    await clickTestIdByDom(testId(TID_TASK_ITEM, taskId), {
-      timeout: 15_000,
-      timeoutMsg: "再次未读后的 task 行不可点击",
-    });
-    await waitForTaskUnreadIndicator(taskId, false, "点击任务行后蓝点没有消失");
-    await waitForTaskIndexUnread(taskId, null, "点击任务行后 tasks-index 仍是未读");
+    // h. 拖动原生滚动条是已读入口。
+    await sendV4PromptAndWaitAccepted(
+      `${SCROLLBAR_ROUND_MARKER}: Reply with exactly "${SCROLLBAR_ROUND_REPLY}".`,
+      SCROLLBAR_ROUND_MARKER,
+      "滚动条清除前的 prompt 没有被接受",
+    );
+    await waitForTerminalCompletion(SCROLLBAR_ROUND_REPLY, "滚动条清除前的轮次没有到达终态");
+    const scrollbarUnreadAt = await waitForTaskIndexUnreadValue(
+      taskId,
+      "滚动条轮次完成后没有写入 tasks-index unread_at",
+    );
+    expect(scrollbarUnreadAt).toBeGreaterThan(touchUnreadAt);
+    await waitForTaskUnreadIndicator(taskId, true, "滚动条轮次完成后没有重新显示蓝点");
+    expect(await dispatchTimelineScrollbarGesture()).toBe(true);
+    await waitForTaskUnreadIndicator(taskId, false, "拖原生滚动条后蓝点没有消失");
+    await waitForTaskIndexUnread(taskId, null, "拖原生滚动条后 tasks-index 仍是未读");
   });
 });
 
@@ -170,43 +188,102 @@ async function clickTimelineContent(): Promise<boolean> {
   }, TID_V4_TIMELINE);
 }
 
-/** 触摸从内容子元素起手滚动：pointerdown/move/up 后再补发 click，确认容差判定阻止清读。 */
-async function dispatchTimelineTouchScroll(): Promise<boolean> {
+/** 无用户意图的 scroll：模拟程序化贴底/恢复/测高补偿，不得触发已读。 */
+async function dispatchProgrammaticTimelineScroll(): Promise<boolean> {
   return browser.execute((timelineTestId) => {
     const timeline = document.querySelector<HTMLElement>(`[data-testid="${timelineTestId}"]`);
-    const target = timeline?.querySelector<HTMLElement>("[data-row-id]");
-    if (!target) {
+    if (!timeline) {
       return false;
     }
-    const rect = target.getBoundingClientRect();
-    const x = rect.left + rect.width / 2;
-    const startY = rect.top + rect.height / 2;
-    const endY = startY - 80;
-    const dispatch = (type: string, y: number, buttons: number) =>
-      target.dispatchEvent(
+    const maxScrollTop = Math.max(0, timeline.scrollHeight - timeline.clientHeight);
+    timeline.scrollTop = Math.min(maxScrollTop, timeline.scrollTop + 48);
+    timeline.dispatchEvent(new Event("scroll"));
+    return true;
+  }, TID_V4_TIMELINE);
+}
+
+/** 只按下/松开命中滚动容器自身的预留槽但不拖动：交互意图不等于用户滚动，不得清读。 */
+async function pressTimelineScrollbarWithoutScrolling(): Promise<boolean> {
+  return browser.execute((timelineTestId) => {
+    const timeline = document.querySelector<HTMLElement>(`[data-testid="${timelineTestId}"]`);
+    if (!timeline) {
+      return false;
+    }
+    const rect = timeline.getBoundingClientRect();
+    const dispatch = (type: string, buttons: number) =>
+      timeline.dispatchEvent(
         new PointerEvent(type, {
           bubbles: true,
           cancelable: true,
           composed: true,
-          pointerId: 7,
-          pointerType: "touch",
+          pointerId: 9,
+          pointerType: "mouse",
           isPrimary: true,
           button: 0,
           buttons,
-          clientX: x,
-          clientY: y,
+          clientX: rect.right - 2,
+          clientY: rect.top + rect.height / 2,
         }),
       );
-    dispatch("pointerdown", startY, 1);
-    dispatch("pointermove", endY, 1);
-    dispatch("pointerup", endY, 0);
-    // 部分平台在 touchend 后仍可能补发 click；已移动超过容差时不得当作查看。
+    dispatch("pointerdown", 1);
+    dispatch("pointerup", 0);
+    return true;
+  }, TID_V4_TIMELINE);
+}
+
+/** 真实滚轮：先派发 wheel 建立用户意图，再移动滚动位置并通知 scroll。 */
+async function dispatchTimelineWheelScroll(): Promise<boolean> {
+  return browser.execute((timelineTestId) => {
+    const timeline = document.querySelector<HTMLElement>(`[data-testid="${timelineTestId}"]`);
+    if (!timeline) {
+      return false;
+    }
+    timeline.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -600 }),
+    );
+    timeline.scrollTop = Math.max(0, timeline.scrollTop - 120);
+    timeline.dispatchEvent(new Event("scroll"));
+    return true;
+  }, TID_V4_TIMELINE);
+}
+
+/** 触摸从内容子元素起手拖动：touchmove 建立用户意图后移动滚动位置，再补发 click。 */
+async function dispatchTimelineTouchScroll(): Promise<boolean> {
+  return browser.execute((timelineTestId) => {
+    const timeline = document.querySelector<HTMLElement>(`[data-testid="${timelineTestId}"]`);
+    const target = timeline?.querySelector<HTMLElement>("[data-row-id]");
+    if (!timeline || !target) {
+      return false;
+    }
+    const rect = timeline.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const startY = rect.top + rect.height / 2;
+    const endY = startY - 80;
+    const makeTouch = (y: number) =>
+      new Touch({ identifier: 7, target, clientX: x, clientY: y });
+    const dispatchTouch = (type: string, touches: Touch[]) =>
+      target.dispatchEvent(
+        new TouchEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          touches,
+          targetTouches: touches,
+          changedTouches: touches,
+        }),
+      );
+    dispatchTouch("touchstart", [makeTouch(startY)]);
+    dispatchTouch("touchmove", [makeTouch(endY)]);
+    timeline.scrollTop = Math.max(0, timeline.scrollTop - 120);
+    timeline.dispatchEvent(new Event("scroll"));
+    dispatchTouch("touchend", []);
+    // 部分平台在 touchend 后仍可能补发 click；已移动超过容差时不得当作点击已读。
     target.click();
     return true;
   }, TID_V4_TIMELINE);
 }
 
-/** 命中滚动容器自身（原生滚动条/预留槽）的 pointer 手势，click 也不得清未读。 */
+/** 命中滚动容器自身（原生滚动条/预留槽）的 pointer 手势：拖动后按主动滚动清读。 */
 async function dispatchTimelineScrollbarGesture(): Promise<boolean> {
   return browser.execute((timelineTestId) => {
     const timeline = document.querySelector<HTMLElement>(`[data-testid="${timelineTestId}"]`);
@@ -232,7 +309,9 @@ async function dispatchTimelineScrollbarGesture(): Promise<boolean> {
         }),
       );
     dispatch("pointerdown", 1);
-    dispatch("pointermove", 1);
+    const maxScrollTop = Math.max(0, timeline.scrollHeight - timeline.clientHeight);
+    timeline.scrollTop = Math.min(maxScrollTop, timeline.scrollTop + 120);
+    timeline.dispatchEvent(new Event("scroll"));
     dispatch("pointerup", 0);
     timeline.click();
     return true;

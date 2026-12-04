@@ -311,7 +311,7 @@ export interface ConversationTimelineProps {
   /** 与旧 ChatView 对齐：composer dock 属于同一个滚动视口，sticky 到滚动容器底部。 */
   bottomDock?: ReactNode;
   /**
-   * 会话滚动容器内任意 pointerdown 的“点击会话”通知。
+   * 会话内容区确认点击或用户主动滚动时的“查看会话”通知。
    * 只允许做已读（CAS）副作用，不得导航/切 tab；由 shell 注入，timeline 不解析服务。
    */
   onMarkTaskRead?: () => void;
@@ -595,7 +595,7 @@ function ConversationTimelineImpl({
   }>({ intent: "none", observedAt: 0 });
   const touchClientYRef = useRef<number | null>(null);
   const scrollbarPointerIdRef = useRef<number | null>(null);
-  // 内容区 pointerdown 只登记候选点击；只有浏览器派发 click（且不是触摸滚动）才清未读。
+  // 内容区 pointerdown 只登记候选点击；click 与用户主动滚动分别经各自的入口清未读。
   const contentPointerRef = useRef<{
     pointerId: number;
     touch: boolean;
@@ -1042,8 +1042,8 @@ function ConversationTimelineImpl({
   const handlePointerDownCapture = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       // 内容层 min-h-full 铺满滚动容器，所以消息、消息内按钮、选文字、内容空白都命中子元素。
-      // 命中容器自身的只有原生滚动条与 scrollbar-gutter 预留槽：那是滚动手势而不是查看会话，
-      // 按验收「仅滚动不消蓝点」不得清未读。pointerdown 只登记候选，真正已读在 click/tap 确认后触发。
+      // 命中容器自身的只有原生滚动条与 scrollbar-gutter 预留槽：按下本身不是点击，这里不清；
+      // 随后产生真实滚动时由 handleScroll 按用户滚动意图清读。pointerdown 只登记候选。
       if (event.target !== event.currentTarget) {
         suppressContentClickUntilRef.current = 0;
         contentPointerRef.current = {
@@ -1097,10 +1097,26 @@ function ConversationTimelineImpl({
     }
   }, []);
 
+  useEffect(() => {
+    // 浏览器可能在容器外结束滚动条拖动，容器收不到 pointerup；补窗口级兜底，
+    // 防止 scrollbarPointerIdRef 悬空后把后续程序化 scroll 永久当成用户滚动（误清未读）。
+    const releaseScrollbarPointer = (event: PointerEvent) => {
+      if (scrollbarPointerIdRef.current === event.pointerId) {
+        scrollbarPointerIdRef.current = null;
+      }
+    };
+    window.addEventListener("pointerup", releaseScrollbarPointer, true);
+    window.addEventListener("pointercancel", releaseScrollbarPointer, true);
+    return () => {
+      window.removeEventListener("pointerup", releaseScrollbarPointer, true);
+      window.removeEventListener("pointercancel", releaseScrollbarPointer, true);
+    };
+  }, []);
+
   const handleContentClickCapture = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
-      // click 由浏览器在 tap/点击成立后派发；滚轮、拖原生滚动条和触摸滚动（含已超出容差的
-      // 平台补发 click）都不清未读。命中容器自身仍是滚动条/预留槽手势。
+      // click 由浏览器在 tap/点击成立后派发；触摸滚动超出容差后平台补发的 click 不算点击，
+      // 但滚动本身已由 handleScroll 按用户主动滚动清读。命中容器自身仍是滚动条/预留槽手势。
       if (event.target === event.currentTarget) return;
       if (Date.now() < suppressContentClickUntilRef.current) {
         suppressContentClickUntilRef.current = 0;
@@ -1489,6 +1505,18 @@ function ConversationTimelineImpl({
       programmaticScrollFrameRef.current !== null &&
       Math.abs(element.scrollTop - lastObservedScrollTopRef.current) < 1;
     const userScrollIntent = getActiveUserScrollIntent();
+    // 用户主动滚动（wheel/touch/键盘/原生滚动条）与点击等价，表示正在查看当前会话；
+    // 统一交给宿主走共享 CAS 已读合同。程序化贴底、滚动记忆恢复、历史前插和测高补偿
+    // 不登记用户意图，不能借此清掉「完成即未读」的 marker。
+    // "unknown" 也出现在「按住但尚未证明滚动」时（触摸按住、按下滚动条预留槽）：
+    // 只有正按住原生滚动条拖动才承认；否则随后的程序化 scroll 会误清未读。
+    const readFromUserScroll =
+      userScrollIntent === "awayFromBottom" ||
+      userScrollIntent === "towardBottom" ||
+      (userScrollIntent === "unknown" && scrollbarPointerIdRef.current !== null);
+    if (readFromUserScroll) {
+      onMarkTaskRead?.();
+    }
     // 用户输入优先；其余 scroll 若落在内容/测高 guard 内视为布局补偿，guard 外的
     // 未分类事件继续按真实用户滚动处理，兼容原生滚动条和辅助技术。
     const scrollSource =
@@ -1556,6 +1584,7 @@ function ConversationTimelineImpl({
   }, [
     commitFollowing,
     getActiveUserScrollIntent,
+    onMarkTaskRead,
     saveCurrentScrollMemory,
     syncTurnNavigatorViewport,
     virtualizer,

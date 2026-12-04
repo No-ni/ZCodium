@@ -94,7 +94,10 @@ export function subscribeTaskContentReadIntent(
   };
 }
 
-/** 会话内容区在浏览器确认 click/tap 后调用；滚动或 pointerdown 不得调用。 */
+/**
+ * 会话内容区确认 click/tap 或用户主动滚动后调用；pointerdown 本身不得调用。
+ * 滚动入口只认方向明确的用户滚动或正按住原生滚动条的拖动，程序化滚动不调用。
+ */
 export function notifyTaskContentReadIntent(targetTask: TaskReadTarget): void {
   for (const listener of contentReadIntentListeners) {
     listener(targetTask);
@@ -102,7 +105,7 @@ export function notifyTaskContentReadIntent(targetTask: TaskReadTarget): void {
 }
 
 // unreadAt 是严格递增的 CAS marker：同一 task 的同一 marker 只应提交一次清除。
-// 通知点击、任务行选中、会话内容点击可能在同一 marker 上连续触发，这里统一折叠重复命令；
+// 通知点击、任务行选中、会话内容点击或连续滚动事件可能在同一 marker 上连续触发，这里统一折叠重复命令；
 // 失败时删除记录，让下一次点击可以重试。容量上限避免长会话内记录无限增长。
 const SUBMITTED_CLEAR_MARKER_LIMIT = 256;
 const submittedClearMarkerByEntityKey = new Map<string, number>();

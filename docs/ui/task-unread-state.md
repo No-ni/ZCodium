@@ -42,7 +42,7 @@ SBV07：桌面验证菜单、更新时间顺序、分页、重载偏好、已读
 
 - 入口：Host 明确携带 `background_terminal` 的实时完成信号；普通 status、历史读取和 replay 不制造未读。仅 `completedSuccess`（且 Goal 已验证/无 Goal）与 `error` 产生该信号；`completedInterrupted` 表示用户主动停止、发新消息打断或新建对话时中断旧执行，不产生未读提醒。
 - **完成即未读，不论用户是否看着**：终态完成信号到达即经原 mutation 路由写 tasks-index `unreadAt`，持久成功后刷新树，不先制造 UI 独有的未读。唯一目录 writer 不再按查看状态决定「先不标」。
-- 因此任务在眼前跑完也会立刻在正打开的任务上亮蓝点，点一下才消。这是有意决策：蓝点含义是「**有结果且你还没点击**」，不是「后台有未看结果」。窗口被动回到前台（alt-tab、点任务栏恢复）但没点击该会话时保持未读。
+- 因此任务在眼前跑完也会立刻在正打开的任务上亮蓝点，点一下或在内容区主动滚动才消。这是有意决策：蓝点含义是「**有结果且你还没查看**」，不是「后台有未看结果」。窗口被动回到前台（alt-tab、点任务栏恢复）但没点击或主动滚动该会话时保持未读。
 - **已取消的中间机制**：原「前台完成先不标、只记一条前台完成 → 窗口失焦/最小化/页面隐藏时补写未读 → 回到窗口且该任务仍在面前时按补写 marker 自动清除」整套机制（`useProjectUnreadSignals` 的前台补记/离开补记/聚焦自动清除）已移除。它依赖导航游标、活动 tab、activeTaskId 三条腿同时成立，任一不满足蓝点就永久保留，是「读过了又蓝」的根因。查看状态不再参与未读**写入**判定。
 - v4 sessions-index 重构后，后台运行态不再由旧 renderer monitor 持有；host
   `taskIndexSyncer` 只负责把 phase 终态收敛成 `task_status_changed`，不判断某个 renderer
@@ -52,26 +52,33 @@ SBV07：桌面验证菜单、更新时间顺序、分页、重载偏好、已读
 - `task_status_changed` 本身仍不触发 membership 重拉；只有随后 `setTaskUnread` 发出的
   `task_meta_changed` 才驱动 task-index membership join 重新拉取 `unreadAt`。
 
-### 查看任务后清已读（点击即已读）
+### 查看任务后清已读（点击或主动滚动即已读）
 
-**点击会话任意位置即已读**，所有入口等价，都走同一份 CAS 已读合同：
+**点击会话任意位置或主动滚动会话内容即已读**，所有入口等价，都走同一份 CAS 已读合同：
 
 | 入口 | 说明 |
 | --- | --- |
 | 点任务行打开任务 | 含**重复点当前已打开的任务行** |
-| 点击会话内容区域 | 浏览器确认 click/tap 且命中消息区任意子元素：点消息、点消息内按钮、选文字、点内容空白都算（触屏按下后滚动超过容差不算）。内容层 `min-h-full` 铺满滚动容器；命中滚动容器**自身**的只有原生滚动条与 `scrollbar-gutter` 预留槽，属滚动手势，不清未读 |
+| 点击会话内容区域 | 浏览器确认 click/tap 且命中消息区任意子元素：点消息、点消息内按钮、选文字、点内容空白都算（触屏按下后滚动超过容差不算）。内容层 `min-h-full` 铺满滚动容器；命中滚动容器**自身**的只有原生滚动条与 `scrollbar-gutter` 预留槽，按下本身不算点击，随后的拖动/跳转按主动滚动入口处理 |
+| 主动滚动会话内容区域 | 滚轮、触摸拖动、键盘滚动键（PageUp/PageDown/Home/End/空格等）给出方向明确的用户意图，或按住拖动原生滚动条期间收到 scroll，即触发；与点击共用同一 pane 地址、入口 marker、overlay、CAS 与回滚。自动贴底、滚动记忆恢复、历史前插和测高补偿等程序化滚动不登记用户意图，不算；只按住触摸或按下滚动条预留槽、尚未拖动时也不算 |
 | 点系统通知打开任务 | 走正常已读流程，不再只激活任务。通知只带 `taskId`，坐标与 marker 先按 task query cache 权威行反查（`readTaskQueryCacheTargetByTaskId`），再回落 optimistic 池与 legacy `taskListCache` |
 | 在手机上打开任务 | 桌面同步已读 |
 
-不触发已读（保持未读）：切到别的任务/页面；窗口被动回到前台但没点击该会话；仅悬停、仅滚动（含滚轮、拖原生滚动条、点预留槽）。
+不触发已读（保持未读）：切到别的任务/页面；窗口被动回到前台但没点击或主动滚动该会话；仅悬停；点滚动条预留槽但不滚动；流式自动贴底、切换会话后的滚动记忆恢复、历史前插与测高补偿等程序化滚动。
+
+- 原生滚动条入口依赖平台把 `pointerdown` 派发给滚动容器（经典滚动条会）。若平台把滚动条交互交给合成器
+  （overlay 滚动条）而不向页面派发指针事件，拖动滚动条无法被识别为用户滚动；这类平台以滚轮、触摸和键盘滚动为准。
 
 - 桌面已读合同的唯一实现：`packages/ui/src/hooks/taskReadClear.ts` 的 `markTaskReadWithCompareAndClear`。
   任务行选中（`useWorkspaceTaskNavigation`）、通知点击（`useRootPlatformEffects`）、项目侧栏在途完成写回后的补清
-  与会话内容区点击共用它，各入口只负责解析目标坐标和提交路由（`services` 或既有 mutation `commit`），不各写一份
+  与会话内容区点击/主动滚动共用它，各入口只负责解析目标坐标和提交路由（`services` 或既有 mutation `commit`），不各写一份
   overlay/CAS/回滚。
-- 会话内容区只认**浏览器确认的 click/tap**：`ConversationTimeline` 的 pointerdown 只登记候选并维持滚动意图，
-  `onClickCapture` 命中内容子元素才发出已读意图。触摸按下后移动超过容差（或 `touchmove` 已判定滚动）会抑制平台补发的 click；
-  命中滚动容器自身的原生滚动条/`scrollbar-gutter` 预留槽仍属滚动手势，不清未读。仅滚轮、拖滚动条、滚动内容都不清。
+- 会话内容区有两个已读入口：浏览器确认的 **click/tap** 与**用户主动滚动**。`ConversationTimeline` 的 pointerdown
+  只登记候选并维持滚动意图，`onClickCapture` 命中内容子元素才发出点击已读；`handleScroll` 在用户意图窗口内
+  收到 scroll 时调用同一个 `onMarkTaskRead`。触发口径只接受 wheel/touch/keyboard 给出的方向性意图
+  （`awayFromBottom`/`towardBottom`），或 `unknown` 且指针仍按在原生滚动条上的拖动；触摸按住、按下预留槽
+  这类「交互进行中但还没证明滚动」的状态不算。触摸按下后移动超过容差（或 `touchmove` 已判定滚动）会抑制
+  平台补发的 click，但随后的用户滚动本身仍按主动滚动清读。程序化贴底、恢复、前插与测高补偿不设置用户意图，不清未读。
 - 已读目标由 **pane 自己的会话绑定与 workspace scope** 生成（`SessionPane` 内的 `handleConversationMarkRead`）：
   `taskId = 已绑定 sessionId`，坐标带 pane 的 `workspacePath/workspaceIdentity`。不再由 shell 按 `activeTaskId`
   生成零参数回调，也不再经 `WorkbenchPane → SessionPane → ConversationTimeline` 逐层透传；因此分屏中其他已绑定
@@ -80,17 +87,18 @@ SBV07：桌面验证菜单、更新时间顺序、分页、重载偏好、已读
 - 远程路由：手机远控 compact pane 使用 Root 注册的 base services（即目标 Host bridge）；桌面远端的 pane 按自身
   `remoteSessionId` 精确解析服务实例，断连时 fail-closed，回滚 overlay 并告警，绝不回退本地 base 或其他远端 attachment。
 - marker 取值口径：任务行选中仍**优先用被点击行快照**（Controller 直供行不写 query cache），缺行快照才回退 query row；
-  通知点击从 query row 与任务行快照取已知 marker；会话内容区点击用 pane 订阅的 Host task meta（`useIndexedTaskMeta`）
+  通知点击从 query row 与任务行快照取已知 marker；会话内容区点击/主动滚动用 pane 订阅的 Host task meta（`useIndexedTaskMeta`）
   与 query row 中**较大的已知 marker**。marker 由 repository 严格递增，较大值即更新的一次未读，避免用过期值发出无意义 no-op。
 - 成功后按 tasks-index membership 对账并移除 overlay；失败时移除 overlay、重新拉取 membership，允许蓝点回来。
-- 同一 task 的同一 marker 只提交一次清除：合同内按 entity key 折叠重复触发（通知/行/内容区可能连续命中同一 marker），
-  失败时删除记录允许下一次点击重试。
+- 同一 task 的同一 marker 只提交一次清除：合同内按 entity key 折叠重复触发（通知/行/内容区点击或连续滚动事件可能命中同一 marker），
+  失败时删除记录允许下一次点击或滚动重试。
 - **重复点当前任务行同样触发已读**：不再要求「行内已有未读 marker 且发生了选中切换」才进入已读流程；无未读时是 no-op，不产生多余写入。
-- **内容区点击 × 在途完成写回**：内容点击通过 `notifyTaskContentReadIntent` 接入 `useProjectUnreadSignals` 的在途
-  `clicked` 协同，与导航提交享有同一事实语义。完成写队列在回包后调用同一个 `markTaskReadWithCompareAndClear`，
-  用本次写入返回的精确 marker 作为 `expectedUnreadAt`（提交复用项目侧栏既有 mutation 路由），不读取点击后的任意最新
-  Host marker，因此不会清掉用户离开后另一轮完成写入的 marker。若点击不在任何在途写窗口内，则只使用 pane 入口快照
-  （`useIndexedTaskMeta`）与 query row 的已知 marker；两者都尚未刷新到该 marker 时可能 no-op，蓝点留到快照更新后的下一次点击。
+- **内容区点击/主动滚动 × 在途完成写回**：点击与主动滚动都经同一个 `handleConversationMarkRead` 调用
+  `notifyTaskContentReadIntent` 接入 `useProjectUnreadSignals` 的在途 `clicked` 协同，与导航提交享有同一事实语义。
+  完成写队列在回包后调用同一个 `markTaskReadWithCompareAndClear`，用本次写入返回的精确 marker 作为
+  `expectedUnreadAt`（提交复用项目侧栏既有 mutation 路由），不读取入口触发后的任意最新 Host marker，因此不会清掉
+  用户离开后另一轮完成写入的 marker。若入口不在任何在途写窗口内，则只使用 pane 入口快照
+  （`useIndexedTaskMeta`）与 query row 的已知 marker；两者都尚未刷新到该 marker 时可能 no-op，蓝点留到快照更新后的下一次点击或滚动。
 - **通知点击**不再裸 `setActiveTaskId`，复用同一 CAS 合同，蓝点不会卡在正打开的任务上。取数不能只读 legacy
   `taskListCache`：v4 正常桌面路径恒为 `null`（唯一写入方是 bot 频道，且被 `!== null` 门禁挡住），只读它会让后台任务
   的通知点击连激活都做不到、已读分支不可达。进入已读分支的条件是「任一权威快照解析到 marker」，不是「legacy 行快照自带数字 `unreadAt`」。

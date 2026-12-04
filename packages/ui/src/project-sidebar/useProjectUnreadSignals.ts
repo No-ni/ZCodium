@@ -41,7 +41,7 @@ export function useProjectUnreadSignals(
   };
   useEffect(() => {
     let disposed = false;
-    // 只记录在途写入期间是否发生了对该任务的完整地址导航提交（点击打开/重复点当前行）。
+    // 只记录在途写入期间是否发生了对该任务的查看入口（行导航提交或内容区点击/主动滚动）。
     // 不是第二份导航状态，也不参与「是否写未读」的判定。
     const pending = new Set<{ target: WindowHostTaskUnreadSignal["address"]; clicked: boolean }>();
     const ports = {
@@ -51,14 +51,14 @@ export function useProjectUnreadSignals(
     // 修复原因：原「前台完成先不标 → 离开窗口补写 → 回到窗口且仍在面前时自动清除」整套机制
     // 依赖导航游标、活动 tab、activeTaskId 三条腿同时成立，任一不满足蓝点就永久保留，
     // 表现为「读过了又蓝」「蓝点卡在正打开的任务上」。现改为完成即未读：终态完成信号到达即写，
-    // 不论用户是否看着；已读只由点击入口（任务行/会话内容区/通知/手机打开）按 CAS 合同触发。
+    // 不论用户是否看着；已读只由显式查看入口（任务行/会话内容区点击或主动滚动/通知/手机打开）按 CAS 合同触发。
     // spec: docs/ui/task-unread-state.md「被动标记未读（完成即未读）」「查看任务后清已读」。
     const markPendingRead = (target: WindowHostTaskUnreadSignal["address"]) => {
       for (const operation of pending) {
         if (taskKey(operation.target) === taskKey(target)) operation.clicked = true;
       }
     };
-    // 导航与内容区点击都只登记意图，清读时复用完成写入回包的精确 marker。
+    // 导航提交与内容区点击/主动滚动都只登记意图，清读时复用完成写入回包的精确 marker。
     const navigation = onTaskNavigationCommitted(markPendingRead);
     const contentIntent = subscribeTaskContentReadIntent(markPendingRead);
     const receive = (signal: WindowHostTaskUnreadSignal) => {

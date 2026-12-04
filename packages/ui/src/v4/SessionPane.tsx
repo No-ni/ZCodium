@@ -779,7 +779,7 @@ export function SessionPane({
       workspacePath,
       ...(workspaceIdentity?.trim() ? { workspaceIdentity } : {}),
     };
-    // 先告知在途完成写队列：本次是内容区确认点击，写入回包后只清该次写入的精确 marker。
+    // 先告知在途完成写队列：本次是内容区确认点击或用户主动滚动，写入回包后只清该次写入的精确 marker。
     notifyTaskContentReadIntent(targetTask);
     // 入口快照优先用本 pane 订阅到的 Host meta；query row 可能先收到 reconcile 的新 marker。
     // unreadAt 严格递增，取两者较大值，避免用过期 marker 发出无意义 no-op。
@@ -803,7 +803,7 @@ export function SessionPane({
       targetTask,
       expectedUnreadAt,
       services,
-      logLabel: "[App] 点击会话内容时",
+      logLabel: "[App] 查看会话内容（点击或主动滚动）时",
     });
   }, [
     baseWorkspaceServices,

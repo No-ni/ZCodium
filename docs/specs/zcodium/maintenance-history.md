@@ -570,3 +570,9 @@
 - 有效配置抽检：`gpt-6.2-sol` 为 272000 上下文、支持图片、不声明 PDF/结构化输出、档位 `low..max`；`gpt-5.3-codex` 为 272000、图片/PDF/结构化输出、档位 `low..xhigh`；`gpt-5.4-pro` 为 272000、档位 `medium..xhigh`；`gpt-4o-mini` 为 272000、支持图片、档位 `low..max`。
 - 验证：`scripts/zcodium/provider-settings.test.mts` 6/6；桌面 Provider 配置与重启 8/8；CLI `process-provider-registry-runtime.test.ts` 12/12。`auth-login.test.ts` 22 项通过、14 项失败，失败均为 ZCodium 已禁用的产品账号登录，与本改动无关。根类型检查链路 exit 0；根 Lint 527 warnings、0 errors；变更架构检查 violations 0 / new 0。
 - 未验证：真实 Electron 设置页获取模型与渠道保存、实际 v1 文件升级、旧 Host provisioning、真实 Provider 请求和手机侧。未提交、推送、触发工作流、打包或安装。
+
+## 2026-12-04 未读：主动滚动即已读
+
+- 基于本地 `main` 的 `cc1c7c6d0`。会话内容区的用户主动滚动（wheel、touch、键盘滚动键、原生滚动条拖动）现在与点击共用 `handleConversationMarkRead` 和 CAS 已读合同；`ConversationTimeline.handleScroll` 只接受方向明确的用户意图（`awayFromBottom`/`towardBottom`），`unknown` 仅在指针仍按住滚动容器（原生滚动条拖动）时采纳；流式自动贴底、滚动记忆恢复、历史前插和测高补偿等程序化 scroll 不触发。因此触摸按住、按下滚动条预留槽但未拖动这类「交互进行中」状态不会再被随后的程序化 scroll 借道清读。被动切回、仅悬停仍保持未读；纯 overlay 滚动条不向页面派发指针事件，只能以滚轮/触摸/键盘为准。
+- 同步更新定制总表、任务未读 spec、ZC4-UNREAD-01 验收、刷新语义、skill I7、E2E 覆盖矩阵与 2026-12-02 计划注记。TSL46 pending 候选改为验证点击、滚轮、触摸、拖原生滚动条分别清读，并增加无用户意图 scroll、按住预留槽后程序化 scroll 不得清读的断言；用例仍未在 Electron 运行。
+- 验证：`tsc -b` 全链与 UI/桌面 E2E 类型检查 exit 0；根 `lint` 527 warnings / 0 errors；`architecture:check --changed` violations 0 / new 0；`docs:stale-phrases:check` 通过；`git diff --check` 无空白错误。未提交、推送、打包或安装，未运行真实 Electron/手机 E2E。
