@@ -274,6 +274,20 @@ const E2E_LOCAL_ENV_FILES = [
 ];
 // Bug 根因：Electron 二进制预检曾早于本地 E2E env 加载，缺包修复因此绕过镜像、
 // 代理、证书和缓存配置。所有读取 process.env 的 runner 初始化都必须位于该调用之后。
+// 修复原因（I65/I14/I15 rev-45 误判）：从已安装 ZCode 客户端派生的 shell 带有应用自身的
+// ZCODE_BUILTIN_PROVIDER_CONFIG_FILE / ZCODE_PERSONAL_PROVIDER_CONFIG_FILE，指向真实用户
+// .zcodium 运行时缓存（可能是旧 revision、缺 protocolRules）。loadE2ELocalEnv 只在 env 为空
+// 时写入，旧值会压过 .env.e2e.local，再被 INITIAL_/runnerEnv 当成有意 override 转发，让 Host
+// 服务旧内置配置、绕过仓库只读基线（违反 E2E 隔离，且把真实用户目录当测试目标）。在加载本地
+// E2E env 前清除这两个继承变量：显式 override 只认 .env.e2e.local 与 off-peak mock，ambient
+// app 污染一律回落到仓库基线 config/provider/zcode-builtin.json。
+// 用函数包裹 delete：避免 TS 控制流把模块作用域里 process.env 的这两个键收窄为 never，
+// 导致下方 INITIAL_ 读取 ?.trim() 报 TS2339。
+function scrubAmbientProviderConfigEnv() {
+  delete process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE;
+  delete process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE;
+}
+scrubAmbientProviderConfigEnv();
 loadE2ELocalEnv();
 let preinstalledToolsFixture: Awaited<ReturnType<typeof startPreinstalledToolsFixture>> | undefined;
 const BUILD_DESKTOP_AGENT_SCRIPT = resolve(REPO_ROOT, "scripts/build-desktop-agent-cli.mjs");
@@ -697,6 +711,12 @@ process.env.USERPROFILE = E2E_HOME_DIR;
 process.env.ZCODE_E2E_HOME_DIR = E2E_HOME_DIR;
 process.env.ZCODE_E2E_RUN_ID = E2E_RUN_ID;
 process.env.ZCODE_DATA_BASE_DIR = E2E_HOME_DIR;
+// 修复原因：staged Electron app 不携带仓库级 config/provider，Host 必须靠显式 env 注入只读基线。
+// Electron main 的 resolveZCodeBuiltinProviderConfigFilePath 读 process.env，仅设 runnerEnv 不够；
+// 上面清除 ambient 污染后，这里必须把 process.env 显式落回仓库基线（或 .env.e2e.local 显式 override），
+// 否则 main 回落到按 app.getAppPath() 推导的 staged 路径（不存在）→「Bundled 与 Active 均不可用」。
+process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE =
+  INITIAL_ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? E2E_DEFAULT_ZCODE_BUILTIN_PROVIDER_CONFIG_FILE;
 process.env.ZCODE_DESKTOP_APPLICATION_NAME = "ZCode E2E";
 process.env.ZCODE_DESKTOP_HOME_DIR = E2E_HOME_DIR;
 process.env.ZCODE_DESKTOP_USE_ELECTRON_DEFAULT_USER_DATA = "1";
@@ -2915,11 +2935,11 @@ async function startOffPeakE2EMock(specs: string[] = []): Promise<void> {
     delete process.env.ZCODE_OFFPEAK_MOCK_AVAILABILITY_BLOCK_MS;
     delete process.env.ZCODE_OFFPEAK_MOCK_PORT;
     delete process.env.ZCODE_OFFPEAK_MOCK_SCENARIO;
-    if (INITIAL_ZCODE_BUILTIN_PROVIDER_CONFIG_FILE) {
-      process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE = INITIAL_ZCODE_BUILTIN_PROVIDER_CONFIG_FILE;
-    } else {
-      delete process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE;
-    }
+    // 修复原因：非 off-peak spec 同样要把 process.env 落回仓库只读基线（Electron main 读
+    // process.env 而非 runnerEnv）。不能 delete——staged app 不携带仓库 config/provider，
+    // delete 会让 main 按 app.getAppPath() 推导出不存在路径 →「Bundled 与 Active 均不可用」。
+    process.env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE =
+      INITIAL_ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ?? E2E_DEFAULT_ZCODE_BUILTIN_PROVIDER_CONFIG_FILE;
   }
 }
 

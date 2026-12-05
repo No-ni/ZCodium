@@ -121,6 +121,10 @@ const WORKSPACE_DEPENDENCY_FIELDS = [
 export const E2E_DESKTOP_BUILD_INHERITED_ENV_NAMES = [
   "ZCODE_BASE_URL",
   "ZCODE_RUNTIME_ENV",
+  // 修复原因：已安装客户端派生 shell 的内置/个人 provider 配置路径指向真实用户 .zcodium
+  // 旧缓存，不能进入 E2E 构建环境（与 wdio.conf.ts 的 ambient scrub 同一口径）。
+  "ZCODE_BUILTIN_PROVIDER_CONFIG_FILE",
+  "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE",
   "ZCODE_APP_VERSION",
   "ZCODE_BUILD_COMMIT_ID",
   "ZCODE_PROCESS_LABEL",

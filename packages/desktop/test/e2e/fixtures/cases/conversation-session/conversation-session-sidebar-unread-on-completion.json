@@ -33,16 +33,24 @@
       "syntheticReason": "只需要一轮确定性的终态完成来触发 tasks-index unread_at；回复内容本身不是断言目标。"
     },
     {
-      "id": "sidebar-unread-on-completion-content-round",
-      "description": "点会话内容区前制造一轮新的终态未读。",
+      "id": "sidebar-unread-on-completion-wheel-round",
+      "description": "滚轮清除前制造一轮新的终态未读。",
       "kind": "main",
       "source": "synthetic",
       "timingPolicy": "fast-text",
       "syntheticReason": "只需要一轮确定性的终态完成来触发新的 CAS marker；回复内容本身不是断言目标。"
     },
     {
-      "id": "sidebar-unread-on-completion-row-round",
-      "description": "点任务行前制造一轮新的终态未读。",
+      "id": "sidebar-unread-on-completion-touch-round",
+      "description": "触摸滚动清除前制造一轮新的终态未读。",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "只需要一轮确定性的终态完成来触发新的 CAS marker；回复内容本身不是断言目标。"
+    },
+    {
+      "id": "sidebar-unread-on-completion-scrollbar-round",
+      "description": "拖原生滚动条清除前制造一轮新的终态未读。",
       "kind": "main",
       "source": "synthetic",
       "timingPolicy": "fast-text",

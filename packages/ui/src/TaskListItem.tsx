@@ -199,6 +199,11 @@ export const MemoTaskItem = memo(function TaskListItem({
       window.matchMedia("(hover: none)").matches,
   );
   const itemRef = useRef<HTMLLIElement | null>(null);
+  // 修复原因（TSL44/ZC4-ROW-01）：右键菜单关闭（含 Esc）时 Radix 把焦点交回打开前的行，
+  // 规格要求不拦截这次回焦（task-row-hover-details.md §行内操作条的显示判定）。Esc 属键盘
+  // 输入，Chromium 会把这次程序化回焦判为 :focus-visible，旧守卫据此点亮操作条，鼠标移开
+  // 后残留。这里记录「焦点曾离开行进入菜单」，回灌时忽略，真实 Tab 导航仍按 :focus-visible 显示。
+  const menuFocusRestoreRef = useRef(false);
   const workspaceActionsDisabled = useOptionalTabStore(
     (state) =>
       actionsDisabled || isWorkspaceReadOnly(state, task.workspacePath, task.workspaceIdentity),
@@ -616,6 +621,19 @@ export const MemoTaskItem = memo(function TaskListItem({
               // 修复原因：右键会让可聚焦的任务行获得焦点，菜单关闭时焦点回灌到行，
               // 「有焦点就显示操作条」会让按钮在鼠标早已离开时重新点亮并常驻。
               // 与身份悬停卡同一口径：只认真实键盘焦点（:focus-visible）。
+              // TSL44 补充：Esc 关菜单后的程序化回焦也被 Chromium 判为 :focus-visible，
+              // 单靠该启发式无法区分。规格不拦截回焦，改为忽略「来自菜单的回灌」：焦点曾
+              // 进入菜单（ref）且本次 relatedTarget 仍在菜单内或缺失（菜单已卸载）即回灌，
+              // 不点亮；真实 Tab 导航来自菜单外元素，仍按 :focus-visible 显示。
+              const related = event.relatedTarget;
+              const fromMenu =
+                related instanceof Element && related.closest('[role="menu"]') !== null;
+              if (menuFocusRestoreRef.current) {
+                menuFocusRestoreRef.current = false;
+                if (fromMenu || !(related instanceof Element)) {
+                  return;
+                }
+              }
               if (event.target.matches(":focus-visible")) {
                 setFocusActionsVisible(true);
               }
@@ -625,6 +643,11 @@ export const MemoTaskItem = memo(function TaskListItem({
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
           setFocusActionsVisible(false);
+          // 焦点离开行进入右键菜单时标记，供菜单关闭回焦时区分回灌与真实键盘导航。
+          const related = event.relatedTarget;
+          if (related instanceof Element && related.closest('[role="menu"]') !== null) {
+            menuFocusRestoreRef.current = true;
+          }
         }
       }}
       tabIndex={0}

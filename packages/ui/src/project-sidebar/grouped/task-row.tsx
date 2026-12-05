@@ -1,6 +1,6 @@
 import { TID_TASK_ITEM, TID_TASK_ROW_WORKTREE_ICON, testId } from "@zcode/shared/test-ids";
 import type { ProjectTask as ZCodeTaskMeta } from "@/project-sidebar/contract.js";
-import { memo, useContext, useState } from "react";
+import { memo, useContext, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import type { UniqueIdentifier } from "@dnd-kit/core";
@@ -237,6 +237,9 @@ function GroupedTaskRowComponent({
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [taskRowHovered, setTaskRowHovered] = useState(false);
   const [taskRowFocusWithin, setTaskRowFocusWithin] = useState(false);
+  // 修复原因（TSL44/ZC4-ROW-01）：与 TaskListItem 同一口径，记录焦点曾进入右键菜单，
+  // 菜单关闭（含 Esc）回焦时忽略回灌、不点亮操作条；真实 Tab 导航仍显示。不拦截回焦。
+  const menuFocusRestoreRef = useRef(false);
   const [isHoverNone] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -380,7 +383,17 @@ function GroupedTaskRowComponent({
       onMouseLeave={() => setTaskRowHovered(false)}
       onFocusCapture={(event) => {
         // 修复原因：与 TaskListItem 同一口径，只认真实键盘焦点。右键聚焦 + 菜单关闭回焦
-        // 会让操作条在鼠标早已离开行时重新点亮并常驻。
+        // 会让操作条在鼠标早已离开行时重新点亮并常驻。TSL44：Esc 回焦也被判 :focus-visible，
+        // 规格不拦截回焦，改为忽略来自菜单的回灌（ref + relatedTarget），真实 Tab 仍显示。
+        const related = event.relatedTarget;
+        const fromMenu =
+          related instanceof Element && related.closest('[role="menu"]') !== null;
+        if (menuFocusRestoreRef.current) {
+          menuFocusRestoreRef.current = false;
+          if (fromMenu || !(related instanceof Element)) {
+            return;
+          }
+        }
         if (event.target.matches(":focus-visible")) {
           setTaskRowFocusWithin(true);
         }
@@ -388,6 +401,11 @@ function GroupedTaskRowComponent({
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
           setTaskRowFocusWithin(false);
+          // 焦点离开行进入右键菜单时标记，供菜单关闭回焦时区分回灌与真实键盘导航。
+          const related = event.relatedTarget;
+          if (related instanceof Element && related.closest('[role="menu"]') !== null) {
+            menuFocusRestoreRef.current = true;
+          }
         }
       }}
       data-grouped-task-key={groupedTaskDomKey}

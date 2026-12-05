@@ -14,6 +14,7 @@ import {
 import type { ProjectTask, ProjectTree } from "@zcode/services";
 import { clearAppData } from "#e2e/helpers/desktop-app";
 import { releaseControlledReplay } from "#e2e/helpers/controlled-replay";
+import { e2eMobileBrowserLaunchOptions } from "#e2e/helpers/e2e-mobile-browser-executable";
 import { openMobilePairingPage, redactMobileDiagnosticText } from "#e2e/helpers/mobile-pairing";
 import {
   callHandoffHost,
@@ -219,12 +220,14 @@ export function createMobileUnreadScenario() {
     await selectUpstreamThoughtLevelValue("high");
     await installHandoffRpcProbe();
     webBrowser = await chromium.launch({
-      ...(process.env.ZCODE_E2E_MOBILE_BROWSER_EXECUTABLE || process.env.R3_MOBILE_CHROME
-        ? {
-            executablePath:
-              process.env.ZCODE_E2E_MOBILE_BROWSER_EXECUTABLE || process.env.R3_MOBILE_CHROME,
-          }
-        : { channel: "chrome" }),
+      // 复用登记出口 e2eMobileBrowserLaunchOptions：还原 Windows Chrome 子进程 USERPROFILE，
+      // 避免 wdio 隔离 HOME 触发「DevTools remote debugging requires a non-default data directory」
+      // （APD11 本地复现，VP13 验证）。实际 profile 仍是 playwright 临时目录（TEMP 已重定向工作树）。
+      ...e2eMobileBrowserLaunchOptions(),
+      // R3_MOBILE_CHROME 是旧登记回退内核；未显式配置 ZCODE_E2E_MOBILE_BROWSER_EXECUTABLE 时沿用。
+      ...(!process.env.ZCODE_E2E_MOBILE_BROWSER_EXECUTABLE?.trim() && process.env.R3_MOBILE_CHROME
+        ? { executablePath: process.env.R3_MOBILE_CHROME }
+        : {}),
       headless: true,
     });
     for (const width of [1440, 390]) {
@@ -500,12 +503,14 @@ export function createMobileUnreadScenario() {
       remoteSessionId: task.remoteSessionId,
     };
     webBrowser = await chromium.launch({
-      ...(process.env.ZCODE_E2E_MOBILE_BROWSER_EXECUTABLE || process.env.R3_MOBILE_CHROME
-        ? {
-            executablePath:
-              process.env.ZCODE_E2E_MOBILE_BROWSER_EXECUTABLE || process.env.R3_MOBILE_CHROME,
-          }
-        : { channel: "chrome" }),
+      // 复用登记出口 e2eMobileBrowserLaunchOptions：还原 Windows Chrome 子进程 USERPROFILE，
+      // 避免 wdio 隔离 HOME 触发「DevTools remote debugging requires a non-default data directory」
+      // （APD11 本地复现，VP13 验证）。实际 profile 仍是 playwright 临时目录（TEMP 已重定向工作树）。
+      ...e2eMobileBrowserLaunchOptions(),
+      // R3_MOBILE_CHROME 是旧登记回退内核；未显式配置 ZCODE_E2E_MOBILE_BROWSER_EXECUTABLE 时沿用。
+      ...(!process.env.ZCODE_E2E_MOBILE_BROWSER_EXECUTABLE?.trim() && process.env.R3_MOBILE_CHROME
+        ? { executablePath: process.env.R3_MOBILE_CHROME }
+        : {}),
       headless: true,
     });
     pairingUrl = await obtainUnreadPairingUrl();

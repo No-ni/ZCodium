@@ -78,8 +78,8 @@
       }
     },
     {
-      "id": "sidebar-unread-on-completion-content-round",
-      "description": "点会话内容区前制造一轮新的终态未读。",
+      "id": "sidebar-unread-on-completion-wheel-round",
+      "description": "滚轮清除前制造一轮新的终态未读。",
       "metadata": {
         "kind": "main",
         "timingPolicy": "fast-text",
@@ -90,22 +90,22 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "lastUserMessageIncludes": ["E2E_TSL46_ROUND_CONTENT"],
+        "lastUserMessageIncludes": ["E2E_TSL46_ROUND_WHEEL"],
         "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
       },
       "response": {
         "statusCode": 200,
         "text": {
-          "id": "sidebar-unread-on-completion-content-round",
+          "id": "sidebar-unread-on-completion-wheel-round",
           "inputTokens": 96,
           "outputTokens": 8,
-          "text": "TSL46_ROUND_CONTENT_OK"
+          "text": "TSL46_ROUND_WHEEL_OK"
         }
       }
     },
     {
-      "id": "sidebar-unread-on-completion-row-round",
-      "description": "点任务行前制造一轮新的终态未读。",
+      "id": "sidebar-unread-on-completion-touch-round",
+      "description": "触摸滚动清除前制造一轮新的终态未读。",
       "metadata": {
         "kind": "main",
         "timingPolicy": "fast-text",
@@ -116,16 +116,42 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "lastUserMessageIncludes": ["E2E_TSL46_ROUND_ROW"],
+        "lastUserMessageIncludes": ["E2E_TSL46_ROUND_TOUCH"],
         "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
       },
       "response": {
         "statusCode": 200,
         "text": {
-          "id": "sidebar-unread-on-completion-row-round",
+          "id": "sidebar-unread-on-completion-touch-round",
           "inputTokens": 96,
           "outputTokens": 8,
-          "text": "TSL46_ROUND_ROW_OK"
+          "text": "TSL46_ROUND_TOUCH_OK"
+        }
+      }
+    },
+    {
+      "id": "sidebar-unread-on-completion-scrollbar-round",
+      "description": "拖原生滚动条清除前制造一轮新的终态未读。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "只需要一轮确定性的终态完成来触发新的 CAS marker；回复内容本身不是断言目标。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_TSL46_ROUND_SCROLLBAR"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "sidebar-unread-on-completion-scrollbar-round",
+          "inputTokens": 96,
+          "outputTokens": 8,
+          "text": "TSL46_ROUND_SCROLLBAR_OK"
         }
       }
     }

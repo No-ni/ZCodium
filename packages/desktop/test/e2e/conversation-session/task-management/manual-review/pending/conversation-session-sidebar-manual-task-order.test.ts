@@ -2,7 +2,7 @@ import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { TID_TASK_ITEM, testId } from "@zcode/shared/test-ids";
-import { clearAppData, clickTestIdByDom } from "#e2e/helpers/desktop-app";
+import { clearAppData, clickTestIdByWebDriver } from "#e2e/helpers/desktop-app";
 import {
   getV4PaneSnapshot,
   prepareV4ConversationE2E,
@@ -91,11 +91,14 @@ async function seedTask(marker: string, reply: string): Promise<string> {
 }
 
 async function switchSidebarView(view: "projects" | "timeline") {
-  await clickTestIdByDom("sidebar-view-menu", {
+  // 修复原因（TSL45）：Radix DropdownMenu trigger 依赖 pointerdown 手势，clickTestIdByDom
+  // 只派发 element.click()，菜单根本不会打开，timeline 项被误报缺失。改用真实 WebDriver
+  // 指针链（与 TSL44 switchSidebarView 同一写法），trigger 与菜单项都走真实点击。
+  await clickTestIdByWebDriver("sidebar-view-menu", {
     timeout: 15_000,
     timeoutMsg: "侧栏视图菜单不可点击",
   });
-  await clickTestIdByDom(`sidebar-view-${view}`, {
+  await clickTestIdByWebDriver(`sidebar-view-${view}`, {
     timeout: 15_000,
     timeoutMsg: `侧栏视图菜单没有 ${view} 入口`,
   });
