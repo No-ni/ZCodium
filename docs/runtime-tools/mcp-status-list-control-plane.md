@@ -6,35 +6,44 @@ MCP 设置页需要展示当前配置中各 server 的状态。旧方案在设�
 
 ## 目标
 
-- 设置页初次加载使用一次批量状态查询，避免按 server 数量触发自动检查。
-- 批量状态查询走独立的 `mcp-status` lane control-plane CLI 进程，与 plugin 管理命令（`plugins/*`）隔离进程；两者共用同一个内部 cwd（数据目录下的 `.zcode/plugin-workspace`，即 `getDataBaseDir()/.zcode/plugin-workspace`，默认等于 `~/.zcode/plugin-workspace`；E2E 隔离 HOME 或自定义 data dir 时不在 `~` 下），但不共用 stdio 连接。
-- 保留单 server 主动检查能力，但只在用户手动检查或启用后检查时触发。
-- 不把 MCP 状态下沉到 desktop main、relay 或 mobile remote 链路。
+- 设置页打开、自动刷新及 OAuth 回访（轮询或回到前台）只读配置与已有状态；没有现存 `mcp-status` client 时不启动 CLI，也不逐个检测 server。
+- 手动「刷新」或启用后的显式批量检查才可以启动独立的 `mcp-status` lane。它与 `plugins/*` 管理进程共用内部 cwd `getDataBaseDir()/.zcodium/plugin-workspace`（默认 `~/.zcodium/plugin-workspace`），但不共用 client、stdio 或进程树；慢探测及超时回收不占用插件管理进程。
+- 桌面与手机设置经同一目标 Host 服务；desktop main、relay 不另存 MCP 运行态。
 
-## 协议语义
+## 协议和数据流
 
-- `mcp/list`：返回当前配置的 MCP server 状态快照。请求发往独立的 `mcp-status` lane control-plane CLI 进程；该进程持有独立的 `McpPort`，会用 runtime 同款 MCP adapter 刷新可信配置的连接状态，再返回 `status()` 的本地快照。project MCP 在未信任前仍只返回 `untrusted`，不会被连接。
-- 进程生命周期：mcp-status lane 进程在首次 `mcp/list` 时惰性拉起，每个 host 最多一个（进程 key 是固定的内部 cwd）。它通过进程级连接池真正连上可信 MCP server 且完成后不断开，因此进程本身约 45 MB 之外还挂着 MCP 子进程；为避免这部分常驻，manager 对该 lane 启用 `idleTimeoutMs`（默认 5 分钟）：连接上没有请求在飞满 5 分钟即主动回收整棵进程树（`terminationKind=expected`、`terminationReason=idle-timeout`），下一次 `mcp/list` 透明地重新拉起（实测冷启动约 1 s）。chat / plugin lane 不启用空闲回收。
-- 进程可观测性：spawn/ready/exit/error 事件经 `processLifecycleReporter` 上报 host → main → ARMS，payload 带 `lane`（`mcp-status`），与共用同一 cwd 和 command 的 plugin lane 进程可区分。
-- 为什么要独立进程：CLI 的 ZCode Protocol transport 对同一条 stdio 连接上的请求严格串行（FIFO，只有 `session/stop` 可越队）。connect 模式的 `mcp/list` 会真正连接全部 MCP server，任一 server 握手不完成就吃满 30s 超时；此前它与 `plugins/uninstall` 等命令共用 plugin 管理进程，卸载被排在 30s 探测后面，UI 在 5 分钟请求超时内没有任何反馈（2026-09-03 线上复现：`uninstallPlugin` 等待 37s 直到用户强退，`mcp/list` 出现 60.5s = 两个 30s 首尾相接）。拆到独立 lane 后探测再慢也不阻塞插件管理，探测超时触发的进程回收也不再连坐在途的安装/卸载。
-- `mcp/list` 可以带 `mcpServers` 显式输入。桌面设置页已经由 desktop main 解析 `~/.zcodium/cli/config.json` 与 `.agents/mcp.json` fallback，并在真实 session create/resume 时把 enabled MCP 下发为 `params.mcpServers`；状态查询必须复用同一批 UI-resolved MCP，避免 control-plane agent 自己 `createConfig()` 读不到 `.agents` fallback 时把实际可用 server 标红。
-- `mcp/probe`：保留为单 server 主动检查语义。只有用户显式检查或启用后检查时使用，结果可以和 `mcp/list` 不同。
+`mcp-status` 是 Host 的进程 lane，不是另一条 CLI 命令。设置页都走现有 `mcp/list`；没有注册 `mcp/probe`，也没有独立的单 server 检测入口。
 
-因此 UI 不应把 `mcp/list` 结果解释成真实健康检查成功；绿色 connected 只表示快照来源报告为 connected。
+```text
+设置页（当前 workspace + enabled MCP）→ McpSyncService.listWorkspaceMcpServerStatuses
+  → AgentService.listMcpServerStatuses
+    ├─ 自动 status：只找现存 mcp-status client → 同目标已有快照／空表
+    └─ 显式 connect：获取 mcp-status client、登记实际目标 → 校验配置与信任 → 批量探测
+  → 当前 workspace／epoch 的设置行投影
+```
 
-## 数据流
+- 设置页显式传入从本地配置解析的 `mcpServers`，包括 `.agents/mcp.json` fallback 解析出的条目；不能用控制面 cwd 下的配置代替它。CLI 以实际请求 workspace 发现插件配置，用与 session create/resume 相同的转换规则处理显式 MCP 输入；未传 `mcpServers` 时沿用 CLI 自身配置。未信任的工作区声明从连接输入剔除。
+- `mode=status` 不创建进程、探测或授权登记，不切换探测目标，不因超时淘汰 client，也不做封板后的 client 重取。没有现存 client 时 Host 返回空 `statuses` 与 `probe.executed=false`；有 client 时仅查看匹配目标的既有快照或 lease。`executed=true` 只表示执行了协议请求，不代表握手成功。
+- `mode=connect`（协议缺省值）才从当前配置发起探测。Agent 端设置探测模块持有目标摘要、gate、revision、探测引用和已释放快照；解析、可信声明和严格返回形状仍由 `mcp/list` handler 负责。物理回收遵循[共享 CLI 的空闲封板](../shared-task-cli.md#进程空闲回收与安全封板)，不以请求归零代替安全判定。
 
-1. UI MCP 设置页加载本地配置后，请求 `zcodeAgentService.listMcpServerStatuses(...)`，并传入当前 workspace 下 enabled 的 ZCode Agent MCP 列表。
-2. service 通过 `getMcpStatusClient()` 使用 `mcpStatusProcessManager`（`lane: "mcp-status"`，独立于 plugin 管理的 `pluginProcessManager`）客户端发送 `mcp/list`。新版 agent 接收 `mcpServers`；旧版 strict agent 若拒绝该可选字段，service 会去掉字段重试一次。
-3. control-plane CLI 进程内按请求 workspace 读取 plugin 配置；若请求携带 `mcpServers`，本地 ZCode Agent MCP 状态以这批显式输入为准，否则回退到 agent 自己 `createConfig()` 读取的 `mcp.servers`。
-4. CLI handler 对可信配置调用进程内 `mcpPort.connectConfiguredServers(...)` 刷新本地 records；project untrusted MCP 从连接输入中剔除。显式 `mcpServers` 与 session create/resume 使用同一个 protocol-to-runtime 转换 helper，保持 timeout/env/header 等字段一致。
-5. CLI handler 包装现有 `listMcpServerStatuses(...)` 返回 status snapshot；`status()` 本身只读本地 records，不再额外连接。
-6. UI store 按当前本地 ZCode Agent MCP 行合并状态；plugin-managed 只读列表继续由 plugin 管理数据驱动，避免同名 server 串状态。
+### 新 Host 与旧 Agent
+
+新 Host 请求 `includeProbeMetadata`，CLI 只在收到该字段的启用值时返回 `probe` 与尝试主动释放；未请求时仍返回 `{ statuses }`，沿用兼容租期。旧 Agent 明确拒绝可选字段时，Host 按拒绝字段兼容重试一次，但有两个例外：
+
+- `status` 被拒绝 `mode` 时返回稳定的 `ZCodeAgentMcpStatusModeUnsupportedError`；不得省略 `mode` 退回默认 `connect`。UI 停止同类自动轮询，手动「刷新」仍可检测。
+- 显式 `mcpServers` 含 workspace 声明而旧 Agent 拒绝该字段时，不得删除声明静默重试。
+
+没有 CLI 的释放确认，Host 不自行推断 `released`。这些是新 Host 的保护，不表示旧 Host 也只读。
+
+### 显式探测的释放
+
+- CLI 在完整握手和状态采集收口、同步连接池事实无调用、订阅或交互阻塞时，只释放该次探测登记的引用。无引用连接由池的既有宽限期回收；释放失败不能返回已释放确认。
+- 待 OAuth 授权或其他交互期间保留引用。即使为授权链接提前返回，后续连接及释放仍归同一次探测，不依赖设置页打开或另设卸载清理。新显式探测可以切换目标并使旧 gate 失效；旧 revision 的结果不能接管新探测。
+- 观察只看匹配的目标摘要（含 workspace 身份、cwd、显式配置与 metadata 选项）。同一代已收口且安全的探测可在观察时补做引用释放，不为此新建 gate。CLI 确认释放时返回 `probe.released=true` 和释放时间；它确认的是引用，不是子进程已经退出。UI 保留上次检测快照，不把它当作实时连接。
 
 ### 官方 MCP 的反向授权路由
 
-Host 在每次 `mcp/list` 发出前，通过现有 client 工作区登记表记录实际探测目标，重试时也重新
-登记。`mcp-status` CLI 的内部 cwd 只决定进程载体，不替代目标工作区身份。
+Host 在每次显式 `mcp/list` connect 发出前，通过现有 client 工作区登记表记录实际探测目标，兼容重试时也重新登记。`mcp-status` CLI 的内部 cwd 只决定进程载体，不替代目标工作区身份。
 
 ```text
 设置页 → Host 登记探测目标 → mcp-status CLI 的 mcp/list
@@ -59,11 +68,15 @@ Host 的路由拒绝日志只保留 lane、阶段、错误码和请求关联信�
 
 - 合并仅作用于 `source === "zcodeagentmcp"` 的本地 MCP 行。
 - 合并使用当前行的 `name`，但不得用 name 覆盖 plugin-managed 只读行。
+- 插件声明身份在合并时取**合并时刻**的最新 key，不能沿用请求创建时可能为空/过期的闭包。`connect` 结果重建探测来源；`status` 只有在真实执行（`probe.executed=true`）且返回 plugin 快照时才换绑声明 key，空观察不得清空历史检测。
+- 声明 key 不匹配只限制 plugin 行与 probe 元数据的展示；用户级（非 `plugin:` 前缀）快照仍按当前 workspace 投影。否则插件列表晚于请求加载或稍后刷新时，用户行的 OAuth pending 轮询会被误伤，连接返回的部分快照会把行永久停在 `connecting`。
+- workspace 身份或配置重载时，`statusSnapshots`、`statusSnapshotPluginKey`、`statusSnapshotProbe` 属于同一投影，必须一起清空并作废 in-flight 请求；不能只清快照而保留旧声明身份。
 - 设置页发往 `mcp/list` 的 `mcpServers` 来自当前 UI store 的 enabled ZCode Agent MCP，必须带 workspaceIdentity/workspacePath 的当前输入一起发送，不能复用其他 workspace 的缓存。
 - 请求必须带 epoch 或等价版本保护，迟到的批量结果不能覆盖用户在请求期间编辑产生的 `changed`，也不能覆盖更新的手动检查结果。
-- UI 仅为交互反馈写入的展示态（例如启用后立刻显示 `connecting`、禁用后显示 `unknown`）不得作废当前批量请求；只有配置、启停、workspace 身份这类会改变 agent 读取输入的操作才能推进 epoch。
-- 设置页同一时间只允许一个 `mcp/list` 在飞；如果在飞期间又触发刷新，只合并成完成后的下一轮，避免多次点击开关把整批 MCP 连接排队到十几秒。
-- runtime 状态映射到 UI 状态时，`failed` 映射为 `error`；`connected`、`connecting`、`disconnected` 保持可展示语义；`disabled`、`untrusted` 显示为非成功配置态并带安全说明。
+- UI 仅为交互反馈写入的展示态（例如启用后立刻显示 `connecting`、禁用后显示 `disabled`）不得作废当前批量请求；只有配置、启停、workspace 身份这类会改变 agent 读取输入的操作才能推进 epoch。
+- 设置页同一时间只执行一个 `mcp/list`；在飞期间的刷新合并为下一轮。队列调用必须携带 `mode`（`enqueueMcpStatusListRefresh`，`mode` 为必填参数）：已排队的 `connect` 不会被后到的自动 `status` 覆盖，自动 `status` 可被手动 `connect` 顶替，多个手动 `connect` 合并为最后一次；`status` 仍只读运行态、不拉起进程。请求仍按当前 scope 和 epoch 检查迟到结果。
+- runtime `failed` 映射为 `error`。停用按设置配置优先显示；没有检测结果显示「尚未检测」，待信任由可审核声明或检测状态给出，不能从空 `statuses` 推断。
+- UI 接受已有检测的完成时间与 CLI 的释放确认；自动观察没有新快照时不清除历史检测。Configured 行释放后仅把 `connected`/`connecting` 的状态点转中性，既有 `error`/`untrusted` 及本地停用优先级不变；Plugin 行是独立实现，仅 released+`connected` 转 `unknown`。UI 展示见[设置 MCP 列表](../settings-mcp-list.md)。
 - status snapshot 可选携带稳定 `failureKind` 与 `serverRequestId`。`error` 继续保存原始详情，UI 不直接把它当用户主文案。
 - stdio 启动失败的 `error` 合并传输错误和已脱敏、去 ANSI、限长的最近 stderr；分类和连接
   生命周期保持不变。详情 Popover 按稳定 `failureKind` 展示下一步建议，具体规则见
@@ -73,24 +86,12 @@ Host 的路由拒绝日志只保留 lane、阶段、错误码和请求关联信�
 
 ## 验证
 
-2026-09-06 合并恢复：此前插件 UI 已恢复，但服务层的独立 lane 被遗漏。本次按原控制面边界
-接回 manager、请求归零事件与空闲回收，不恢复旧 Provider Store。子进程隔离专项 4/4、
-完整 `zcodeAgentService` 单测 45/45 通过；这不是设置页真实交互验收的替代。
-
-- 初次打开 MCP 设置页只触发一次 `mcp/list`，不在 UI 层逐个自动检查。
-- `mcp/list` 会在 `mcp-status` lane CLI 进程内刷新可信 MCP 的 live status，配置正确但不可达应显示 failed/error，可连接应显示 connected 和工具数。
-- `mcp/list` 在飞（例如某个 MCP server 30s 握手超时）期间，`plugins/uninstall`、`plugins/list` 必须立刻返回，不得排在其后（services 单测 `plugins/uninstall 不会排在挂起的 mcp/list 后面`）。
-- 只有 `.agents/mcp.json` fallback 的 server 在设置页展示时，也会随 `mcpServers` 进入 `mcp/list` 并返回 snapshot，不再出现 `MCP server status was not returned by agent` 假红。
-- 手动检查或启用单个 server 时才触发主动检查。
-- 同名 local/plugin MCP 不串状态。
-- 失败摘要中英文可切换且使用普通次要文字颜色；原始英文错误只在点击信息按钮后通过 Popover 显示，服务端 Request ID 作为详情文本的紧凑后缀出现，不再独立重复展示。成功刷新会清除旧诊断。
-- 批量结果迟到时不会覆盖用户编辑或更新的手动检查结果。
-- 重复点击开关或 React dev 重复触发 effect 时，不会产生重叠的 `mcp/list` 队列；最多在当前请求完成后补跑一轮最新输入。
-- 桌面端通过 CDP 验证 Settings → MCP Servers 无重复刷新循环、console 无错误、状态正常渲染。
+- CLI 定向回归：`mcp-protocol.test.ts` 检查请求形状、只读不连接与探测释放；`mcp-settings-workspace-switch.test.ts` 检查工作区切换、OAuth 与迟到探测。独立 lane 仍要求慢探测不阻塞插件管理，不能仅凭 CLI handler 测试证明 Host 隔离。
+- 本项目实跑结果及未测项见[维护历史](../specs/zcodium/maintenance-history.md)。
 
 ## 工作区 MCP 手动信任（2026-10-23）
 
-设置 `mode=status` 只复用当前工作区已有的设置连接；没有匹配连接时按配置返回状态，不接管共享连接、取消 OAuth 或清理其他工作区。只有 default/connect 请求可以切换设置连接的所属工作区。
+设置 `mode=status` 只复用当前工作区且配置匹配的设置快照或既有探测 lease；两者都未命中时返回空表，不接管共享连接、取消 OAuth 或清理其他工作区。只有 default/connect 请求可以切换设置探测的所属工作区。
 
 本轮仅处理工作区直接 MCP（`.zcode/config.json` 和已有 `.agents/mcp.json` fallback）。
 插件贡献的 MCP、用户级普通 MCP 保持现有行为。复用 Hooks 的目标 Host、workspaceIdentity、

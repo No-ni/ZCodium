@@ -10,6 +10,10 @@ MCP 工具（名称以 `mcp__` 开头）按名字排序排在最后，顺序与 
 （fork/后台/目录作用域 skill、署名行、Jupyter、teammate/cross-session、worktree 等未支持，不出现在描述里）。
 只改请求投影，不改变执行、权限或持久化；升级后第一个请求的 tools 段缓存失效一次。
 
+ZCodium 文档 MCP：随包静态目录 → 会话发现（`catalogOnly`）→ 首次真实调用激活 → live descriptor
+与原权限链。静态目录不是执行许可，不改变工具名、schema、顺序、权限、Hook 或事件契约；详细边界和回归见
+[MCP](../mcp.md#on-demand-official-document-plugins)。
+
 工具结果文本（2026-10-18）：Read 去重只比较该文件最近一次 Read 视图；空内容警告按读取结果区分；
 部分视图的页长按比例估算，提示改为 `read_truncation_notice` 附件，排在该批 tool result 之后；
 未知工具名统一为 `<tool_use_error>Error: No such tool available: X</tool_use_error>`；

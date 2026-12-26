@@ -3983,6 +3983,13 @@ const koKR: Record<string, string> = {
   "settings.mcp.status.connectingReason": "MCP 런타임에 연결하는 중입니다.",
   "settings.mcp.status.errorReason": "MCP 서버에 연결하지 못했습니다.",
   "settings.mcp.status.disconnectedReason": "MCP 서버가 연결되어 있지 않습니다.",
+  "settings.mcp.status.disabledReason": "MCP 서버가 비활성화되어 있습니다.",
+  "settings.mcp.status.notCheckedReason":
+    "아직 확인하지 않았습니다. 수동으로 다시 확인하면 현재 연결 상태를 가져올 수 있습니다.",
+  "settings.mcp.status.probeReleasedReason":
+    "마지막 확인에서 연결되었습니다({time}). 확인용 연결이 해제되었습니다. 현재 상태는 수동으로 다시 확인하세요.",
+  "settings.mcp.status.lastChecked": "마지막 확인: {time}",
+  "settings.mcp.status.lastCheckedReleased": "마지막 확인: {time} (연결 해제됨)",
   "settings.mcp.status.unknownReason": "MCP 서버 상태를 확인할 수 없습니다.",
   "settings.mcp.failure.config_invalid": "MCP 구성이 올바르지 않습니다. 서버 설정을 확인하세요.",
   "settings.mcp.failure.runtime_unavailable":

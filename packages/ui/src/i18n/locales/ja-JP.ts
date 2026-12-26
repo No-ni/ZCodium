@@ -4084,6 +4084,13 @@ const jaJP: Record<string, string> = {
   "settings.mcp.status.connectingReason": "MCP ランタイムに接続中です。",
   "settings.mcp.status.errorReason": "MCP サーバーに接続できませんでした。",
   "settings.mcp.status.disconnectedReason": "MCP サーバーは接続されていません。",
+  "settings.mcp.status.disabledReason": "MCP サーバーは無効になっています。",
+  "settings.mcp.status.notCheckedReason":
+    "まだ確認していません。手動で再確認すると現在の接続状態を取得できます。",
+  "settings.mcp.status.probeReleasedReason":
+    "前回の確認では接続済みでした（{time}）。確認用の接続は解放されました。現在の状態を確認するには手動で再確認してください。",
+  "settings.mcp.status.lastChecked": "最終確認: {time}",
+  "settings.mcp.status.lastCheckedReleased": "最終確認: {time}（接続は解放済み）",
   "settings.mcp.status.unknownReason": "MCP サーバーの状態を取得できません。",
   "settings.mcp.failure.config_invalid": "MCP の設定が無効です。サーバーの設定を確認してください。",
   "settings.mcp.failure.runtime_unavailable":

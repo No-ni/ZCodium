@@ -292,6 +292,100 @@ through the app-level `listMcpServers()` interface:
 - `/mcp connect <server>` and `/mcp disconnect <server>` remain the command
   surface for state changes; the sidebar only reflects the resulting status.
 
+## On-Demand Official Document Plugins
+
+> **ZCodium customization, not upstream behavior.** The product boundary is recorded in the [ZCodium customization table](../../../../../docs/specs/zcodium/product-boundaries.md) and its [resource-lifecycle spec](../../../../../docs/specs/zcodium/network-and-storage.md#本机运行时与文档-mcp-资源生命周期).
+
+四个已登记官方文档插件 `documents`、`pdf`、`presentations`、`spreadsheets` 的 MCP server
+（`plugin:<name>:<name>`，`isolation: "workspace"`）附有有效静态目录时，普通会话首载不建立连接。
+其他 MCP server（用户、项目、第三方插件、宿主内建）保持原有 eager 策略；不引入全局 broker。
+
+### 静态工具目录
+
+启动和热更新经同一插件装配入口读取插件根 `tool-catalog.json`。加载器检查：
+
+- `loaded.marketplace` 为 `zcode-plugins-official`，`loaded.manifest.name` 命中四个文档插件名之一，且 manifest 有版本。
+- JSON 的 `plugin`、`version` 与该 manifest 一致，`server` 必须等于 manifest 名称；只有同 key 的已解析 stdio server 会附加目录。
+- `tools` 必须是数组，原始工具名非空且唯一，每项 `inputSchema` 是对象；工具 descriptor 经现有归一化规则处理。
+
+装配成功后添加内部 `activation: "on-demand"` 与 `staticToolCatalog`。`staticToolCatalog.key`
+含已加载插件 id、manifest 版本、server key 及对归一化定义派生的 SHA-256。它用于配置身份，
+不校验包声明的目录摘要，也不序列化整份工具明细作为连接键。用户／项目配置不能直接声明这两个内部字段。
+
+加载器只读取已解析的插件根，不使用进程内旧工具缓存补目录。对已可加载的插件，目录缺失、
+读取失败、版本或结构不匹配均不附加目录，server 留在原 eager 路径。随包播种是独立门禁：
+CLI SEA、桌面 agent bundle 和远端插件资产须携带该文件；文件系统 seed 在四个插件的 definition
+上通过 `runtimeTopLevelPaths` 收录、由 `requiredSeedPaths` 检查，不扩大全局顶层资产白名单。
+缺必需文件的随包 seed 不可用，不能把 loader 的 eager 降级解释成 seed 仍可激活。
+四个插件包的 `catalog` 从本包工具定义生成目录；`catalog:check` 只检查生成结果一致性，不能替代交付清单核对。
+
+### 冷启动与首次使用
+
+```text
+插件 manifest + tool-catalog.json → host-only staticToolCatalog
+普通会话 runtime → connectConfiguredServers(deferredServerNames 含四插件)
+模型请求 → 静态目录（catalogOnly）→ 首次调用该插件工具
+        → core 按同一配置 connectServer → pool 单飞启动 → 等连接 → 执行 → 结果
+空闲 5 分钟且无保护 → pool 释放连接（保留配置与静态目录）→ 下次调用透明重连
+```
+
+- 模型发现：对有资格的按需 server，当前视图没有 live 工具列表时才使用静态目录。有效的空 live 列表也优先，不回退静态目录或旧缓存。`catalogOnly: true` 不授予执行或权限，真正调用必须复检 live descriptor。借用子 agent 只投影其作用域内的 parent live 工具，不能靠静态目录获得启动能力。
+- 首次真实工具调用才连接对应 server。并发的首次调用合并为同一次启动；同一 CLI、同一
+  workspace、同一配置与授权边界内复用连接，不跨 workspace 或 CLI 全局共享。
+- caller 取消（工具调用/资源请求的 signal）只结束本次等待，不取消 pool 已提交的 lease 或
+  adapter 的共享启动任务；其他 caller 复用同一启动任务，不会产生第二次连接。
+- 资源读取、`resources/list`、资源模板列表和资源订阅同样按需启动对应 server；它们和执行
+  共用 adapter 的路由、OAuth、elicitation、sampling、通知与重连路径。
+- 单次启动失败只影响本次请求；后续调用仍可重试。禁用、未配置或不受信任的 server 不投影
+  静态目录，也不会因静态目录而绕过原信任 guard 和权限审批。
+
+### 空闲释放
+
+pool 对按需连接的 server 维护 `lease + server` 级活动时间：
+
+- 连续 5 分钟没有工具调用、资源读取、资源列表、资源订阅、待处理授权、elicitation、
+  sampling 或其他 server→client 请求后，释放本 lease 对该连接的引用并真正关闭连接；不会在
+  5 分钟后再叠加原 30 秒 idle grace。仅首次/实际连接或资源、工具活动更新计时；同配置的无关
+  配置重载只复用租约，不能延长空闲窗口。
+- 活跃调用（inflight）、成功建立且仍有效的资源订阅、待处理授权/elicitation/sampling、后台恢复或
+  其他驻留工作持有保护；失败的 subscribe 请求只在途期间阻塞，不会留下永久订阅记录。连接若
+  返回 connecting/授权等待也会先挂起空闲检查，blocker 存在时续期，状态收口后可释放。
+- shared 启动任务归 adapter；caller 在握手中取消后，pool 仍以 `waitForServer(reconnect:false)`
+  观察同一个启动任务，成功或失败收口后都挂活动计时并结束 pending 事实。失败记录同样按空闲
+  回收，下一次请求从池中重新启动。connecting、待授权、订阅和在途调用期间 idleCheck 只续期，
+  不释放连接。
+- 每个观察绑定启动时的 entry/lease generation；配置换代后旧 observer 只结束原 entry 的 pending，
+  不能刷新新连接的空闲窗口。单次观察窗口到期只表示共享任务仍在运行，继续观察并保留 pending、
+  connecting 与授权保护，不把超时当作 settle。
+- 共享 workspace 连接按 lease 分别计时；释放一个会话的引用不会破坏其他会话的 lease，
+  只有最后一个引用释放后才关闭共享连接。配置、目录与 `staticToolCatalog` 保留，下一次
+  调用按原权限、工作区路由和公开端口透明重连。
+- 空闲释放后 pool 不再报告该 lease 的 live 状态。设置页有独立探测来源，不能把连接池事实与历史检测混用。
+- 这是 App 协议入口的共享 pool 路径；TUI／headless 的原始 adapter 可以接收首载推迟名单，但不因此拥有 pool 的空闲释放策略。
+
+### 验收
+
+- 无缓存普通代码会话不启动四文档 server，模型仍发现正确版本的工具；首次调用 Word 只启动
+  Word，并发首次调用只连接一次。
+- 目录/连接与插件版本、server 配置、启停、信任和工作区身份绑定；变化后旧目录和旧连接不能
+  回填新 generation。
+- 活跃调用、查看器资源订阅、sampling/elicitation 或 OAuth 待处理跨 5 分钟不关闭；空闲释放
+  后再次调用透明重连，失败重连不重复执行工具。
+- 首次调用在握手中取消后，共享任务晚到成功与晚到失败都进入空闲回收；另一 caller 复用同一
+  连接/启动任务，不产生第二次启动；取消的资源请求不执行资源读取。
+- 四文档按需 server 的生产默认 5min 实钟回归（viewer 协议轮询在途保护、空闲释放、透明重连）
+  由 [packages/adapters/tests/mcp-on-demand-docs-idle.test.ts](../../../packages/adapters/tests/mcp-on-demand-docs-idle.test.ts)
+  承担，默认单测跳过，仅在
+  `ZCODE_TEST_MCP_DOCS_IDLE=1` 时运行。该变量是显式执行开关，无配置优先级、无默认值回退：
+  未设置或非 `1` 时整组 skip（不算失败），设置为 `1` 时按真实时钟执行。数据根不固定日期
+  目录：显式参数优先，复用仓库既有 artifact 根约定 `ZCODE_E2E_ARTIFACT_DIR`（取
+  `<该目录>/mcp-docs-idle`），未提供时回退
+  repo 内 `.zcodium-validation/mcp-docs-idle`；两种来源都必须留在获准工作树内并通过
+  containment 与逐级链接/重解析点校验。清理只删除测试自己创建的 owned run 目录，小型
+  净化证据固定写 `<数据根>/artifacts/docs-idle-evidence.json`（成功与失败都写，不被
+  清理清空），不扩大写盘范围。
+- 其他 MCP 仍按原 eager 策略启动，第三方插件或旧版本官方插件不因为本节改变行为。
+
 ## Stdio Runtime Fallback
 
 When the agent runs on Electron Node (desktop), stdio servers that start `node`, `npm` or `npx`

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createSharedZCodeCredentialStore } from "../src/auth/shared-credentials.js";
 import {
@@ -73,8 +73,9 @@ describe("MCP OAuth authorization lease", () => {
     const leasePath = resolveAuthorizationLeasePath(credentialsPath, KEY_PREFIX);
 
     // credential key prefix 形如 `mcp:oauth:<hash>`；冒号在 Windows 文件名中非法，
-    // 直接拼进锁路径会让整个授权流程在 Windows 上失败。
-    expect(leasePath).not.toContain(":");
+    // 直接拼进锁路径会让整个授权流程在 Windows 上失败。只检查 basename：Windows 盘符
+    // 的 `C:` 属于绝对路径，不是文件名的一部分。
+    expect(basename(leasePath)).not.toContain(":");
     expect(leasePath.endsWith(".authz")).toBe(true);
   });
 

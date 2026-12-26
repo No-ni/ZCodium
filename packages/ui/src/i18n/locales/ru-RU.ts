@@ -4060,6 +4060,13 @@ const ruRU: Record<string, string> = {
   "settings.mcp.status.connectingReason": "Подключение к среде выполнения MCP.",
   "settings.mcp.status.errorReason": "MCP-сервер не смог подключиться.",
   "settings.mcp.status.disconnectedReason": "MCP-сервер не подключён.",
+  "settings.mcp.status.disabledReason": "MCP-сервер отключён.",
+  "settings.mcp.status.notCheckedReason":
+    "Проверка ещё не выполнялась. Запустите проверку вручную, чтобы получить текущее состояние подключения.",
+  "settings.mcp.status.probeReleasedReason":
+    "При последней проверке подключение было установлено ({time}); проверочное подключение освобождено. Запустите проверку вручную, чтобы узнать текущее состояние.",
+  "settings.mcp.status.lastChecked": "Последняя проверка: {time}",
+  "settings.mcp.status.lastCheckedReleased": "Последняя проверка: {time} (подключение освобождено)",
   "settings.mcp.status.unknownReason": "Статус MCP-сервера недоступен.",
   "settings.mcp.failure.config_invalid":
     "Недопустимая конфигурация MCP. Проверьте настройки сервера.",

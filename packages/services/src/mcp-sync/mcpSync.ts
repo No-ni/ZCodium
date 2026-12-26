@@ -5,7 +5,7 @@ import type {
   SaveCliMcpToUserDirectoryRequest,
   ZCodeAgentMcpServer,
   ZCodeMcpListMode,
-  ZCodeMcpListResult,
+  ZCodeMcpStatusListResult,
   WorkspaceMcpTrustDecision,
   ZCodeWorkspaceMcpTrustResult,
 } from "@zcode/shared";
@@ -30,7 +30,7 @@ export interface IMcpSyncService extends IDataSyncCategoryService<McpDataSyncPay
     workspaceIdentity?: string;
     mcpServers?: ZCodeAgentMcpServer[];
     mode?: ZCodeMcpListMode;
-  }): Promise<ZCodeMcpListResult>;
+  }): Promise<ZCodeMcpStatusListResult>;
   setWorkspaceMcpTrust?(params: WorkspaceMcpTrustDecision): Promise<ZCodeWorkspaceMcpTrustResult>;
   saveMcpToUserDirectory(payload: SaveCliMcpToUserDirectoryRequest): Promise<void>;
 }

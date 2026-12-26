@@ -57,6 +57,14 @@ export interface ZCodeProtocolAgentDependencies {
   env?: NodeJS.ProcessEnv;
   loggerFactory?: LoggerFactory;
   mcpPort?: McpPort;
+  /**
+   * MCP 连接池仍有会读/写连接状态的异步 owner（调用/读取/订阅申请、有效订阅、
+   * OAuth/elicitation/sampling、connecting/恢复/首次启动）。只同步读事实，不触发 IO；
+   * 测试或旧 mock 不注入时视为无阻塞。
+   */
+  hasMcpIdleBlockingWork?: () => boolean;
+  /** 启动期仍未完成的准备（插件预热等）；进程空闲回收必须等它结束。 */
+  hasStartupIdleBlockingWork?: () => boolean;
   /** 资源管理器：`process/childProcesses` 读取 MCP 子进程 pid 与插件归属 */
   mcpTelemetry?: Pick<McpTelemetryTracker, "listProcesses">;
   platform?: NodeJS.Platform | string;
@@ -180,6 +188,8 @@ export interface ZCodeProtocolAgentServerContext {
   // 单 CLI resident session 池。冷恢复入口经 waitForDeactivation 等待旧 app.close 收尾，
   // 协议请求则持有 operation lease，禁止异步 handler 与容量回收交错。
   sessionResidentPool?: SessionResidentPool;
+  /** session 去激活完成后通知进程空闲 owner 重新计算 continuous-idle candidate。 */
+  onSessionResidentDeactivated?: () => void;
   sessionLifecycle?: import("../session-lifecycle/index.js").SessionLifecycleController;
   sessionRequestCounts?: Map<string, number>;
   /** context 组成修订号的唯一 owner（context-composition/tracker.ts），首次使用时创建。 */

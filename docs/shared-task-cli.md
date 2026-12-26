@@ -32,9 +32,37 @@ flowchart LR
 - 旧进程退出和旧请求完成不能清理新一代的绑定。进程树释放失败时不得建立第二个实例。下一代启动仍通过现有初始化与历史优先恢复链路，不重放输入。
 - desktop continuous 与 mobile replayable 保留既有 attachment、owner、序号与恢复语义。
 
+### 进程空闲回收与安全封板
+
+> 本机 CLI 的连续空闲回收和安全封板是 **ZCodium 定制**，不代表官方上游默认行为。本文件说明协议与进程管理实现；产品差异归属见[定制总表](specs/zcodium/product-boundaries.md)及[资源生命周期专题](specs/zcodium/network-and-storage.md#本机运行时与文档-mcp-资源生命周期)。
+
+本机项目 chat、共享 chat、plugin 和 `mcp-status` lane 共用这套空闲协议。五分钟从 CLI 连续无驻留和保护工作时起算，不是最后一次用户点击后必在五分钟退出。Host 不按 session 或 pending RPC 数量独自裁定，也不对远端套用本机计时。
+
+```text
+Host 定时探测 → runtime/prepareShutdown(idleTimeoutMs=5min)
+  ├─ CLI 同步汇总：resident sessions / session work / protocol lease /
+  │   plugin operation / workspace generateText / pending client request /
+  │   pending interaction / MCP inflight·订阅·OAuth·sampling /
+  │   startup work / session lifecycle activation·restart work
+  ├─ 有 blocker → 清空 candidate，{safe:false, blockers}
+  ├─ 无 blocker 且未满窗口 → 首次记录 idleSinceAt，{safe:false,
+  │                                      idleSinceAt, retryAfterMs}
+  └─ 连续无 blocker 满窗口 → 同一同步片内设置封板 → {safe:true}
+                     → Host 清理整棵进程树（复用 ownedProcesses/closing）
+                     → 清理完成后下一次 getClient 才允许启动新一代
+```
+
+- CLI server 汇总同步 blocker，并在每次业务 admission 清空候选；指定的状态／生命周期观察与 `runtime/prepareShutdown` 不重置候选。私有 `runtime-idle` 模块只维护连续窗口和先封板、后返回 `safe:true` 的决策；不负责 dispatch 或关闭进程。
+- Host 同域 `runtimeIdlePolicy.ts` 发送 observation 请求，不以超时淘汰 client，也不重置完整 TTL。CLI 返回 `retryAfterMs` 时按剩余窗口重探，有 blocker 或结果不明时保留进程并退避；旧 CLI 返回 method-not-found 时不再周期性尝试空闲回收。
+- CLI 的候选刷新（server request finally、反向请求收口、session 去激活）读取保护事实失败时必须 fail-closed：清空候选并保留进程，异常不得逃逸成传输失败，也不得阻止反向请求 timeout/abort 的 Promise 结算。`runtime/prepareShutdown` 读取失败仍返回错误，不能把未知事实当成空闲而封板。
+- `safe:true` 只对发起探测的同代进程有效。若回包丢失，只有同一 client 已收到明确封板拒绝才可作为替代证据；超时、断连、不支持或 unknown 本身不是退出批准。ProcessManager 保留探测身份、旧进程归属及有界进程树清理。探测结束后才由其他 observation 发现的封板同样有效：下一次空闲重查凭当前槽位同一 client 的严格封板事实转成同一 owner 的旧树清理，不重放该 observation；清理仍走 `ownedProcesses`/`closing`，失败保留归属供下一次主动获取重验。旧代探测的异常 rejection 先按当前代次忽略并 settle，不得据此 detach/cleanup 新代或标记 unsupported；未知 `error.code` 只作为诊断，不改变上述合同。
+- ProcessManager 的主动 `getClient` 等待同代探测结束；被动 `getExistingClient` 在探测或封板时不返回该 client。Service 的 active-client 快路径不经过这个等待。封板后的拒绝只有同时满足 `runtimePreparingShutdown`（`-32034`）和 `data.reason="runtimeAdmissionSealed"` 才表示 dispatch 前未准入；非 observation 请求可经正式入口重取一次（chat 与 mcp-status 在能证明原 workspace 归属时按原 workspace，plugin 走管理入口），重取本身不再重试。原 workspace 归属只取协议显式事实：workspace ref、顶层 workspaceId、conversation/sessions-index/workspace-config topic、commands/query 的 sessionId；再按该 client 已登记的 workspace/session 归属回查。显式事实冲突、未登记，或共享连接有两个 workspace 而无法唯一命中时不重取；唯一 workspace 回退只在完全没有显式事实时保留。重试参数原样传递（含 `clientMode`），desktop-continuous 与 web-remote-replayable 不互换。chat 目前使用 `getReadOnlyClient` 重取，该路径不经过 `getExecutionClient` 的 provider/model 就绪门禁，不能据此推断模型执行就绪已覆盖所有入口。超时、断连和已经接受的输入一律不重放。
+- blocker 覆盖整棵进程下所有逻辑 workspace。session lifecycle 的 activation/restart 与在途去激活即使没有 resident record 仍计为工作；MCP 连接、调用、订阅、交互、探测收口按原 owner 提供阻塞事实，单纯保留空闲连接不等于繁忙。单 session 驻留 TTL、MCP lease 空闲释放与物理 CLI 连续空闲回收互不替代。
+- 确认旧树退出后沿用冷恢复、历史优先和原订阅路径；不重放输入，旧 continuation 不能复活旧 runtime。
+
 ### 清理失败后的恢复
 
-`ownedProcesses` 是旧进程树归属的唯一事实源；`closing` 只登记正在执行的清理，成功和失败都移除对应 Promise。普通启动请求发现已退休但仍受管的进程时，重新执行一次有界清理；并发请求共用该次结果。被动查询不会触发清理或启动。清理失败继续保留旧归属和绑定，不能仅凭根进程 exit 启动第二棵树。整棵树确认退出后才释放绑定，重新读取当前项目归属；不重放用户输入。
+`ownedProcesses` 是旧进程树归属的唯一事实源；`closing` 只登记正在执行的清理，成功和失败都移除对应 Promise。普通启动请求发现已退休但仍受管的进程时，重新执行一次有界清理；并发请求共用该次结果。被动查询不会触发清理或启动。空闲重查或迟到 observation 发现封板时也复用同一清理入口，不另建第二套回收路径。清理失败继续保留旧归属和绑定，不能仅凭根进程 exit 启动第二棵树。整棵树确认退出后才释放绑定，重新读取当前项目归属；不重放用户输入。
 
 ```mermaid
 stateDiagram-v2

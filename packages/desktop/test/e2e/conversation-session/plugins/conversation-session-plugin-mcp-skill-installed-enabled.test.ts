@@ -52,7 +52,11 @@ describe("会话区 插件 MCP Skill 生命周期 E2E / 已安装并启用", () 
     await waitForV4UserMessageContaining(prompt);
     await waitForUpstreamRequestContaining(marker, 60000);
 
-    const requestRecord = await findUpstreamRequestContaining(marker, 60000);
+    // 插件 MCP 注册可能晚于首个主请求；必须等到实际携带插件工具的请求再断言，
+    // 否则会把“先到的无工具请求”误判成插件未注册。
+    const requestRecord = await findUpstreamRequestContaining(marker, 60000, {
+      advertisedToolName: PLUGIN_MCP_TOOL_NAME,
+    });
     expect(requestRecord).not.toBeNull();
     if (!requestRecord) return;
     // 强证据：模型请求的 tools 数组里必须有 plugin MCP 工具。

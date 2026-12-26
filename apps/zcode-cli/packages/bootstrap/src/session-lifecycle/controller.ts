@@ -30,6 +30,14 @@ export class SessionLifecycleController implements SessionLifecycle {
     return this.entries.get(sessionId)?.snapshot.state === "stopping";
   }
 
+  /** 进程退出前同步观察生命周期 controller 自己持有的异步 owner。 */
+  hasPendingOperations(): boolean {
+    for (const entry of this.entries.values()) {
+      if (entry.flight || entry.restartAfterStartup || entry.idleRestart) return true;
+    }
+    return false;
+  }
+
   /** 同步准入事实；仅供协议/回收适配器使用，不查询或启动持久会话。 */
   isReady(sessionId: string): boolean {
     return (

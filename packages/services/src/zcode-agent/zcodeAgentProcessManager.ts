@@ -46,6 +46,16 @@ import type { ZCodeAgentPresentationSurface } from "./zcodeAgentPresentationSurf
 import { shouldSpawnInDetachedProcessGroup } from "../process/processTreeTerminator.js";
 import type { RuntimeProcessLifecycleReporter } from "../process/runtimeProcessLifecycle.js";
 import { buildAgentWorkspaceIdentityEnv } from "../runtime-tools/agentProxyEnv.js";
+import {
+  resolveRuntimeIdleProbeTiming,
+  runRuntimeIdleProbe,
+  type RuntimeIdleOutcome,
+} from "./runtimeIdlePolicy.js";
+
+export {
+  DEFAULT_LOCAL_RUNTIME_IDLE_RECHECK_INTERVAL_MS,
+  DEFAULT_LOCAL_RUNTIME_IDLE_TIMEOUT_MS,
+} from "./runtimeIdlePolicy.js";
 
 export interface ZCodeAgentCommand {
   /** 本地配套 CLI bundle 的存储专用 Worker 入口；远端/自定义命令不推断能力。 */
@@ -91,11 +101,18 @@ export interface ZCodeAgentProcessManagerOptions {
    */
   lane?: string;
   /**
-   * 空闲回收阈值：连接上没有请求在飞持续超过该时长，就主动回收整棵进程树，
-   * 下次 getClient 透明重新拉起。只给 mcp-status 这类“按需探测、进程内挂着 MCP 子进程”
-   * 的控制面 lane 使用；chat / plugin 缺省不回收。
+   * 空闲回收阈值：连接上没有请求在飞持续超过该时长，Host 才向 CLI 发起
+   * runtime/prepareShutdown；只有 CLI 确认整进程安全并封板后才回收。
+   * chat / plugin / mcp-status 各自按需要配置；默认由 service 的 lane 装配。
    */
   idleTimeoutMs?: number;
+  /**
+   * prepareShutdown 被拒绝后再次探测的间隔。默认 60s；测试可注入短值，
+   * 不能把 prepare 自身的请求 drain 当成新一轮完整 idle TTL。
+   */
+  idleRecheckIntervalMs?: number;
+  /** runtime/prepareShutdown 的单次 RPC 上限；超时按 fail-closed 保留进程。 */
+  idlePrepareTimeoutMs?: number;
   /**
    * 仅当默认进程 cwd 等于目标 workspace 且该目录不可用时使用。
    * 业务 workspacePath/workspaceKey 不随 cwd 兜底改变。
@@ -134,6 +151,13 @@ interface ManagedZCodeAgentProcess {
   exited: boolean;
   firstCleanupReason?: AgentProcessCleanupReason;
   idleTimer?: ReturnType<typeof setTimeout>;
+  /** 正在执行 runtime/prepareShutdown；新 getClient 必须等待结果，不能拿到即将退休的 client。 */
+  idleProbe?: {
+    promise: Promise<RuntimeIdleOutcome>;
+    resolve: (outcome: RuntimeIdleOutcome) => void;
+  };
+  /** 旧 CLI 没有 idleSafety 协议；封存后不再反复发 prepare。 */
+  idleSafetyUnsupported?: boolean;
   readyAt?: number;
   readyReported: boolean;
   runtimeIdentity: ZCodeAgentRuntimeIdentity;
@@ -582,6 +606,16 @@ export class ZCodeAgentProcessManager {
   private readonly spawnFallbackCwd: string | undefined;
   private readonly lane: string | undefined;
   private readonly idleTimeoutMs: number | undefined;
+  private readonly idleProbeTiming: ReturnType<typeof resolveRuntimeIdleProbeTiming>;
+  /**
+   * Service 注入的正式 client 重取入口：按原请求 workspace 走 getReadOnlyClient /
+   * 插件或 mcp-status 公共入口，完成 wire、Provider 偏好与共享绑定准备。
+   */
+  private retirementRecoveryResolver?: (
+    client: ZCodeProtocolClient,
+    method: string,
+    params: unknown,
+  ) => Promise<ZCodeProtocolClient | undefined>;
   private readonly runtimeRestartedEmitter = new Emitter<ZCodeAgentRuntimeRestartedEvent>();
   private readonly runtimeLifecycleEmitter = new Emitter<ZCodeAgentRuntimeLifecycleEvent>();
   private readonly runtimeExitedEmitter = new Emitter<ZCodeAgentRuntimeExitedEvent>();
@@ -607,6 +641,7 @@ export class ZCodeAgentProcessManager {
     this.lane = options?.lane?.trim() || undefined;
     this.idleTimeoutMs =
       options?.idleTimeoutMs && options.idleTimeoutMs > 0 ? options.idleTimeoutMs : undefined;
+    this.idleProbeTiming = resolveRuntimeIdleProbeTiming(options);
   }
 
   private processKey(params: RuntimeWorkspace): string {
@@ -665,6 +700,17 @@ export class ZCodeAgentProcessManager {
     return this.processKey(params) === SHARED_TASK_RUNTIME_KEY;
   }
 
+  /** Service 在装配完成后注入；callback 必须走正式 workspace 准备入口，不能裸 getClient。 */
+  setRetirementRecoveryResolver(
+    resolver: (
+      client: ZCodeProtocolClient,
+      method: string,
+      params: unknown,
+    ) => Promise<ZCodeProtocolClient | undefined>,
+  ): void {
+    this.retirementRecoveryResolver = resolver;
+  }
+
   getRuntimeWorkspaces(params: RuntimeWorkspace): RuntimeWorkspace[] {
     const key = this.processKey(params);
     return [...this.bindings.values()]
@@ -717,48 +763,122 @@ export class ZCodeAgentProcessManager {
   }
 
   /**
-   * 空闲回收：每次在飞请求归零就重置计时；到点时若仍无请求在飞且该进程仍是当前活跃实例，
-   * 主动回收整棵进程树（含挂在其下的 MCP 子进程）。归因为 expected/idle-timeout，
-   * 不会被监控当作崩溃。到点时有新请求在飞则什么都不做，等下一次归零重新计时。
+   * 只有当前 workspace 槽位上同一个 client 的严格封板事实才触发清理。
+   * 晚到的 observation 既不能重放，也不会替换物理 owner：清理复用
+   * ownedProcesses/closing；成功才释放归属，失败保留旧树供下一次主动 getClient 重试，
+   * 绝不在旧树仍受管时启动第二棵树。
    */
-  private scheduleIdleReclaim(workspaceKey: string, managed: ManagedZCodeAgentProcess): void {
+  private retireSealedManagedProcess(
+    workspaceKey: string,
+    managed: ManagedZCodeAgentProcess,
+  ): Promise<void> | undefined {
+    if (!managed.client.isAdmissionSealed) {
+      return undefined;
+    }
+    if (this.processesByWorkspaceKey.get(workspaceKey) !== managed) {
+      return undefined;
+    }
+    this.processesByWorkspaceKey.delete(workspaceKey);
+    this.reportRuntimeUnavailable(managed);
+    return this.cleanupManagedProcessWithRetry(
+      managed,
+      "idle-timeout",
+      "idle-timeout-retry",
+      "idle admission sealed",
+    );
+  }
+
+  /**
+   * 空闲回收：每次在飞请求归零就重置计时；到点后先向 CLI 发 runtime/prepareShutdown。
+   * 只有 CLI 在同一个同步片内确认无保护事实并封住 admission 后才回收整棵进程树。
+   * 旧 CLI 不支持该协议时 fail-closed，绝不按 pendingRPC=0 直接杀进程。
+   */
+  private scheduleIdleReclaim(
+    workspaceKey: string,
+    managed: ManagedZCodeAgentProcess,
+    delayMs = this.idleTimeoutMs ?? 0,
+  ): void {
     if (!this.idleTimeoutMs || this.disposed || managed.exited) {
       return;
     }
+    // 封板可能由晚于 idle 探测结束的 observation 发现；不能只从调度入口 return，
+    // 否则旧树会一直持有 client 却永不进入清理。清理仍走 ownedProcesses 唯一 owner。
+    const sealedCleanup = this.retireSealedManagedProcess(workspaceKey, managed);
+    if (sealedCleanup) {
+      void sealedCleanup.catch(() => undefined);
+      return;
+    }
+    if (managed.idleProbe || managed.idleSafetyUnsupported) {
+      return;
+    }
     this.clearIdleTimer(managed);
-    const timer = setTimeout(() => {
-      delete managed.idleTimer;
-      if (this.disposed || managed.exited) {
-        return;
-      }
-      if (this.processesByWorkspaceKey.get(workspaceKey) !== managed) {
-        return;
-      }
-      // 自定义 Agent 的旧启动请求可能先结清，再继续数据库准备；无在飞 RPC 不代表迁移空闲。
-      if (
-        managed.client.pendingOperationRequestCount > 0 ||
-        managed.client.storageStartup.isWaiting
-      ) {
-        return;
-      }
-      log("ZCode agent process idle timeout; reclaiming", {
-        workspaceKey,
-        pid: managed.runtimePid,
-        runtimeIdentity: managed.runtimeIdentity.identity,
-        idleTimeoutMs: this.idleTimeoutMs,
-      });
-      this.processesByWorkspaceKey.delete(workspaceKey);
-      this.reportRuntimeUnavailable(managed);
-      void this.cleanupManagedProcessWithRetry(
-        managed,
-        "idle-timeout",
-        "idle-timeout-retry",
-        "idle timeout",
-      ).catch(() => undefined);
-    }, this.idleTimeoutMs);
+    const timer = setTimeout(
+      () => {
+        delete managed.idleTimer;
+        if (this.disposed || managed.exited) {
+          return;
+        }
+        if (this.processesByWorkspaceKey.get(workspaceKey) !== managed) {
+          return;
+        }
+        // 自定义 Agent 的旧启动请求可能先结清，再继续数据库准备；无在飞 RPC 不代表迁移空闲。
+        if (
+          managed.client.pendingOperationRequestCount > 0 ||
+          managed.client.storageStartup.isWaiting
+        ) {
+          return;
+        }
+        this.beginIdleProbe(workspaceKey, managed);
+      },
+      Math.max(0, delayMs),
+    );
     // 空闲计时器不能把 host 进程钉在事件循环里。
     timer.unref?.();
     managed.idleTimer = timer;
+  }
+
+  private beginIdleProbe(workspaceKey: string, managed: ManagedZCodeAgentProcess): void {
+    if (managed.idleProbe || managed.idleSafetyUnsupported) return;
+    // 探测结束后的 timer 再次触发时，client 可能已被后续 observation 标记封板。
+    // 此时不能再发 prepare 观察，也不能继续等待：直接转成同一 owner 的旧树清理。
+    const sealedCleanup = this.retireSealedManagedProcess(workspaceKey, managed);
+    if (sealedCleanup) {
+      void sealedCleanup.catch(() => undefined);
+      return;
+    }
+    const probe = Promise.withResolvers<RuntimeIdleOutcome>();
+    const idleProbe = { promise: probe.promise, resolve: probe.resolve };
+    managed.idleProbe = idleProbe;
+    const isCurrent = () => this.processesByWorkspaceKey.get(workspaceKey) === managed;
+    void runRuntimeIdleProbe({
+      client: managed.client,
+      timing: this.idleProbeTiming,
+      idleTimeoutMs: this.idleTimeoutMs,
+      target: {
+        workspaceKey,
+        pid: managed.runtimePid,
+        runtimeIdentity: managed.runtimeIdentity.identity,
+      },
+      isCurrent,
+      detach: (reason) => {
+        const current = isCurrent();
+        if (current) this.processesByWorkspaceKey.delete(workspaceKey);
+        if (current || reason === "idle timeout") this.reportRuntimeUnavailable(managed);
+      },
+      cleanup: (reason) =>
+        this.cleanupManagedProcessWithRetry(managed, "idle-timeout", "idle-timeout-retry", reason),
+      markUnsupported: () => { managed.idleSafetyUnsupported = true; },
+      settle: (outcome, retryDelayMs) => {
+        if (managed.idleProbe === idleProbe) delete managed.idleProbe;
+        // 即使旧树清理失败也 resolve retired；下一次 getClient 必须先通过原清理入口。
+        probe.resolve(outcome);
+        if (outcome !== "retired" && !managed.idleSafetyUnsupported && !this.disposed && !managed.exited && isCurrent()) {
+          this.scheduleIdleReclaim(workspaceKey, managed, retryDelayMs);
+        }
+      },
+      log,
+      warn: warnLog,
+    }).catch(() => undefined);
   }
 
   private recordTerminationIntent(
@@ -1038,6 +1158,19 @@ export class ZCodeAgentProcessManager {
     }
     if (this.bindings.get(resolveWorkspaceKey(params)) !== binding) return this.getClient(params);
     const existing = this.processesByWorkspaceKey.get(workspaceKey);
+    if (existing?.idleProbe) {
+      // idle 探测可能已经封板。新业务请求必须等旧树清理完成并重新分配，不能拿到
+      // 即将退出、会以 runtimePreparingShutdown 拒绝命令的 client。
+      await existing.idleProbe.promise;
+      return this.getClient(params);
+    }
+    if (existing?.client.isAdmissionSealed) {
+      // 探测超时后 CLI 仍可能已封板；迟到业务错误会标记 client。此时必须先回收旧树，
+      // 再按当前项目事实重新分配，不能把封板 client 交给 service。
+      const sealedCleanup = this.retireSealedManagedProcess(workspaceKey, existing);
+      if (sealedCleanup) await sealedCleanup.catch(() => undefined);
+      return this.getClient(params);
+    }
     if (existing && !existing.child.killed && !existing.client.isDisposed) {
       this.publishAvailable(existing, binding);
       return existing.client;
@@ -1108,9 +1241,27 @@ export class ZCodeAgentProcessManager {
     workspaceIdentity?: string;
   }): ZCodeProtocolClient | undefined {
     const managed = this.processesByWorkspaceKey.get(this.processKey(params));
+    // 正在确认空闲安全的进程随时可能封板；被动观察按“没有运行时”处理，
+    // 由调用方等待/重试，不能把即将退休的 client 交出去。
+    if (managed?.idleProbe) return undefined;
+    if (managed?.client.isAdmissionSealed) return undefined;
     return managed && !managed.child.killed && !managed.client.isDisposed
       ? managed.client
       : undefined;
+  }
+
+  /** 安全释放必须区分“没有 runtime”和“正在 idle 探测”，不能把后者当空成功。 */
+  async getExistingClientAfterIdleProbe(params: {
+    workspacePath: string;
+    workspaceIdentity?: string;
+  }): Promise<ZCodeProtocolClient | undefined> {
+    const workspaceKey = this.processKey(params);
+    const managed = this.processesByWorkspaceKey.get(workspaceKey);
+    if (managed?.idleProbe) {
+      const outcome = await managed.idleProbe.promise;
+      if (outcome === "retired") return undefined;
+    }
+    return this.getExistingClient(params);
   }
 
   /** 资源管理器：当前仍存活的受管 runtime（pid + workspace + client） */
@@ -1394,6 +1545,13 @@ export class ZCodeAgentProcessManager {
       requireStorageStartup: effectiveCommand.supportsStorageStartup,
       requestTimeoutMs: this.requestTimeoutMs,
     });
+    // 封板后的旧 client 命令由 Service 的正式入口按原 workspace 重取 client；
+    // 这里只转发方法/参数，绝不绕过 service 直接拿 processManager 的裸 client。
+    client.setRetirementRecovery((method, params) =>
+      this.retirementRecoveryResolver
+        ? this.retirementRecoveryResolver(client, method, params)
+        : Promise.resolve(undefined),
+    );
     const registerNetworkCapture = () => {
       if (runtimePid) {
         const unregister = localRuntimeNetworkCapture.register(client, runtimePid);
@@ -1439,6 +1597,8 @@ export class ZCodeAgentProcessManager {
       if (this.processesByWorkspaceKey.get(workspaceKey) !== managed) return;
       if (client.storageStartup.isWaiting) this.clearIdleTimer(managed);
       else if (
+        !managed.idleProbe &&
+        !managed.idleSafetyUnsupported &&
         client.storageStartup.snapshot?.phase === "ready" &&
         client.pendingOperationRequestCount === 0
       ) {
@@ -1458,7 +1618,13 @@ export class ZCodeAgentProcessManager {
     client.storageStartup.onDidChange(publishStorage);
     publishStorage();
     if (this.idleTimeoutMs) {
-      client.onPendingRequestsDrained(() => this.scheduleIdleReclaim(workspaceKey, managed));
+      client.onPendingRequestsDrained(() => {
+        // runtime/prepareShutdown 自己的响应也会 drain；若此时重置完整 idle TTL，
+        // 会形成 prepare → drain → 再等 5 分钟的 busy 循环。探测期间只由探测结果调度下一次。
+        if (!managed.idleProbe && !managed.idleSafetyUnsupported) {
+          this.scheduleIdleReclaim(workspaceKey, managed);
+        }
+      });
     }
     const onSpawn = () => {
       if (managed.exited) return;

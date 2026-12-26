@@ -624,3 +624,114 @@
 - 提交前复核（本机实际执行）：`pnpm typecheck` 全仓 exit 0；`pnpm lint` 528 warnings / 0 errors、exit 0——task-row 新增 useRef 产生一条与 HEAD 既有 `dragOverlay` 提前返回（HEAD 235 行）同形的 rules-of-hooks 存量诊断，已按 Hooks 检查复核为非新增顺序问题，其余为存量 warning；`pnpm architecture:check -- --changed` violations 0 / new 0。Electron E2E 与本机包证据沿用前两条（final 工作树 9 spec 全绿），本轮未重跑。
 - 预检边界（如实登记）：本机缺 VS2022 C++ 工具集与 CMake（BuildTools 目录存在但无 MSVC），`test-windows-installer-preflight.ps1` 本机未跑；安装器/原生封装代码自 4.1.4 以来无改动（本轮与 4 个未推送提交均不触及），GitHub `windows-2022` runner 在构建内运行同一预检入口。macOS arm64 沿用 4.1.4 登记的托管 runner 容量风险（job 无法分配即取消、来源证明 job 依赖两平台成功）；如复现按维护者指示处理，不以线上重跑代替本机验证。
 - 构建：推送后核对 origin/main 完整 SHA，手动运行 Desktop Release Build（`desktop.yml`，`version=4.1.5`，`source_sha=推送提交`）。run 与产物核对结果由维护者后续发布时登记；本条不宣称包已可用。
+
+## 2026-12-05 ZCodium 4.1.5 双平台发布
+
+- 授权与文案：维护者逐条确认 Release 文案（与 CHANGELOG 4.1.5 条目一致，另加双平台说明与安装提示）后明确授权发布。发布 `v4.1.5`：经 `gh release create --target` 由 API 建轻量 tag，指向构建提交 `3692ceb12c7e9195011646816ba78c91fb40de43`（未走本机 git push，绕开 4.1.4 登记的 pre-push 对 tag ref 基线解析问题）；Release 标题 `ZCodium 4.1.5`，非草稿/非预发行，已设为 Latest；发布正文与确认稿逐字一致（仅尾部换行差异）。
+- 来源：run `47483698782`（attempt 1）5 job 全绿——authorize 21s、契约检查 4m1s、win x64 11m25s（含安装器进程/文件守卫预检）、mac arm64 8m32s（含 DMG 校验）、来源证明 30s。4.1.4 的 macOS 托管 runner 容量取消本次未复现；4.1.4「未取得来源证明」偏离本次不存在。
+- 附件（8 项，每平台 4 项）与核对（经本机登记代理出口下载至工作树 `.zcodium-validation/release-415`，本机实际执行）：
+  - `ZCodium-4.1.5-win-x64.exe` 216,013,710 字节，SHA-256 `29bd7d678a06fc60d26159da7274f979bbc4ea09467dfc63818c8aa9e57b890b`；`ZCodium-4.1.5-mac-arm64.dmg` 259,141,052 字节，SHA-256 `49c2f14086310970065a9c3283c9fb3896d9eb7feb6d925d7cf8a1df47dc23ef`。
+  - `.update.json` 的 version/platform/arch/name/size/sha512 与最终包逐项一致（SHA-512 Base64 本机重算相符）；`.build.json` sourceCommit/run/attempt 与本次 run 一致；`.sha256.txt` 内 6 项哈希与本机重算一致；GitHub Release 资产 digest 与本地文件 8/8 一致。
+  - `gh attestation verify --repo No-ni/ZCodium` 对全部 8 个文件（安装包与三类清单/校验文件）通过。
+- 未做（如实登记）：4.1.5 CI 包未在本机安装，覆盖安装、安装后首启、自动更新与真机验收未执行；Windows 覆盖安装与受管清理真机证据仍沿用 4.1.4 同日候选包，`ZC4-INSTALL-01/02`（真正 4.1.3 包、4.1.4→4.1.5 跨版本、文件锁、Apple Silicon 下载隔离/替换/失败恢复）与 `ZC4-GH-01` 两版实际升级/现网下载链仍待维护者后续安排。本机安装器原生预检仍因缺 VS2022 C++ 工具集/CMake 未跑，CI `windows-2022` 已跑同一入口并通过。
+- 影响：4.1.3 的 macOS 用户将直接收到 4.1.5 应用内更新（4.1.4 只发了 Windows）；实际升级链路仍待 `ZC4-GH-01` 复验，不据此宣称已验证。本机测试包（`4fd39b2c…`）与 CI 包同源同内容，仅供本机测试，未用作发行附件。
+
+## 2026-12-06 本机运行时与文档 MCP 空闲收尾
+
+- 基线：本地 `main` `3692ceb12`。在保留工作树内既有未提交改动的前提下，继续完成已授权的 phase 1/2：本机 chat CLI 安全空闲回收、设置页状态读取不隐式连接、四个官方文档 MCP 静态目录冷发现／首次使用连接／空闲释放；未实施 UI 内存优化或全局 MCP broker。
+- 收尾修复：CLI 生命周期控制器的 activation/restart flight 纳入进程级 session-work blocker；Host 空闲探测遇到明确封板错误会回收旧进程，worktree/准备释放等待正在进行的 idle probe。按需 MCP 的成功订阅才持有订阅 blocker；失败 subscribe 在途结束后撤销登记；connecting/授权状态已有空闲检查，真实状态收口后能释放；同配置 reload 不重置计时，配置变 eager 时 inflight 仍能正确减计数。借用子 agent 不再仅凭静态目录投影无法启动的工具。插件 MCP resolver 声明和按需工具目录加载助手恢复到分离、可编译的定义。
+- 回归：CLI focused 9 个测试文件 **96/96**（含 MCP static catalog/on-demand/connection-pool/resource-subscription、borrowed session、session lifecycle controller、protocol shutdown/settings）；CLI typecheck 与根 `pnpm typecheck` exit 0；CLI lint **0 errors / 86 warnings**（另有 3 项 pristine upstream line-count diagnostics），根 lint **525 warnings / 0 errors**；`architecture:check --changed` violations 0 / baseline 0 / new 0；`docs:stale-phrases:check` 在 2376 文件无 stale phrases；`git diff --check` 无 whitespace error（仅 Git 的 LF→CRLF 提示）。日志位于工作树隔离目录 `.zcodium-validation/memory-20261206/logs/`。
+- E2E 未通过亦未执行场景：设置页只读候选在 WDIO `onPrepare` 的官方插件缓存预热阶段失败，提示未生成 isolated cache 目录；清理钩子另有 `pwsh ENOENT`。因此不把候选写成 PASS。尚未在真实 Electron 中复核进程树、3.8 GB 占用构成变化或 RSS 降幅；上述代码级测试不能替代内存实测。
+- 未提交、未推送、未提 PR、未打包、未安装或触发工作流；没有关闭用户进程或访问真实 `.zcodium` 数据。
+
+## 2026-12-06 MCP 与本机 CLI 上游接缝收敛
+
+- 基线：`main` 的 `3692ceb12` → 工作树，官方文件来源以 `v4.0.0`（`a4b444514`）的 blob 核对；未拉取或同步上游。只移动本批定制策略，保留原 owner 的接口、时序与执行路径。随包目录改为在四个官方文档插件自己的定义上登记，`bundled-plugins.ts` 恢复为 HEAD。
+- 旧生产／构建文件（含根架构策略）：CLI 22 → 21 个（`+1054/-250` → `+601/-284`），App／根 17 → 17 个（`+988/-235` → `+882/-236`）。两组合计 39 → 38 个，`+2042/-485` → `+1483/-520`；不计测试、文档、新私有实现或四份生成目录。新增私有源码及契约示例 7 个、600 行，原未跟踪的按需助手另增 79 行。16 个测试／夹具、覆盖矩阵、场景目录、两份 README、四份生成目录与生成器共 25 个原文件按实施前快照逐字节一致。
+- CLI 定向回归：adapters 38/38、core 33/33；bootstrap 四文件首跑 51/52，`desktop-continuous` 的 shutdown 保留会话用例在 5 秒上限处超时。同文件两个交付模式以原 5 秒上限独立复核，桌面 1055ms、手机 replayable 978ms，2/2 通过；首次超时未复现，原因未证实。这里使用 fake app 和内存事件库，不是 Electron／手机实机。
+- 四个文档插件的 `catalog:check` 均通过，JSON 未改写。CLI SEA 资产的现有 Node 本地 fixture 选跑 8/8；验证的是版本和必需路径检查，不生成 SEA，也不证明正式交付 manifest 收录全部四份目录。
+- 固定 Node 24.14.0／pnpm 10.33.2：根 `typecheck`、桌面 `typecheck:e2e` 和 CLI 五包定向 `typecheck` 通过；未运行会触发依赖打包的 CLI Turbo 全量入口。根 lint 0 errors／525 warnings，两个相关 React 文件中 `McpSettingsSection.tsx` 有 3 条 `exhaustive-deps` 警告，未改动这些组件。CLI lint 首跑报告插件装配文件 801 行超门禁；只缩短内部装配函数名，恢复单行导入，不改门禁；之后 adapters build 与 CLI lint 通过（0 errors、86 warnings、3 项 upstream baseline）。
+- adapters 静态目录测试 3/3 通过；配置加载规则 14/15。唯一失败是 `skips the workspace directory when it cannot be inspected`：测试期待 300 字符路径触发 `ENAMETOOLONG`，隔离环境内同形 `stat` 实测返回 `ENOENT`，而该分支与 HEAD 完全一致地忽略 `ENOENT`，故警告数为 0。未改测试或产品逻辑，未重跑；此项属已知环境差异，测试命令仍返回失败。
+- 文档 stale phrase 检查扫描 2376 文件无命中；变更行相对链接／锚点核对发现一处 `docs/mcp-async-tool-catalog-cache.md` 的相对路径漏 `../`，已修正且复核文件与锚点有效。`git diff --check HEAD` 及所有 untracked 文件空白扫描通过；architecture check violations/baseline/new 均 0。
+- 仍未实测：设置页 MR、MCP 双时代协商、共享 CLI 的桌面与手机 E2E、真实进程树/RSS、远端和新旧 Host／Agent 组合。已有产物不能代表本轮源码，未启动 WDIO；上一条的预热失败仍是历史证据。此轮不修改现有配置键、空闲计时器换代、设置队列优先级或 Host 执行就绪缺口，不扩大产品行为。
+- 未暂存、提交、推送、打包、安装或触发工作流；本机验证使用工作树内隔离数据与日志。
+
+## 2026-12-06 手动 /compact 成功复位自动压缩熔断
+
+- 基线：本地 `main` `3692ceb12` + 工作树既有未提交改动。根因：自动压缩连续失败 3 次后进入 `circuit_breaker`，手动 `/compact` 成功只压缩历史，未清零 `autoCompactConsecutiveFailures`；只有 auto/reactive 成功会清零，因此同一 session runtime 后续一直跳过自动压缩。已在 `executeManualCompact` 的 `outcome === "compacted"` 后复位计数，`skipped` 不复位；阈值、内部重试、快速回填熔断和 auto/reactive 行为不变。定制记录见[产品边界](product-boundaries.md)与[压缩设计 M2](../../../apps/zcode-cli/docs/design/v2/compact/plan.md#m2-auto-compact)。
+- 回归：新增 `runtime-compact.test.ts` 用例「resets the auto compact circuit breaker after a successful manual compact」。修复前复现失败（手动 compact 后 `compactAttempts` 停在 4，断言 `expected 4 to be greater than 4`）；修复后通过。`compact-policy.test.ts` 30/30 通过。
+- `runtime-compact.test.ts` 全量 99 项：**91 passed / 8 failed**。8 项均为本机既有 Windows compact 文件恢复失败（read-state 重读、read-rule 跳过、restore 取消、post-compact read reminder ×2、approved plan 引用、reminder 清理、reactive tail resume）；移除本轮修复后同一套件为 90 passed / 9 failed，多出的唯一失败就是新增回归用例，故 8 项与本次改动无关，未记作通过。
+- 工程检查：CLI `typecheck` 34/34 tasks 成功（23 cached）；CLI `lint` 0 errors / 86 warnings / 3 项 pristine upstream line-count diagnostics，`compact.ts` 的 `ProviderContextUsageSnapshot` unused import 为既有告警，本轮未新增；`architecture:check --changed` violations 0 / baseline 0 / new 0；`git diff --check` 无空白错误（仅 `product-boundaries.md` 的 LF→CRLF 提示）。
+- 环境偏差：本机 Node `v24.18.0`（仓库 pin `24.14.0`）、pnpm `10.33.2`；裸 `pnpm` / `turbo` 不在 PATH，沿用工作树 `.tmp/bin` shim 与根 `node_modules/.bin` 运行；Turbo 实际使用根 `node_modules` 的 2.9.14（CLI 声明 `^2.4.0`），提示未在 CLI 目录找到本地安装。typecheck 34/34 成功，结果按实际执行记录。
+- 未验证：未启动 Electron/桌面或手机 E2E，未接真实 Provider；「3 次自动压缩失败 → 手动 `/compact` → 下一次达到阈值自动压缩」只由 fake model + 内存事件库单测覆盖，不等于桌面真机验收。未提交、推送、打包或安装。
+
+## 2026-12-07 手动 compact 与 MCP 设置待审 E2E 复验
+
+- 基线：本地 `main` `3692ceb12` + 保留的未提交工作树。针对 G11 手动 `/compact` 成功复位自动压缩熔断与 MR MCP 设置默认只读/显式探测，只执行两个隔离桌面回放；候选继续待人工 review，未转正、未进入 Docker/CI。
+- G11：`e2e-20261207-cacheproof-01` 1/1 通过（12.713s），报告 `.zcodium-validation/e2e-20261207-cacheproof/artifacts/summary.md`。同一 runtime 的前三次 auto compact 操作分别留下 failed marker 并继续 pendingAction，第四次跳过压缩且主请求完成；手动 `/compact` 成功后再次触发 auto compact 并成功，随后主请求继续。此候选结果不覆盖手动 skip/失败/取消、手机 replayable 或真实 Provider。
+- MCP：首次双 spec 回放 `e2e-20261207-focused-01` 中 G11 通过、MCP 候选失败；候选原断言将后台 draft/session 连接与设置 lane 混为全局 fixture start 数。修正候选以 `protocol-settings` lease/trace、最终 PID 和协议方法归属，不改 MCP 产品行为；`e2e-20261207-mcp-proof-02` 随后 1/1 通过（38.213s）。报告与脱敏协议/PID 证据在 `.zcodium-validation/e2e-20261207-mcp-proof/artifacts/`。刷新前设置 lane 无连接；显式刷新一次完成最终握手，协商 sibling 仅执行 `server/discover`；UI 保留工具数/检测时间并显示 probe-released、中性状态点；探测引用释放约 30.8 秒后观察最终 transport PID 退出；重进没有新 settings-lane 连接。
+- 隔离与边界：桌面/Agent 使用工作树源码与工作树 Electron，运行 staging 指向 `.zcodium-validation`；真实安装版可执行文件与真实用户配置未用作测试目标，未打包、安装或操作真实数据。loopback replay 不连接真实模型。WDIO 清理了每次 run 的隔离 HOME/cache；报告、日志及 worker 缓存仍保留在 `.zcodium-validation`，本轮未手工清理。不是整机写盘审计。
+- 尚未覆盖：Host 五分钟闲时回收与 Job Object、手机 replayable、真实官方插件 MCP 调用、配置保存触发 status、禁用行、`mcp-status` spawn 计数、OAuth/elicitation/多 workspace 迟到响应；MR01–03 仅按矩阵登记的桌面路径部分覆盖。实际安装包、发行、CI 与 formal fixture admission 均未验证或授权。
+- 本轮 E2E typecheck、相关定向 lint 与架构检查已通过；桌面运行使用 Node `24.18.0`（仓库 pin `24.14.0`）、Corepack pnpm `10.33.2`。文档最终核对记录见本次差异；未提交、推送、打包、安装或触发工作流。
+
+## 2026-12-07 资源生命周期真实 MCP 与 CLI 复核
+
+- 基线：本地 `main` `3692ceb12` + 保留的未提交工作树。本批只记录资源/G11 新功能复核；真实安装器、DMG、迁移和真实安装版验收属于其他版本发布事项，未加入本批待办，也未扩大授权。
+- A 工程与隔离：隔离工程 10 个文件 **123/123** 通过（此前记录的 120 为初值，现按 123 纠正）；root、E2E、CLI `typecheck` 通过；root lint **0 errors / 525 warnings**，CLI lint **0 errors / 86 warnings + 3 项既有 max-lines**；`test:architecture` **71 pass / 1 skip**，`architecture:check --changed` **changed 0 / new 0**；schema **8/8 compatible**。
+- A4 图谱与工程预算：图谱测试 **3/3** 通过（HEAD 为 426 节点/820 边；归一化后 428/820，仍有既有 2 个 unresolved）；E2E 预算工程 **27/27**，最终 `noEmit`/target lint/format 在真实工作树通过；fingerprint 保持 `cea15a521d6106673e24b47b21935b90ffa92f3decc0ebde13faa39bb6b32b5c`。
+- 构建与 driver：实际 Desktop 构建 **2 次**（第一次漏 bridge 失败，补 env 后第二次成功）+ CLI 构建 **1 次**。首次 WDIO 意外自动下载 Chromedriver 10m33s 后 worker 无断言；显式既有 driver 第二次 PASS。A4 审计缺首 env dump，无法证实精确下载路径；检查范围未见新增残留不等于无外写；未清外目录或安装版。后续禁下载，显式 driver SHA `f9c56eff31beb849312399cff43e6d1feb38062cd52a2dc0fa00b6b4b2660d54`。构建输出约 521MB 为文件大小估算，不是 SSD I/O 实测。
+- A3 新 bundle G11：artifact `.zcodium-validation/e2e-20261207-followup/artifacts/g11-a3-20261207-02`，**1/1 PASS，无 retry，case 24424ms**；events `failed 3 / retrying 6 / autocompleted 1 / manualcompleted 1`；同 session、目标 runtime PID 且无 exit。JSONL 重试事件不等于 UI attempt 行；case-local provider 不是生产 Provider。
+- B5 本机 CLI/Service（最终）：Host **18 pass / 0 fail / 4 skip**；CLI `b8ff…` + 源码 Service（`outHost 79e…` 只做 hash 核验，不是 bundle Host 执行）。默认 5 分钟 **300417ms**；project **300338ms**；busy **305994ms**；公开 `closeSession` 显式释放后 shared **300068ms**；cold resume 只出现一个新 runtime。必须区分：turn 完成后仍由 resident TTL 10 分钟保护，不是 turn 完成即 5 分钟退出。Job 测量 wrapper/grandchild/CLI `active=false`、`managedProcesses 0`，16 个 owned PID 全 dead。四文档 dist 未变，hash gate skip，复用 C3。证据 `.zcodium-validation/e2e-20261207-followup/host-final/fixtures/b5-summary.json` 与 `logs/final*.log`。旧 bundle 混合证据（300353ms）仅历史，不是最终候选。
+- C3 真实 MCP：adapter 真实 stdio 5/5、OAuth 22/22；四文档 doc-pool 3/3（冷目录 60 工具/0 server、四次真实 `open_document`、readResource 32 次、idle 重连、失败调用不重试）；小 catalog 3/3、core 6/6。sampling 仅负向：真实 `sampling/createMessage` 返回 `-32601`，工具调用 inflight 保护成立，但不能写成 sampling 成功；文档 server 未声明 `resources.subscribe`，真实 viewer 订阅仍是能力边界，通用 HTTP 订阅已覆盖 adapter。上述不批准新增端口或修改官方插件。
+- C5 代码审核修正：当前 real client dispose 同步 `rejectAll` 且 `closing` 阻止新代，C4 旧 probe 跨代迟到自然时序不可达，**不记确定 P1 生产故障**；policy 缺 current 防御，人工 delay 注入触发 2 个 manager + 1 个 policy 失败；已确认 null/undefined request 失败会再触发 `error.code` 的二次 TypeError。修复前源证据 `.zcodium-validation/e2e-20261207-followup/retirement/late-generation/evidence.json`。B6 仅最小 policy 修复运行中，尚无结果；新源码 freeze 仅该 policy 解除，旧 fingerprint 不自动算 final current。原 source E2E G11 pass 保留，但不与新 policy 混算。
+- D 桌面候选：compact circuit breaker 定向 5 passed / 97 skipped；UI 浏览器 status queue 1/1；G11 补强已由 A3 新 bundle 1/1 PASS（见上）。MR 主 spec、OAuth pending release、A→B 迟到隔离仍待最终结果；D4 的 MCP/viewer/strict mobile 仍无终态，未读取其 live 日志猜结果，strict mobile preflight 不等于产品手机通过。
+- 执行边界：本批测试数据与目标未使用真实用户目录或安装版；但 A4 driver 缺首 env dump，无法证明无外写，因此不能把该句扩成对所有系统写入的保证。真实安装/覆盖升级/卸载与迁移不因本批报告变成已验。
+- 既有失败保留：Windows 上 compact 8 项 restore 失败继续按既存失败登记；lint warnings 保留，未清理无关基线。
+- RSS：仍无 pre-change 同条件对照，不能声明降幅。现有 process-samples 来自不同场景/构建，只作历史非可比样本；不在本批重置工作树或运行安装版补齐基线。
+- 三个 generated 文件仍等 D matrix；graph 不再改动。本批之后等最终已到齐结果再更新。
+- 未提交、未推送、未打包、未安装或触发工作流；本批只为两份维护文档收口。
+
+## 2026-12-10 MCP 状态投影与 OAuth 状态刷新修复
+
+- 基线：本地 `main` `3692ceb12` + 工作树既有未提交改动。按前一验证报告修复三项缺陷：MR03 workspace 切换残留 `statusSnapshotPluginKey`/`statusSnapshotProbe`；插件 OAuth 状态隔离 E2E 无法收敛；ja/ko/ru 缺 5 个 MCP status key。
+- MR03：`setCurrentProjectPath`、`loadConfig` 与声明变化的 `commitState` 统一清空 `statusSnapshots`、`statusSnapshotPluginKey`、`statusSnapshotProbe`；`loadConfig` 补 in-flight status/connect 失效。临时仓库外 store 回归 3/3 通过（workspace 切换、loadConfig 作废旧 epoch、status 声明换绑），临时文件已删除。
+- OAuth 状态隔离根因：手动 connect 创建时插件列表尚未加载（声明 key 为空），connect 返回“待 OAuth + everything connecting”的部分快照后，插件列表加载完成；旧逻辑把带新 key 的 status 刷新当作声明变更，丢弃插件快照并保留空 key，导致插件授权 URL 不进快照、1s pending 轮询不启动，用户行永久停在 connecting。修复为：合并时取最新声明 key；status 真实执行且返回插件快照时换绑声明并保留旧检测规则；声明不匹配只限制插件行/probe，用户级快照继续投影。
+- i18n：ja/ko/ru 补齐 `disabledReason`、`notCheckedReason`、`probeReleasedReason`、`lastChecked`、`lastCheckedReleased`，保留 `{time}`；新增工程测试 `packages/ui/test/mcpStatusLocaleKeys.test.ts`（10/10），已登记 `scripts/engineering-test-files.json`。
+- E2E：`conversation-session-mcp-oauth-status-isolation` 修复前 1/1 失败（52.5s，稳定停在 everything connecting）；修复后同 spec 连续 3/3 通过（case 26.1s / 26.5s / 26.0s，单次 spec 约 43s）；格式收口后用最终源码复跑 1/1 通过（25.8s，spec 43s）。使用 `ZCODE_E2E_SKIP_BUILD=1`、`ZCODE_E2E_SKIP_AGENT_BUILD=1`、`ZCODE_E2E_SHARED_STAGE=0`；renderer 以 `ZCODE_ENV=test`、`VITE_ZCODE_E2E_STORE_BRIDGE=1` 重建，host/main 同环境重建。
+- 工程检查：根 `pnpm typecheck` exit 0；`pnpm lint` 525 warnings / 0 errors；`architecture:check --changed` violations 0 / baseline 0 / new 0；`test:architecture` 71 pass / 1 skip；`test:engineering-tools` 45/45；`docs:stale-phrases:check` 无过期短语。
+- 环境偏差：本机 Node `v24.18.0`（仓库 pin `24.14.0`）、Corepack pnpm `10.33.2`；裸 `pnpm` 不在 PATH，嵌套脚本用临时 `pnpm.cmd` 转发器执行；共享 stage 在 Windows 上出现一次 `EPERM rename`，后续运行以 `ZCODE_E2E_SHARED_STAGE=0` 规避，非产品错误。
+- 当批未验证：仓库无 MR03 workspace 切换 E2E，未执行真实桌面 A→B 切换；未跑默认 5 分钟 idle、全量 MCP E2E、打包/安装/覆盖升级。后续补测见下节；`out/` 为忽略的本地构建产物，未提交、推送、打包或安装。
+
+### 2026-12-10 MCP 产品场景补测
+
+- 基线不变：本地 `main` `3692ceb12` + 工作树既有未提交改动；Windows x64，复用现成 E2E 构建（`ZCODE_E2E_SKIP_BUILD=1`、`ZCODE_E2E_SKIP_AGENT_BUILD=1`、`ZCODE_E2E_SHARED_STAGE=0`），所有 E2E home/artifact 指向系统临时目录。临时 spec、store 测试、代理脚本和系统临时目录均已在收尾删除，仓库只保留本记录与维护状态。
+- #1/#2 workspace 往返：临时 store 套件与真实桌面 E2E 各覆盖一次。store 12/12 证明 A→B 清空快照、插件声明 key、probe；B→A 重新加载为未检测；迟到 A 结果按 epoch 丢弃；同一 workspace 离开再回来保留检测。桌面 E2E 1/1（15.2s）证明 A 的 connected+released 转中性点并显示“连接已释放”、error 行红点、disabled 行压过运行时快照、B 不出现 A 的行/工具数/检测时间/授权入口，回到 A 后重新检测且离开设置再回来保留上次检测。
+- #3/#5 插件停用、卸载、升级与信任：store 用例证明停用后状态/授权/工具数一起消失，卸载或版本变化后旧运行时快照按声明 key 过滤，手动检测中途换绑最新插件 key，信任决定作废在途结果并清空授权/工具数/probe，迟到合并不能复活。真实插件安装→启用→停用→卸载的桌面时序本轮未跑，仍待补。
+- #4 旧 Agent/Host：临时旧 Agent 代理 + 真实 CLI + 服务级测试通过。冷启动 `mode=status` 返回空 `statuses`/`executed=false` 且不启动进程；显式 connect 成功后 `mode=status` 收到无法识别 `mode` 的 `-32602` 时返回稳定 `ZCODE_AGENT_MCP_STATUS_MODE_UNSUPPORTED`，status 请求数为 1、connect 次数不变，未降级为隐式连接；最终显式 connect 仍可 connected。桌面 UI E2E 仍被 E2E 自定义 Agent 命令的 `Storage preparation failed: unsupported_runtime` 阻塞，属测试入口限制，不是产品行为结论。
+- #7 空闲回收：真实 service + CLI 以缩短阈值验证内部 cwd 的 chat、plugin 管理、mcp-status 三条进程通道各启动 2 次、共 6 次 `idle-timeout` 退出后再次请求可重新拉起；bootstrap `runtime/prepareShutdown` 在 permission 交互挂起时返回 `safe:false/pendingInteractions`，注销后空闲窗口到点才 `safe:true`。默认真实 5 分钟墙钟未等待，验证的是同一策略与三通道行为。
+- #6 多状态同屏：真实 E2E 中 connected+released、error、disabled、untrusted、未检测同时存在时，停用优先于运行时快照，released 的 connected/connecting 只转中性点，error 保留红点，工具数与检测时间按行独立展示。
+- #8 OAuth 取消、过期、回调失败与重启：临时 adapter 用例 4/4。`access_denied` 310ms 内收敛为 `failed/oauth_authorization_failed`；匹配 state 但缺 code 的回调立即失败；500ms 事务 TTL 到点 575ms 内返回 failed 并清空 pending；调用方 500ms 等待预算只返回带授权 URL 的 connecting 快照，后台事务继续。回调层回归 4/4（错误 state 继续等待、拒绝/缺码立即 settle）。租约回归首跑 4/5：死进程占用的 lease 可回收、过期 pending 不再可见，唯一失败是旧测试在 Windows 盘符 `C:` 上断言完整路径不含冒号；已改为只检查 `basename(leasePath)`，复跑 5/5，adapters `typecheck` 通过。
+- #9 失败、超时与配置损坏：临时 adapter 用例 2/2。握手挂起在 `timeoutMs:400` 下 811ms 收敛为 `failed/connection_timeout`；命令缺失快速收敛为 `failed/process_start_failed` 且工具数为 0。损坏配置回归 1/1：无效用户配置保留上一份已接受值，同时应用另一有效来源，不整批回退。store 12/12 证明成功后再失败会显示 error、清空工具数、推进检测时间并保留 `lastConnected`；connect 响应缺少仍在 connecting 的行时转 `status_unavailable`，不会无限转圈。
+- #10 手机窄屏与 ja/ko/ru：真实桌面 E2E 1/1（14.1s），390×844 下三语剩余设置页无横向溢出，三行都 fit viewport，状态点可见且不小于 8px，授权按钮有本地化 aria-label、可点击并实际调用 `shell.openExternal`，切换语言后 connected/error/connecting 不漂移。该用例验证的是桌面窗口的窄视口，不是手机真机或远控页面。
+- #11 会话内实际使用 MCP：OAuth 隔离 E2E 1/1（28.2s）包含真实 chat 对 stdio、普通 HTTP 和插件 OAuth MCP 的工具调用与 tool_result 续接；Plan mode MCP 权限 E2E 1/1（12.1s）覆盖非 destructive MCP 单次询问和 destructive 拒绝。插件 MCP skill 原 spec 首轮断言失败，但 Agent 日志已出现插件工具调用；已把原 spec 改为 helper 的 `advertisedToolName` 强等待（等待实际携带插件工具的请求），原路径复跑 1/1（19.9s）。异步启动 pending spec 只 1/6 通过：环境未准备 loopback 移动 Web 前端、缺少 `account:bigmodel-individual-coding-plan/claude-opus-5-5` 模型项且后续用例被前序 UI 状态级联阻塞；改用定向套件验证，连接池异步启动 3/3、adapter 异步快照 12/12、core MCP 启动门控 7/7、MCP server 等待器 27/27。
+- #12 安装与覆盖升级：`test-installer-nsh-smoke.mjs` 通过；办公插件资产 `sea-official-plugin-assets.test.mjs` 3/3、`build-sea.test.mjs` 的 skill-only 官方插件用例 1/1 通过。`test-installer-preserve-files.mjs` 首跑在 `backup-delete-success` 场景失败：安装成功后在 `customInstallVerifyExtractedFiles` 删除 retained backup 的 `RMDir /r` 未检查错误，也未写 `cleanup-backup-delete-failed path=...`。已修复：把 retained backup 清理抽成 `ZCodeDeleteRetainedBackup` 宏，删除前清错误、失败记录带路径的日志后继续安装；隔离夹具在模拟落盘验证成功时调用同一宏，覆盖真实删除路径。复跑 `test-installer-preserve-files.mjs` 全部场景通过，NSIS 冒烟同时通过；未构建、未安装、未覆盖升级，也未触发工作流。
+- 未闭合：真实插件安装/启停/卸载时序、旧 Agent 桌面 UI、桌面默认 5 分钟墙钟与真实进程树、桌面 OAuth 拒绝/超时/重启交互、手机真机、异步启动桌面 E2E，以及带签名/完整载荷的安装包与跨版本覆盖升级。`build-sea.test.mjs` 的依赖图用例因子进程找不到裸 `pnpm` 阻塞，属环境；未计入通过。
+
+### 2026-12-10 ZCodium 4.1.6 本机 Windows 安装包构建
+
+- 授权与范围：按用户“直接构建出 4.1.6 的安装包，本地安装测试”的明确要求，只做本机 Windows x64 构建；未提交、未推送、未打 tag、未触发工作流，构建阶段未安装（同日 22:33 由用户完成安装，见下条）。版本号仅在本地把 `package.json` 与 `package-lock.json` 根版本从 `4.1.5` 提升到 `4.1.6`；构建基于 `main` `3692ceb12` 加工作树既有未提交改动，不是从干净 tag 复现。
+- 工具链：`node scripts/check-workspace-freshness.mjs --no-fetch` 显示 `main` 与 `origin/main` 同步（ahead 0 / behind 0）；使用工作树 `.tmp/node-v24.14.0-win-x64` 的 Node 24.14.0 与 Corepack pnpm 10.33.2，和 `mise.toml` pin 一致；本机未安装 mise。首次曾由系统 Node 24.18.0 启动 pnpm，日志出现 engine warning，已改为直接用固定 Node 执行 `corepack.js` 创建临时 pnpm shim，并重跑 `prepare:desktop-runtime` 后才继续，最终编译和打包均由 24.14.0 执行。CMake 未在 PATH，按预检脚本支持的 `CMAKE` 变量使用 VS 2022 BuildTools 自带 CMake 3.31.6-msvc6。
+- 预检：`pwsh -NoProfile -File ./scripts/zcodium/test-windows-installer-preflight.ps1` 通过，报告 Visual Studio 17.14.37906.3 / MSVC v143 / Windows SDK 10.0.26100；安装器原生进程 helper 15/15 通过。
+- 构建环境：清空当前客户端注入的 `ZCODE_*` 运行时变量（含 `ZCODE_APP_VERSION=4.1.5`、已安装 4.1.5 的 builtin provider 路径、个人配置路径和 endpoint token），显式设置 `ZCODE_ENV=production`、`ZCODE_DESKTOP_DIST_DIR=dist-4.1.6`、`CSC_IDENTITY_AUTO_DISCOVERY=false`，避免测试后端身份、签名或旧运行时配置混入。
+- 构建链：`pnpm prepare:desktop-runtime` → `pnpm --filter @zcode/desktop build:no-runtime-assets` → `pnpm --filter @zcode/desktop bundle -- --os win --arch x64 --skip-prepare --skip-build`。编译元数据为 `appVersion=4.1.6`、`buildCommitId=3692ceb1`、`electronBuilderVersion=26.17.0`；electron-builder 使用 Electron 44.7.0，耗时约 529 秒；bundle 的运行时依赖闭包校验、Windows 安装清单复核和 500 MiB 体积门禁均通过，产物 212.4 MiB。
+- 产物：`packages/desktop/dist-4.1.6/ZCodium-4.1.6-win-x64.exe`，222,699,511 bytes；SHA256 `1b258e11e02aaa70a047f919f0cd02e65f58d0489f2d92b2cd3da0ac2b069ceb`；SHA512（base64）`GYrN075PHeLm6Z2lOEwNzORCNhCI6/4v+GgZVWGIZIy7JYWKC5tQ+yBn+30V7wKdIj9UxfP/oSlX/F2XliDErQ==`，与同目录 `latest.yml` 的 `version: 4.1.6`、`path`、`size` 和 `sha512` 一致。PE `ProductVersion`/`FileVersion` 均为 `4.1.6`，ProductName 为 `ZCodium`；`app.asar` 内 `@zcode/desktop` 版本也是 `4.1.6`。安装包 `$PLUGINSDIR/app-64.7z` 内含 `.zcode-install-manifest`，与构建目录清单 SHA256 同为 `8ea82956fdfaa4ad3cd904d4e78c86b70959e08bab8d7f491fb65302bdb25016`（2,922 行、235,995 bytes）。
+- 安装验证（同日 22:33，用户本机交互覆盖 4.1.5）：NSIS 日志走完 `installer-initialized mode=interactive` → `process-cleanup-completed` → `cleanup-backup-completed failed=0` → `installed-files-verified` → `install-completed`，retained backup `C:\Program Files\nslF9BD.tmp` 安装后已不存在；HKLM 卸载项为 `ZCodium 4.1.6`，安装目录 `C:\Program Files\ZCodium`，主程序 PE `ProductVersion=4.1.6.0`/`FileVersion=4.1.6`，`app.asar` 内版本 `4.1.6`。安装目录 `.zcode-install-manifest` 与构建清单 SHA256 一致，2,922 项逐项存在（缺失 0）。应用以 11 个进程运行，主进程 `Responding=True`，当前会话环境 `ZCODE_APP_VERSION=4.1.6`，Agent 预检实际使用 `resources\glm\zcode.cjs app-server`。安装后应用日志 0 error / 73 warn，CLI 日志 0 error / 3 warn，MCP 无错误。
+- 空闲内存观察（22:40–22:42）：插件/mcp-status 两条 Agent 泳道在 300000ms 空闲后先记录 `idle preparation pending`，22:41:55 `idle safety confirmed; reclaiming` 并以 code 0/idle-timeout 退出；进程数 11→10，工作集约 2.60GB→2.10GB。剩余主要为：主窗口 renderer 592MB、当前 chat Agent 258MB、main 257MB、Host 230MB、scheduler 187MB、extension host 178MB、GPU 173MB、preinstalled-tools 154MB、network 62MB。extension host 没有空闲回收，仍保留插件技能/命令的加载；插件休眠只回收 Agent/MCP 运行进程，不是卸载整个扩展宿主，因此 Task Manager 里仍会看到较大占用。
+- 已知非阻断项：启动日志 `Windows bundled runtime missing providers: glm` 是诊断仍按原生 `zcode-agent.exe` 查路径导致的误报，实际 Agent JS 入口存在并已启动；`BroadcastHub` / `task-realtime` 的 discriminator warning 在 2026-12-05 既有 E2E 日志同样出现；远端 builtin/灰度配置刷新失败按本地配置回退；CUA helper 为开源占位包未随包。覆盖安装保留旧 `.zcodium-install-manifest`（7,245 行）、`resources/web-remote`（16,625 文件、约 302.5 MB）、`resources/remote-assets`（约 69.6 MB）和 `resources/glm/zcode.cjs.bak*`（约 33 MB）；均不在 4.1.6 清单内，4.1.6 移动远控使用 `out/mobile-remote-control`，这些旧文件按未知文件保留边界不自动删除。
+- 签名与边界：electron-builder 明确记录 `no code signing certificate configured, signing is skipped`，`Get-AuthenticodeSignature` 为 `NotSigned`；这是本机测试包，不是正式发行包。真实安装与 4.1.5→4.1.6 覆盖升级已由用户本机完成并核验；未单独执行启动冒烟（当前会话即安装后的 4.1.6 运行态），手机远控、默认 5 分钟墙钟等仍未验证。`dist-4.1.6` 为忽略目录，构建日志和验证用临时解包在收尾删除。
+
+## 2026-12-26 ZCodium 4.1.6 提交与推送
+
+- 授权与范围：维护者指示「把最近的4.1.6的修改都提交一下吧，然后推送到github即可」。提交本地 `main` `3692ceb12` 之上的全部未提交改动（含未跟踪新增源码、测试、四份文档插件静态目录与运行时契约模块）并推送 `origin/main`；**不含打 tag、发布 Release、触发工作流或本机正式打包**。
+- 收尾同步：补写 `CHANGELOG.md` 的 4.1.6 条目；按 LF 归一化规则更新 `third-party/inventory.json` 中根 `package.json` 与四个文档插件 `package.json` 共 5 处输入哈希（未整表重跑 notices，避免本机 CRLF checkout 改写无关字节哈希），`node scripts/licenses.mjs check` 通过（2288 个实装包）。根 `package.json` 与 `package-lock.json` 版本已为 `4.1.6`。
+- 提交前复核（本机实际执行）：`pnpm typecheck` exit 0；`pnpm lint` 525 warnings / 0 errors、exit 0；`pnpm architecture:check -- --changed` violations 0 / baseline 0 / new 0（检查进程报告 Node v24.18.0 的 engine warning，仓库 pin 为 24.14.0，typecheck/lint 结果不受影响）。其余验证证据沿用上述 2026-12-06～12-10 各节，未在本轮重跑 Electron E2E。

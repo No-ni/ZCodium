@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { Buffer } from "node:buffer";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type {
   OAuthClientInformationMixed,
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
-import type { Logger } from "@zcode/contracts";
+import type { Logger, McpCatalogToolDescriptor, McpServerConfig } from "@zcode/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createSharedZCodeCredentialStore,
@@ -17,6 +17,7 @@ import {
 } from "../src/auth/shared-credentials.js";
 import { createMcpAdapter } from "../src/mcp/index.js";
 import { publishCanonicalCredentials } from "../src/mcp/oauth-credentials.js";
+import { createMcpConnectionPool } from "../src/mcp/pool.js";
 import { MCP_OAUTH_INTERACTIVE_REQUIRED_ERROR_CODE } from "../src/mcp/oauth-errors.js";
 import {
   createCredentialKeyPrefix,
@@ -250,6 +251,145 @@ describe("MCP OAuth client credentials e2e", () => {
       await rm(credentialsDir, { force: true, recursive: true });
     }
   });
+
+  it("keeps a real on-demand HTTP entry while OAuth authorization is pending after the caller stops waiting", async () => {
+    const authorizationRequests: Array<Record<string, string>> = [];
+    const authTokenRequests: Array<Record<string, string>> = [];
+    const mcpAuthorizations: string[] = [];
+    const registrationRequests: Array<Record<string, unknown>> = [];
+    const pkceChallenges = new Map<string, string>();
+
+    let authBaseUrl = "";
+    const authServer = await listen(
+      createServer(async (req, res) => {
+        await handleAuthorizationCodeAuthServerRequest(req, res, {
+          authBaseUrl,
+          authorizationRequests,
+          pkceChallenges,
+          registrationRequests,
+          tokenRequests: authTokenRequests,
+        });
+      }),
+    );
+    authBaseUrl = serverBaseUrl(authServer);
+
+    let mcpUrl = "";
+    const resourceMetadataPath = "/.well-known/oauth-protected-resource/mcp";
+    const mcpServer = await listen(
+      createServer(async (req, res) => {
+        await handleProtectedMcpRequest(req, res, {
+          authBaseUrl,
+          authorizations: mcpAuthorizations,
+          mcpUrl,
+          resourceMetadataPath,
+        });
+      }),
+    );
+    mcpUrl = `${serverBaseUrl(mcpServer)}/mcp`;
+
+    // 数据根不固定本轮批次日期目录，与 mcp-docs-idle 同一约定。
+    const realRoot = resolve(
+      import.meta.dirname,
+      "../../../../..",
+      ".zcodium-validation",
+      "mcp-real",
+    );
+    await mkdir(realRoot, { recursive: true });
+    const credentialsDir = await mkdtemp(join(realRoot, "oauth-pending-"));
+    const credentialStore = createSharedZCodeCredentialStore({
+      env: { ZCODE_CREDENTIAL_SECRET: "mcp-oauth-pending-e2e-secret" },
+      filePath: join(credentialsDir, "credentials.json"),
+    });
+    const authorizationUrls: string[] = [];
+    const adapter = createMcpAdapter({
+      mcpOAuth: {
+        authorizationTimeoutMs: 10_000,
+        credentialStore,
+        // 只发布授权链接、不完成回调：模拟用户在浏览器中尚未授权。
+        openAuthorizationUrl: async ({ authorizationUrl }) => {
+          authorizationUrls.push(authorizationUrl);
+        },
+      },
+    });
+    const pool = createMcpConnectionPool({
+      createAdapter: () => adapter,
+      idleGraceMs: 0,
+      onDemandIdleMs: 100,
+    });
+    const lease = pool.acquireLease({ sessionId: "oauth-pending" });
+    const serverName = "oauth-pending";
+    const catalogTool: McpCatalogToolDescriptor = {
+      serverName,
+      toolName: "oauth_ping",
+      name: "mcp__oauth-pending__oauth_ping",
+      description: "oauth protected ping",
+      inputSchema: { type: "object", properties: {} },
+      visibility: ["model", "app"],
+    };
+    const config: McpServerConfig = {
+      type: "http",
+      url: mcpUrl,
+      oauth: { type: "authorization_code", scope: MCP_SCOPE },
+      activation: "on-demand",
+      staticToolCatalog: { key: "oauth-pending@test", tools: [catalogTool] },
+    } as McpServerConfig;
+    const controller = new AbortController();
+
+    try {
+      await lease.connectConfiguredServers(
+        { [serverName]: config },
+        {
+          deferredServerNames: [serverName],
+          workingDirectory: credentialsDir,
+          workspaceIdentity: "oauth-pending-workspace",
+        },
+      );
+      const call = lease
+        .callTool({ serverName, toolName: "oauth_ping" }, { signal: controller.signal })
+        .catch((error: unknown) => error);
+
+      await vi.waitFor(() => expect(authorizationUrls).toHaveLength(1), { timeout: 5_000 });
+      const pendingSnapshot = lease.getToolSnapshot()[serverName];
+      expect(pendingSnapshot?.status.status).toBe("connecting");
+      expect(pendingSnapshot?.status.authorization?.authorizationUrl).toBe(authorizationUrls[0]);
+      expect(pool.hasIdleBlockingWork()).toBe(true);
+
+      // 超过 idle 窗口后仍不能释放：授权链接已发布但授权尚未完成。
+      await new Promise((resolveWait) => setTimeout(resolveWait, 350));
+      expect(pool.stats().activeConnections).toBe(1);
+      expect(lease.getToolSnapshot()[serverName]?.status.authorization).toBeDefined();
+
+      // caller 提前结束等待也不能取消共享授权/连接；entry 继续保留到明确释放。
+      controller.abort(new Error("caller stopped waiting"));
+      await call;
+      await new Promise((resolveWait) => setTimeout(resolveWait, 350));
+      expect(pool.stats().activeConnections).toBe(1);
+      expect(lease.getToolSnapshot()[serverName]?.status.authorization).toBeDefined();
+      console.info(
+        `[mcp-real] oauth pending authorization-urls=${authorizationUrls.length} initializations=0 active=1 after-caller-stop=1`,
+      );
+
+      // 授权在后台完成后仍由同一 entry 接管；调用方无需重发首请求即可使用连接。
+      await followAuthorizationRedirect(authorizationUrls[0]!);
+      await vi.waitFor(
+        () => expect(lease.getToolSnapshot()[serverName]?.status.status).toBe("connected"),
+        { timeout: 5_000 },
+      );
+      expect(mcpAuthorizations).toContain(`Bearer ${OAUTH_ACCESS_TOKEN}`);
+      await expect(lease.callTool({ serverName, toolName: "oauth_ping" })).resolves.toMatchObject({
+        content: [{ type: "text", text: "pong" }],
+      });
+      await vi.waitFor(() => expect(pool.stats().activeConnections).toBe(0), { timeout: 5_000 });
+      console.info(
+        `[mcp-real] oauth completed authorization-urls=1 active=1 then-idle-released=1 tool=pong`,
+      );
+    } finally {
+      await lease.close();
+      await pool.close();
+      await adapter.close();
+      await rm(credentialsDir, { force: true, maxRetries: 20, recursive: true, retryDelay: 100 });
+    }
+  }, 15_000);
 
   it("runs a single interactive authorization transaction for concurrent adapters sharing one credential file", async () => {
     const authorizationRequests: Array<Record<string, string>> = [];

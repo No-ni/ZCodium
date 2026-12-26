@@ -1237,6 +1237,8 @@ async function writeDocumentPluginFixtures(root) {
   ]) {
     await writeTestFile(root, `packages/${name}-plugin/.zcode-plugin/plugin.json`, "{}");
     await writeTestFile(root, `packages/${name}-plugin/skills/${skill}/SKILL.md`, "");
+    // 静态工具目录是四个文档插件冷启动按需发现的必需 seed 资产。
+    await writeTestFile(root, `packages/${name}-plugin/tool-catalog.json`, "{}");
     for (const path of [
       "scripts/zcode_libreoffice.py",
       "scripts/libreoffice-profile/user/registrymodifications.xcu",

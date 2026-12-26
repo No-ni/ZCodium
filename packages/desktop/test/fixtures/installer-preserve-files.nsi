@@ -115,4 +115,11 @@ Section
   FileOpen $0 "$INSTDIR\remove-result.txt" w
   FileWrite $0 "$1"
   FileClose $0
+  ; 模拟正式安装的落盘验证阶段：仅当旧卸载成功且新主程序确实是文件时清理 retained backup。
+  !ifndef BUILD_UNINSTALLER
+    StrCmp $R0 "0" 0 zcodeSkipRetainedBackupCleanup
+    IfFileExists "$INSTDIR\ZCode.exe\*" zcodeSkipRetainedBackupCleanup
+      !insertmacro ZCodeDeleteRetainedBackup zcodeFixtureRetainedBackup
+    zcodeSkipRetainedBackupCleanup:
+  !endif
 SectionEnd

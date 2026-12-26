@@ -8,13 +8,15 @@
 
 ## 问题
 
-每个 workspace runtime 对应一个常驻 `zcode-cli app-server --stdio` 进程。进程内每个已加载
-session 都持有完整 `ZCodeApp`、内存事件库、MCP/runtime 接线和 V4 publisher。正常切换 task、
-关闭 pane 或切 workspace 不会删除持久 session，因此同一 CLI 进程浏览过的 session 越多，
-常驻内存越大。
+Host 按[共享 CLI 分配规则](shared-task-cli.md#目标与分配规则)把一个或多个 workspace 绑定到
+`zcode-cli app-server --stdio`。每个已加载 session 都持有完整 `ZCodeApp`、内存事件库、
+MCP/runtime 接线和 V4 publisher。正常切换 task、关闭 pane 或切 workspace 不会删除持久
+session，因此同一 CLI 进程浏览过的 session 越多，常驻内存越大。
 
 本功能只解决**单个 CLI 进程内已加载 session 的空闲生命周期与突发数量**。它不做跨
-workspace 的全局池，也不按 RSS 设置硬上限。
+CLI 进程的全局池，也不按 RSS 设置硬上限。物理 CLI 进程自身的空闲退出是另一层策略：
+见[共享 CLI 的进程空闲回收](shared-task-cli.md#进程空闲回收与安全封板)；本池先把
+resident session 按本文规则释放，CLI 的 `runtime/prepareShutdown` 再确认整进程安全。
 
 ## 产品合同
 
@@ -189,6 +191,7 @@ runtime 的权威查询必须覆盖它所拥有且会触碰 session/runtime 状�
 ```text
 AgentRuntime.hasResidencyBlockingWork()
   = active turn / turn-start reservation
+  || off-peak execution lifecycle（automation／闲时触发且未 terminal）
   || runtime command queue / drain
   || task registry 中 running background Bash / Agent / Workflow / MCP monitor
   || detached session title / goal title 生成与 fallback 持久化

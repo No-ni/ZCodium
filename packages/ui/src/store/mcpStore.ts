@@ -14,6 +14,7 @@ import type {
   NativeMcpServerRecord,
   ZCodeMcpListMode,
   ZCodeMcpServerStatusSnapshot,
+  ZCodeMcpStatusProbeMetadata,
   ZCodeMcpServer,
 } from "@zcode/shared";
 import { convertToZCodeAgentMcpServer } from "@zcode/shared";
@@ -58,6 +59,8 @@ interface McpStoreState {
   nativeServers: NativeMcpServerRecord[];
   servers: ZCodeMcpServer[];
   statusSnapshots: Record<string, ZCodeMcpServerStatusSnapshot>;
+  statusSnapshotPluginKey?: string;
+  statusSnapshotProbe?: ZCodeMcpStatusProbeMetadata;
   currentProjectPath: string;
   currentWorkspaceIdentity?: string;
   currentAuthorityKey?: string;
@@ -118,6 +121,7 @@ interface McpStoreState {
     error?: string,
     options?: UpdateServerStatusOptions,
   ) => void;
+  applyServerTrustDecision: (id: string, declarationDigest: string, trusted: boolean) => void;
   beginServerStatusListRefresh: (mode?: ZCodeMcpListMode) => number;
   markServerStatusListRefreshFailed: (
     error: string,
@@ -128,6 +132,8 @@ interface McpStoreState {
     statuses: Record<string, ZCodeMcpServerStatusSnapshot>,
     requestEpoch: number,
     mode?: "connect" | "status",
+    probe?: ZCodeMcpStatusProbeMetadata,
+    pluginKey?: string,
   ) => void;
   getServer: (id: string) => ZCodeMcpServer | undefined;
   setCurrentProjectPath: (
@@ -165,6 +171,23 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
   }
 
   /**
+   * 状态投影是一个整体：快照、探测声明身份和探测元数据必须同时清空。
+   * Bug 原因：workspace 切换/配置重载只清 statusSnapshots，残留的 pluginKey/probe
+   * 会被新 workspace 的首个 status merge 当成同一声明探测继续沿用。
+   */
+  function clearStatusProjection(): {
+    statusSnapshots: Record<string, ZCodeMcpServerStatusSnapshot>;
+    statusSnapshotPluginKey: undefined;
+    statusSnapshotProbe: undefined;
+  } {
+    return {
+      statusSnapshots: {},
+      statusSnapshotPluginKey: undefined,
+      statusSnapshotProbe: undefined,
+    };
+  }
+
+  /**
    * 读写通道只看当前绑定的目标。
    *
    * Bug 原因：远端「用户」目标只有 home 路径与 authority、没有 workspace identity。旧逻辑无 identity
@@ -192,16 +215,32 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
     const state = get();
     const nextConfig = partial.config ?? state.config;
     const nextNativeServers = partial.nativeServers ?? state.nativeServers;
+    const servers = buildServerList(
+      nextConfig,
+      nextNativeServers,
+      state.enabledStates,
+      state.deletedPreloadMcpServers,
+      state.servers,
+    );
+    const declarationsChanged =
+      servers.length !== state.servers.length ||
+      servers.some((server, index) => {
+        const previous = state.servers[index];
+        return (
+          !previous ||
+          server.id !== previous.id ||
+          server.enabled !== previous.enabled ||
+          server.scope !== previous.scope ||
+          server.file?.filePath !== previous.file?.filePath ||
+          JSON.stringify(server.config) !== JSON.stringify(previous.config)
+        );
+      });
+    if (declarationsChanged) invalidateStatusListRequests();
     return {
       config: nextConfig,
       nativeServers: nextNativeServers,
-      servers: buildServerList(
-        nextConfig,
-        nextNativeServers,
-        state.enabledStates,
-        state.deletedPreloadMcpServers,
-        state.servers,
-      ),
+      ...(declarationsChanged ? clearStatusProjection() : {}),
+      servers,
     };
   }
 
@@ -286,13 +325,15 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
       const enabledStates: Record<string, boolean> = {};
       const deletedPreload = new Set<string>(safeReadJson<string[]>(MCP_DELETED_PRELOAD_KEY, []));
       const servers = buildServerList(config, [], enabledStates, deletedPreload, []);
+      // 重载配置会替换列表来源；在途 status/connect 结果必须作废，且不能只清快照。
+      invalidateStatusListRequests();
       set({
         config,
         nativeServers: [],
         enabledStates,
         deletedPreloadMcpServers: deletedPreload,
         servers,
-        statusSnapshots: {},
+        ...clearStatusProjection(),
         isConfigLoaded: true,
       });
     },
@@ -542,6 +583,37 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
       }));
     },
 
+    applyServerTrustDecision: (id, declarationDigest, trusted) => {
+      const server = get().servers.find((item) => item.id === id);
+      if (!server?.workspaceTrust || server.workspaceTrust.declarationDigest !== declarationDigest)
+        return;
+      invalidateStatusListRequests();
+      set((state) => {
+        const statusSnapshots = { ...state.statusSnapshots };
+        delete statusSnapshots[server.name];
+        return {
+          statusSnapshots,
+          servers: state.servers.map((item) =>
+            item.id !== id || !item.workspaceTrust
+              ? item
+              : {
+                  ...item,
+                  // Host 已确认精确摘要；授权不等于连接成功，撤销也不能沿用旧探测结果。
+                  status: !item.enabled ? "disabled" : trusted ? "unknown" : "untrusted",
+                  workspaceTrust: { ...item.workspaceTrust, trusted },
+                  statusProbe: undefined,
+                  authorization: undefined,
+                  error: undefined,
+                  failureKind: undefined,
+                  serverRequestId: undefined,
+                  toolCount: undefined,
+                  lastConnected: undefined,
+                },
+          ),
+        };
+      });
+    },
+
     beginServerStatusListRefresh: (mode = "connect") => {
       statusListEpochs[mode] += 1;
       const requestEpoch = statusListEpochs[mode];
@@ -602,19 +674,39 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
       }));
     },
 
-    mergeServerStatusSnapshots: (statuses, requestEpoch, mode = "connect") => {
-      if (requestEpoch !== statusListEpochs[mode]) {
-        return;
-      }
+    mergeServerStatusSnapshots: (statuses, requestEpoch, mode = "connect", probe, pluginKey) => {
+      if (requestEpoch !== statusListEpochs[mode]) return;
+      if (mode === "connect") statusListEpochs.status += 1;
       set((state) => {
-        const nextStatusSnapshots =
-          mode === "status" ? { ...state.statusSnapshots, ...statuses } : statuses;
+        const samePluginProbe = pluginKey === state.statusSnapshotPluginKey;
+        // 修复原因：插件列表可能晚于手动 connect 请求加载，connect 结果会沿用旧（空）声明 key；
+        // 之后带新 key 的 status 刷新若继续按“声明已变”丢弃插件快照并保留旧 key，
+        // 插件 OAuth 授权 URL 永远进不了快照，pending 轮询不会启动，用户 MCP 会停在部分快照。
+        // status 只要真实执行并返回插件快照，就以本次请求的声明身份换绑，空观察不得清历史检测。
+        const hasPluginStatuses = Object.keys(statuses).some((name) => name.startsWith("plugin:"));
+        const rebindPluginProbe =
+          mode === "connect" || (probe?.executed === true && hasPluginStatuses);
+        const baseSnapshots =
+          rebindPluginProbe && !samePluginProbe
+            ? Object.fromEntries(
+                Object.entries(state.statusSnapshots).filter(
+                  ([name]) => !name.startsWith("plugin:"),
+                ),
+              )
+            : state.statusSnapshots;
+        const nextSnapshots = mode === "connect" ? statuses : { ...baseSnapshots, ...statuses };
         return {
-          statusSnapshots: nextStatusSnapshots,
-          servers: mergeMcpServerStatusSnapshots(state.servers, nextStatusSnapshots, {
-            // Bugfix：OAuth 轮询的 status-only 响应可能只包含 pending 子集。
-            // 缺失项不能按全量 mcp/list 处理，否则会把其他 MCP 误标为 agent 未返回。
+          statusSnapshots: nextSnapshots,
+          statusSnapshotPluginKey: rebindPluginProbe ? pluginKey : state.statusSnapshotPluginKey,
+          statusSnapshotProbe: rebindPluginProbe
+            ? probe
+            : probe?.released === true && samePluginProbe
+              ? probe
+              : state.statusSnapshotProbe,
+          servers: mergeMcpServerStatusSnapshots(state.servers, statuses, {
+            // 没有新快照时保留同配置的上次检测，但不能把旧快照再次合并到被编辑的行。
             markMissingConnectingAsError: mode !== "status",
+            probe,
           }),
         };
       });
@@ -648,7 +740,7 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
         currentAuthorityKey: normalizedAuthorityKey,
         currentDirectoryService: directoryService ?? null,
         nativeServers: nextNativeServers,
-        statusSnapshots: {},
+        ...clearStatusProjection(),
         servers: buildServerList(
           config,
           nextNativeServers,

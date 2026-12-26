@@ -4521,6 +4521,13 @@ const enUS: Record<string, string> = {
   "settings.mcp.status.connectingReason": "Connecting to the MCP runtime.",
   "settings.mcp.status.errorReason": "The MCP server failed to connect.",
   "settings.mcp.status.disconnectedReason": "The MCP server is not connected.",
+  "settings.mcp.status.disabledReason": "The MCP server is disabled.",
+  "settings.mcp.status.notCheckedReason":
+    "Not checked yet. Run a manual check to get the current connection status.",
+  "settings.mcp.status.probeReleasedReason":
+    "The last check connected ({time}); the probe connection was released. Run a manual check for the current status.",
+  "settings.mcp.status.lastChecked": "Last checked: {time}",
+  "settings.mcp.status.lastCheckedReleased": "Last checked: {time} (connection released)",
   "settings.mcp.status.unknownReason": "The MCP server status is unavailable.",
   "settings.mcp.failure.config_invalid":
     "The MCP configuration is invalid. Check the server settings.",

@@ -13,6 +13,11 @@ import { listMcpServers } from "../src/zcode-protocol/mcp.js";
 import { createMcpAdapter } from "@zcode/adapters/mcp";
 import type { ZCodeProtocolAgentServerContext } from "../src/zcode-protocol/server-types.js";
 
+// 这里检查协议投影与连接选项，不初始化或连接测试环境的官方插件。
+vi.mock("../src/app/startup-marks.js", () => ({
+  resolveStartupPlugins: async () => ({ mcpServers: {} }),
+}));
+
 describe("mcp protocol contracts", () => {
   it("registers mcp/list", () => {
     expect(zcodeProtocolMethods.mcpList).toBe("mcp/list");
@@ -156,6 +161,9 @@ describe("mcp/list connection revalidation", () => {
             connectConfiguredServers: async () => ({ statuses, tools: [] }),
             // 设置页读取会经过工作区信任 guard：被拦截的声明在连接准入处断开。
             disconnectServer: async () => undefined,
+            // 保留探测 lease，覆盖 status 模式复用快照的诊断投影；真实 release 由
+            // mcp-settings-workspace-switch 的显式释放用例覆盖。
+            hasIdleBlockingWork: () => true,
           },
         },
       } as unknown as ZCodeProtocolAgentServerContext;

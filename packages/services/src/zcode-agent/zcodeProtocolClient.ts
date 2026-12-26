@@ -1,5 +1,8 @@
 import {
+  resolveWorkspaceKey,
+  zcodeProtocolErrorCodes,
   zcodeProtocolMethods,
+  zcodeRuntimeAdmissionSealedReason,
   sessionLifecycleParamsSchema,
   sessionLifecycleActivationParamsSchema,
   zcodeRuntimeCapabilitiesSchema,
@@ -18,7 +21,14 @@ import type {
   ZCodeProtocolRequestId,
   ZCodeProtocolTrace,
 } from "@zcode/shared";
-import type { V4Method } from "@zcode/shared/zcode-protocol-v4";
+import {
+  V4_METHODS,
+  commandsQueryParamsSchema,
+  parseConversationTopic,
+  parseSessionsIndexTopic,
+  parseWorkspaceConfigTopic,
+  type V4Method,
+} from "@zcode/shared/zcode-protocol-v4";
 import type { z } from "zod";
 import type { ZCodeProtocolTransport } from "./zcodeProtocolTransport.js";
 
@@ -54,6 +64,11 @@ interface ZCodeProtocolClientRequestOptions {
   invalidateConnectionOnTimeout?: boolean;
   /** 观测不得参与 runtime 健康判定或业务空闲续期；默认保持业务请求语义。 */
   lifecycle?: "operation" | "observation";
+  /**
+   * 只读状态探测可显式禁止封板后的自动重取，避免展示请求隐式拉起新 CLI。
+   * 只对已证明“dispatch 前被拒”的封板错误生效，不影响其它请求。
+   */
+  allowRetirementRecovery?: boolean;
   signal?: AbortSignal;
   trace?: ZCodeProtocolTrace;
   timeoutMs?: number;
@@ -70,6 +85,157 @@ class ZCodeProtocolClientError extends Error {
     super(message);
     this.name = "ZCodeProtocolClientError";
   }
+}
+
+function isRuntimePreparingShutdownError(error: unknown): boolean {
+  if (
+    error === null ||
+    typeof error !== "object" ||
+    (error as { code?: unknown }).code !== zcodeProtocolErrorCodes.runtimePreparingShutdown
+  ) {
+    return false;
+  }
+  const data = (error as { data?: unknown }).data;
+  return (
+    data !== null &&
+    typeof data === "object" &&
+    (data as { reason?: unknown }).reason === zcodeRuntimeAdmissionSealedReason
+  );
+}
+
+/** 协议参数里可证明 workspace 归属的显式事实；不包含任何猜测或物理 key 推断。 */
+export interface ZCodeRetirementWorkspaceFacts {
+  /** 已由协议给出、可直接按已登记 key 回查的隔离键。 */
+  workspaceIds: string[];
+  /** 已由协议给出的 sessionId；调用方须用 client 已登记归属表解析。 */
+  sessionIds: string[];
+}
+
+function isProtocolRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * 按现有协议 schema 和公开 topic 解析规则提取封板重试的 workspace 证据。
+ *
+ * 只认协议显式字段：
+ * - workspace ref（workspaceKey，或 workspacePath + workspaceIdentity 的隔离键）
+ * - 顶层 workspaceId（如 sessionsIndex/reconcile）
+ * - sessionId/sessionID/envelope.sessionId
+ * - conversation/<sessionId>、sessions-index/<workspaceId>、workspace-config/<workspaceId>
+ * - commands/query 的 commands[].sessionId（null 是全局桶，不参与归属）
+ *
+ * 解析结果必须再与 client 已登记的 workspace/session 归属交叉校验；这里不按
+ * 字符串内容猜测、不推断进程池 key，也不做“唯一 workspace”回退。
+ */
+export function extractRetirementWorkspaceFacts(
+  method: string,
+  params: unknown,
+): ZCodeRetirementWorkspaceFacts {
+  const data = isProtocolRecord(params) ? params : {};
+  const workspaceIds = new Set<string>();
+  const sessionIds = new Set<string>();
+
+  const collectWorkspaceRef = (value: unknown): void => {
+    if (!isProtocolRecord(value)) return;
+    // ref 自带的 workspaceKey 是唯一身份；worktree 会话的 cwd 不能当 owner。
+    if (typeof value.workspaceKey === "string" && value.workspaceKey.trim().length > 0) {
+      workspaceIds.add(value.workspaceKey.trim());
+      return;
+    }
+    if (typeof value.workspacePath === "string" && value.workspacePath.length > 0) {
+      workspaceIds.add(
+        resolveWorkspaceKey({
+          workspacePath: value.workspacePath,
+          ...(typeof value.workspaceIdentity === "string"
+            ? { workspaceIdentity: value.workspaceIdentity }
+            : {}),
+        }),
+      );
+    }
+  };
+  if (isProtocolRecord(data.workspace)) collectWorkspaceRef(data.workspace);
+  else collectWorkspaceRef(data);
+
+  if (typeof data.workspaceId === "string" && data.workspaceId.trim().length > 0) {
+    workspaceIds.add(data.workspaceId.trim());
+  }
+
+  const collectSession = (value: unknown): void => {
+    if (typeof value === "string" && value.length > 0) sessionIds.add(value);
+  };
+  collectSession(data.sessionId);
+  collectSession(data.sessionID);
+  if (isProtocolRecord(data.envelope)) collectSession(data.envelope.sessionId);
+
+  if (typeof data.topic === "string") {
+    const topicWorkspaceId =
+      parseSessionsIndexTopic(data.topic) ?? parseWorkspaceConfigTopic(data.topic);
+    if (topicWorkspaceId) workspaceIds.add(topicWorkspaceId);
+    collectSession(parseConversationTopic(data.topic));
+  }
+
+  if (method === V4_METHODS.commandsQuery) {
+    // strict schema 先证明形状；commands[].sessionId 是唯一归属事实来源。
+    const query = commandsQueryParamsSchema.safeParse(params);
+    if (query.success) {
+      for (const key of query.data.commands) {
+        if (key.sessionId !== null) collectSession(key.sessionId);
+      }
+    }
+  }
+
+  return { workspaceIds: [...workspaceIds], sessionIds: [...sessionIds] };
+}
+
+/** 已登记归属的解析结果；sessionIds 用于在新 client 上重建同一批 session 归属。 */
+export interface ZCodeRetirementWorkspaceSelection<T> {
+  target: T;
+  sessionIds: string[];
+}
+
+/**
+ * 用 client 已登记的 workspace/session 归属解析重试目标。
+ *
+ * - 每个显式 workspaceId 都必须命中已登记 workspace；任何缺失都返回 undefined。
+ * - 每个显式 sessionId 都必须命中已登记 session→workspace；任何缺失都返回 undefined。
+ * - 多个 workspace 或多个 session 指向不同 workspace（含 workspace 与 session 冲突）
+ *   返回 undefined，宁可让原始封板错误上抛，也不跨工作区重试。
+ * - 只有完全没有显式事实时才兼容旧 CLI 的唯一 workspace；显式事实解析失败绝不回退。
+ */
+export function resolveRetirementWorkspaceSelection<T>(input: {
+  facts: ZCodeRetirementWorkspaceFacts;
+  workspaces: ReadonlyMap<string, T>;
+  sessions: ReadonlyMap<string, string> | undefined;
+}): ZCodeRetirementWorkspaceSelection<T> | undefined {
+  const { facts, workspaces, sessions } = input;
+  const workspaceKeys = new Set<string>();
+  for (const workspaceId of facts.workspaceIds) {
+    if (!workspaces.has(workspaceId)) return undefined;
+    workspaceKeys.add(workspaceId);
+  }
+  const sessionKeys = new Set<string>();
+  for (const sessionId of facts.sessionIds) {
+    const workspaceKey = sessions?.get(sessionId);
+    if (!workspaceKey) return undefined;
+    sessionKeys.add(workspaceKey);
+  }
+  if (workspaceKeys.size > 1 || sessionKeys.size > 1) return undefined;
+  const workspaceKey = workspaceKeys.values().next().value;
+  const sessionKey = sessionKeys.values().next().value;
+  if (workspaceKey !== undefined && sessionKey !== undefined && workspaceKey !== sessionKey) {
+    return undefined;
+  }
+  const key = workspaceKey ?? sessionKey;
+  if (key === undefined) {
+    // 旧 CLI 单工作区兼容：没有显式事实时才允许唯一已登记工作区；显式事实缺失已在上面拒绝。
+    if (facts.workspaceIds.length > 0 || facts.sessionIds.length > 0) return undefined;
+    if (workspaces.size !== 1) return undefined;
+    const target = workspaces.values().next().value;
+    return target === undefined ? undefined : { target, sessionIds: [] };
+  }
+  const target = workspaces.get(key);
+  return target === undefined ? undefined : { target, sessionIds: [...facts.sessionIds] };
 }
 
 export class ZCodeProtocolRequestTimeoutError extends Error {
@@ -153,7 +319,12 @@ export class ZCodeProtocolClient implements IDisposable {
   private readonly disposables: IDisposable[] = [];
   private nextRequestId = 1;
   private disposed = false;
+  private admissionSealed = false;
   private readonly requestTimeoutMs: number;
+  private retirementRecovery?: (
+    method: ZCodeProtocolClientMethod,
+    params: unknown,
+  ) => Promise<ZCodeProtocolClient | undefined>;
 
   /**
    * client 是否已 dispose（进程被回收/transport 关闭后为 true）。
@@ -165,9 +336,27 @@ export class ZCodeProtocolClient implements IDisposable {
     return this.disposed;
   }
 
+  /** CLI 已对本连接封板；该 client 不得再被服务缓存复用。 */
+  get isAdmissionSealed(): boolean {
+    return this.admissionSealed;
+  }
+
   readonly onNotification = this.notificationEmitter.event;
   /** 当前连接的降级投影；新进程的新连接自然重置，不跨进程保存。 */
   pluginStartupDegraded = false;
+  /**
+   * ProcessManager 在 spawn 后注入。CLI 封板后的旧 client 命令会收到
+   * runtimePreparingShutdown + data.reason；该响应保证命令未 dispatch，由 Service
+   * 的正式 workspace 入口重取 client 后安全重试一次。
+   */
+  setRetirementRecovery(
+    recovery: (
+      method: ZCodeProtocolClientMethod,
+      params: unknown,
+    ) => Promise<ZCodeProtocolClient | undefined>,
+  ): void {
+    this.retirementRecovery = recovery;
+  }
   readonly onRequest = this.requestEmitter.event;
   readonly onRequestTimeout = this.requestTimeoutEmitter.event;
   readonly onPendingRequestsDrained = this.pendingDrainedEmitter.event;
@@ -219,9 +408,56 @@ export class ZCodeProtocolClient implements IDisposable {
     resultSchema?: z.ZodType<T>,
     options?: ZCodeProtocolClientRequestOptions,
   ): Promise<T> {
-    const requestPromise = this.requestImpl(method, params, resultSchema, options);
+    const requestPromise = this.requestWithRetirementRecovery(
+      method,
+      params,
+      resultSchema,
+      options,
+      true,
+    );
     void requestPromise.catch(() => undefined);
     return requestPromise;
+  }
+
+  /**
+   * 只对 runtimePreparingShutdown 重试：CLI 在 dispatch 前拒绝，命令未 accepted，
+   * 不会产生重复副作用。已经进入 dispatch 的超时/断连不走这里，避免重放已接受命令。
+   */
+  private async requestWithRetirementRecovery<T>(
+    method: ZCodeProtocolClientMethod,
+    params: unknown,
+    resultSchema: z.ZodType<T> | undefined,
+    options: ZCodeProtocolClientRequestOptions | undefined,
+    allowRetirementRetry: boolean,
+  ): Promise<T> {
+    try {
+      return await this.requestImpl(method, params, resultSchema, options);
+    } catch (error) {
+      if (!isRuntimePreparingShutdownError(error)) throw error;
+      // 即使 prepare 响应晚于 Host observation timeout，明确封板错误也证明 CLI 已关闭 admission。
+      this.admissionSealed = true;
+      if (!allowRetirementRetry || method === zcodeProtocolMethods.runtimePrepareShutdown) {
+        throw error;
+      }
+      // 只有稳定 code + strict data.reason 才证明命令在 dispatch 前被拒；既有业务
+      // busy/read-only 错误（即使复用同一数值码）不得走重试。
+      if (
+        options?.lifecycle === "observation" ||
+        options?.allowRetirementRecovery === false ||
+        !this.retirementRecovery
+      ) throw error;
+      options?.signal?.throwIfAborted();
+      const replacement = await this.retirementRecovery(method, params);
+      options?.signal?.throwIfAborted();
+      if (!replacement || replacement === this || replacement.isDisposed) throw error;
+      return replacement.requestWithRetirementRecovery(
+        method,
+        params,
+        resultSchema,
+        options,
+        false,
+      );
+    }
   }
 
   private async requestImpl<T = unknown>(

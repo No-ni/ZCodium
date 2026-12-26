@@ -85,6 +85,12 @@ stateDiagram-v2
   CLI 的 E2E coverage 可额外预留 500ms 写盘，Host 沿用 coverage EOF 窗口。
 - Host 按既有按需机制创建新 generation，不自动重发用户命令。手机 attachment 断开
   不触发共享 CLI 退出；desktop continuous / mobile replayable 的 owner 和恢复语义不变。
+- 本机空闲退出使用 `runtime/prepareShutdown`。server 汇总各 owner 的同步阻塞事实；私有
+  `runtime-idle` 模块只维护连续空闲窗和封板。业务准入或 blocker 清空候选；没有 blocker 且
+  满 `idleTimeoutMs` 时先同步封板再返回 `safe:true`。封板后的新请求在 dispatch 前以
+  `runtimePreparingShutdown`（`-32034`）及 `data.reason="runtimeAdmissionSealed"` 拒绝。
+  `runtime/capabilities.idleSafety` 不替代安全检查。Host 探测、旧 Agent 兼容和同代清理见
+  [共享 CLI](../../../../../docs/shared-task-cli.md#进程空闲回收与安全封板)。
 
 验收包括真实断管不自激、仅 stderr 断开仍能响应、启动中/空闲/在途 EOF、未知异常和
 重复信号有界退出、短请求半关闭响应、挂起与迟到 handler 清理、最后一行诊断收集。

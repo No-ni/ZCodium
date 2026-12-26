@@ -115,19 +115,24 @@ export function buildServerList(
     location?: ZCodeMcpServer["location"],
   ): ZCodeMcpServer {
     const prev = existingById.get(serverId);
-    const configChanged = prev ? !isSameMcpServerConfig(prev.config, serverConfig) : true;
+    const enabled = enabledStates[serverId] ?? enabledBySource ?? prev?.enabled ?? true;
+    const configChanged = !prev || !isSameMcpServerConfig(prev.config, serverConfig);
+    const sameDeclaration =
+      prev &&
+      !configChanged &&
+      prev.enabled === enabled &&
+      prev.scope === scope &&
+      prev.projectPath === projectPath &&
+      prev.file?.filePath === file?.filePath;
     return {
+      // 同一声明重新进入设置时保留上次检测；配置、来源或启停变化时不能沿用。
+      ...(sameDeclaration ? prev : {}),
       id: serverId,
       name,
       config: serverConfig,
-      enabled: enabledStates[serverId] ?? prev?.enabled ?? enabledBySource ?? true,
-      // MCP 配置保存后会触发设置页状态刷新；如果继续沿用旧健康状态，
-      // 用户修改 timeoutMs 后会短暂看到上一版连接结果，依赖 changed 的检查也不会重新执行。
-      changed: prev ? prev.changed || configChanged : true,
-      status: configChanged ? "unknown" : (prev?.status ?? "unknown"),
-      error: configChanged ? undefined : prev?.error,
-      toolCount: configChanged ? undefined : prev?.toolCount,
-      lastConnected: configChanged ? undefined : prev?.lastConnected,
+      enabled,
+      changed: sameDeclaration ? prev.changed : true,
+      status: sameDeclaration ? prev.status : "unknown",
       source,
       scope,
       projectPath,

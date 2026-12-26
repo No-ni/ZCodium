@@ -176,7 +176,56 @@ export const zcodeRuntimeCapabilitiesSchema = z.object({
    * 旧 services 拒绝新字段，所以 services 只在看到这一位时才要这个字段。
    */
   pluginExtensionSummary: z.boolean().optional(),
+  /**
+   * CLI 支持进程空闲安全协商：Host 在回收共享 CLI / 插件管理进程前必须先调用
+   * `runtime/prepareShutdown`，由 CLI 同步校验并封住 admission，再执行进程退出。
+   * 旧 CLI 没有该协议；Host 必须 fail-closed，不得按“无在飞 RPC”直接杀进程。
+   */
+  idleSafety: z.boolean().optional(),
 });
+/**
+ * 进程退出前仍阻止回收的事实。只暴露有限枚举，便于 Host 记录和测试断言；
+ * 详细 session 运行态仍由 CLI 内部 owner 持有。
+ */
+export const zcodeRuntimeIdleBlockerSchema = z.enum([
+  "residentSessions",
+  "sessionWork",
+  "protocolOperations",
+  "pluginOperations",
+  "workspaceGenerateText",
+  "pendingClientRequests",
+  "pendingInteractions",
+  "mcpOperations",
+  "startupWork",
+]);
+export type ZCodeRuntimeIdleBlocker = z.infer<typeof zcodeRuntimeIdleBlockerSchema>;
+export const zcodeRuntimePrepareShutdownParamsSchema = z
+  .object({
+    /**
+     * Host 要求的安全空闲窗口。CLI 是 continuous-idle 的唯一计时 owner：
+     * 首次无 blocker 只记录 candidate，满该窗口后才在同一同步片内封板。
+     */
+    idleTimeoutMs: z
+      .number()
+      .int()
+      .positive()
+      .max(60 * 60_000)
+      .default(5 * 60_000),
+  })
+  .strict();
+export const zcodeRuntimePrepareShutdownResultSchema = z
+  .object({
+    safe: z.boolean(),
+    blockers: z.array(zcodeRuntimeIdleBlockerSchema).max(16).default([]),
+    /** continuous idle 候选取点；safe=true 时即封板所用起始点。 */
+    idleSinceAt: z.number().int().nonnegative().optional(),
+    /** safe=false 且 blockers 为空时，距离下一次可封板检查的剩余时间。 */
+    retryAfterMs: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+export type ZCodeRuntimePrepareShutdownResult = z.infer<
+  typeof zcodeRuntimePrepareShutdownResultSchema
+>;
 export const zcodeRuntimeCapabilitiesParamsSchema = z
   .object({
     hostCapabilities: z
@@ -190,7 +239,16 @@ export const zcodeRuntimeCapabilitiesParamsSchema = z
   .strict();
 export const zcodeProtocolErrorCodes = {
   sessionUnavailable: -32004,
+  /**
+   * CLI 已通过 runtime/prepareShutdown 确认连续空闲并封住 admission。该响应只由
+   * handleRequest 的封板入口产生，保证请求尚未进入 dispatch（未 accepted）。
+   * 必须与既有业务 busy/read-only 的 -32010 区分，Host 才能安全等待清理后重试。
+   */
+  runtimePreparingShutdown: -32034,
 } as const;
+
+/** runtimePreparingShutdown 的严格 data.reason，防止其它错误复用同一码时被误重试。 */
+export const zcodeRuntimeAdmissionSealedReason = "runtimeAdmissionSealed" as const;
 
 const nonEmptyString = z.string().trim().min(1);
 const jsonObjectSchema = z.record(z.string(), z.unknown());
@@ -929,11 +987,24 @@ export const zcodeMcpListParamsSchema = z
     workspace: zcodeWorkspaceRefSchema,
     mcpServers: z.array(zcodeProtocolMcpServerSchema).optional(),
     mode: zcodeMcpListModeSchema.default("connect"),
+    /** 旧 Host 的 strict result 不接受 probe。只有显式协商后才主动释放租约并返回确认。 */
+    includeProbeMetadata: z.literal(true).optional(),
   })
   .strict();
+export const zcodeMcpListProbeResultSchema = z
+  .object({
+    /** 显式 connect 的完成时间；可由后续 status 返回相同时间。 */
+    completedAt: z.string().datetime().optional(),
+    /** 探测连接引用是否已由 CLI 实际释放；调用方不得自行推断。 */
+    released: z.boolean(),
+    releasedAt: z.string().datetime().optional(),
+  })
+  .strict();
+export type ZCodeMcpListProbeResult = z.infer<typeof zcodeMcpListProbeResultSchema>;
 export const zcodeMcpListResultSchema = z
   .object({
     statuses: z.record(z.string(), zcodeMcpServerStatusSnapshotSchema),
+    probe: zcodeMcpListProbeResultSchema.optional(),
   })
   .strict();
 export type ZCodeMcpListResult = z.infer<typeof zcodeMcpListResultSchema>;
@@ -4433,6 +4504,7 @@ export const zcodeProtocolMethods = {
   sessionLifecycleStop: "session/lifecycle/stop",
   sessionLifecycleRestart: "session/lifecycle/restart",
   runtimeCapabilities: "runtime/capabilities",
+  runtimePrepareShutdown: "runtime/prepareShutdown",
   runtimeActiveModelRequestRecords: "runtime/activeModelRequestRecords",
   computerUseOperationEvent: "computer-use/operation-event",
   sessionCreate: "session/create",

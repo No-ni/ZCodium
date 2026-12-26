@@ -65,10 +65,18 @@ nodes:
       - file: "packages/services/src/project-storage/project-repository.ts"
         symbol: "hasProjectWorkspace"
       - file: "apps/zcode-cli/packages/bootstrap/src/zcode-protocol/transport.ts"
+      - file: "apps/zcode-cli/packages/bootstrap/src/zcode-protocol/runtime-idle/module.ts"
+        symbol: "createProcessIdleWindow"
+      - file: "packages/services/src/zcode-agent/runtimeIdlePolicy.ts"
+        symbol: "DEFAULT_LOCAL_RUNTIME_IDLE_TIMEOUT_MS"
+      - file: "packages/services/src/zcode-agent/runtimeIdlePolicy.ts"
+        symbol: "runRuntimeIdleProbe"
     invariants:
       - "Existing workspace runtime ownership wins until its physical process tree exits; moving a task changes project affiliation only."
       - "Process startup and global preferences are coordinated per physical CLI; workspace initialization, session routing and persistence keep their own identities."
       - "Deferred draft release and session restart never dispose the shared process; process loss invalidates every bound workspace."
+      - "Idle ownership is split: the CLI owns the authoritative continuous-idle window and same-generation admission seal, while Host ProcessManager owns probe scheduling, physical process identity and old-tree cleanup; neither side infers safety from sessions=0 or missing in-flight RPC."
+      - "Only a same-generation safe result after the continuous window authorizes cleanup; new execution or interaction cancels the candidate, unknown capability or failed checks retain the process, and a late result cannot revive a retired continuation."
   - id: "capability.gen-ui-input-context"
     kind: "capability"
     label: "Gen UI model state attached to a conversation input"
@@ -1591,6 +1599,15 @@ nodes:
         file: "apps/zcode-cli/packages/core/src/runtime/methods/mcp.ts"
       - symbol: "registerMcpTools"
         file: "apps/zcode-cli/packages/core/src/mcp/index.ts"
+      - symbol: "loadPluginStaticToolCatalogs"
+        file: "apps/zcode-cli/packages/adapters/src/plugins/mcp.ts"
+      - symbol: "projectMcpStaticTools"
+        file: "apps/zcode-cli/packages/core/src/mcp/runtime/on-demand.ts"
+      - symbol: "hasMcpOnDemandCatalog"
+        file: "apps/zcode-cli/packages/adapters/src/mcp/pool-on-demand.ts"
+    invariants:
+      - "Official document plugin discovery is version/digest-gated and side-effect-free: only the exact marketplace, plugin name, version, server key and definition structure is admitted; cold discovery advertises tools without spawning a server or granting execution authority."
+      - "On-demand is limited to the four official document plugins; user or project config cannot declare the private field, a missing seed catalog cannot activate, and live definitions including a valid empty list take precedence."
 
   - id: "capability.mcp-dual-era-version-negotiation"
     kind: "capability"
@@ -1738,6 +1755,8 @@ nodes:
     codeSeeds:
       - symbol: "McpSettingsSection"
         file: "packages/ui/src/settings/McpSettingsSection.tsx"
+      - symbol: "createMcpStatusListRefreshQueue"
+        file: "packages/ui/src/settings/McpSettingsSection.tsx"
       - symbol: "mergeMcpServerStatusSnapshots"
         file: "packages/ui/src/store/mcpStoreStatusList.ts"
       - symbol: "listMcpServers"
@@ -1746,6 +1765,9 @@ nodes:
         file: "packages/services/src/usage-stats/providers/zcodeMcpQuotaProvider.ts"
       - symbol: "useV4SessionQuotaBanner"
         file: "packages/ui/src/v4/useV4SessionQuotaBanner.ts"
+    invariants:
+      - "Opening settings or auto-refresh is read-only: it projects matching existing probe state and 'not tested' without spawning chat, mcp-status or document MCP; only explicit refresh or an enabled explicit batch check connects through the mcp-status lane."
+      - "Status is a UI projection and never a second connection fact; probe references release only after handshake or cancel settles, while pending OAuth/elicitation and A-to-B late responses cannot cross workspace or generation."
 
   - id: "capability.session-owned-shutdown"
     kind: "capability"
@@ -3642,6 +3664,14 @@ nodes:
         file: "apps/zcode-cli/packages/contracts/src/interfaces/mcp.port.ts"
       - symbol: "createMcpConnectionPool"
         file: "apps/zcode-cli/packages/adapters/src/mcp/pool.ts"
+      - symbol: "createMcpOnDemandLeaseLifecycle"
+        file: "apps/zcode-cli/packages/adapters/src/mcp/pool-on-demand.ts"
+      - symbol: "McpResourceSubscriptionRegistry"
+        file: "apps/zcode-cli/packages/adapters/src/mcp/resource-subscriptions.ts"
+    invariants:
+      - "On-demand pool activity and adapter connect tasks have separate owners: the pool owns per-lease idle windows and activity, while the adapter owns shared startup tasks and late success/failure settlement; caller cancellation does not cancel a shared startup."
+      - "Only a successful and still-valid subscription protects idle release; a failed subscribe blocks only while its RPC is in flight. A server without resources.subscribe stays unsupported and is never treated as subscribed."
+      - "Connections and catalogs are keyed by workspace, config and authorization generation; old-generation late results cannot refresh a new entry, and reconnect after failure must not duplicate tool execution."
 
   - id: "service.shared-browser-use-mcp-runtime"
     kind: "service"
@@ -4712,7 +4742,6 @@ nodes:
     kind: "evidence"
     label: "Development storage Docker E2E and path tests"
     codeSeeds:
-      - file: "packages/desktop/test/e2e/conversation-session/conversation-session-development-storage-isolation.test.ts"
       - file: "packages/shared/test/storageProfile.test.ts"
       - file: "packages/desktop/test/desktopStorageProfile.test.ts"
 

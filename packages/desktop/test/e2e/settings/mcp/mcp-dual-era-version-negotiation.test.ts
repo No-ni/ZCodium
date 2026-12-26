@@ -213,6 +213,8 @@ async function openMcpSettings(): Promise<void> {
     timeout: 15_000,
     timeoutMsg: "设置页没有出现 MCP 分区入口",
   });
+  // 打开设置只观察；版本协商需要一次显式检测。
+  await clickTestIdByDom("mcp-settings-refresh");
 }
 
 async function waitForMcpRowConnected(serverName: string): Promise<void> {

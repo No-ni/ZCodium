@@ -20,12 +20,33 @@ export interface McpServerRuntimeSource {
 
 export interface McpServerConfigBase {
   alwaysLoad?: boolean;
+  /**
+   * 宿主生成的启动策略，仅用于四个已登记官方文档插件。`on-demand` 表示普通会话创建时
+   * 不连接该 server，首次工具/资源请求再按同一配置连接。公共配置 schema 是 strict 的，
+   * 用户/项目/插件 manifest 不能通过该字段绕过信任或改变其他 MCP 的 eager 策略。
+   */
+  activation?: "on-demand";
   enabled?: boolean;
   isolation?: McpServerIsolation;
   protocolVersion?: McpProtocolVersion;
   /** 仅限宿主生成，公共配置 schema 会拒绝该字段。 */
   source?: McpServerRuntimeSource;
+  /**
+   * 宿主生成的静态工具目录，只用于按需 server 的模型发现。它不持有 live client，
+   * 不能直接执行，也不能作为权限或连接事实。公共配置 schema 会拒绝该字段。
+   */
+  staticToolCatalog?: McpStaticToolCatalog;
   timeoutMs?: number;
+}
+
+/**
+ * 按需启动前的静态发现目录。`key` 绑定官方插件 id、manifest 版本、server key 与工具定义
+ * 摘要；版本、配置、启停或信任变化时必须替换或移除整个字段。`tools` 只含展示定义，
+ * 执行前仍要解析 live descriptor。
+ */
+export interface McpStaticToolCatalog {
+  key: string;
+  tools: McpCatalogToolDescriptor[];
 }
 
 export interface McpClientCredentialsOAuthConfig {
@@ -119,7 +140,15 @@ export function mcpConfigKey(value: unknown): string {
   return `{${Object.keys(record)
     .toSorted()
     .filter((key) => record[key] !== undefined)
-    .map((key) => `${JSON.stringify(key)}:${mcpConfigKey(record[key])}`)
+    // 静态目录可能包含上百 KB 的工具 schema。只纳入目录 key（已含版本与摘要）作为配置身份，
+    // 避免每次配置比较/连接 key 都序列化整份工具明细；key 变化仍会重建连接和目录。
+    .map((key) =>
+      key === "staticToolCatalog"
+        ? `${JSON.stringify(key)}:${mcpConfigKey(
+            (record[key] as { key?: unknown } | undefined)?.key,
+          )}`
+        : `${JSON.stringify(key)}:${mcpConfigKey(record[key])}`,
+    )
     .join(",")}}`;
 }
 
@@ -436,6 +465,11 @@ export interface McpToolCatalogPort {
 /** 相同 `mcpConfigKey` 的连接请求只复用当前记录与连接任务，不探测、不重启失败连接。 */
 export interface McpConnectOptions {
   /**
+   * 宿主内部：本次批量连接中只登记配置、不建立连接的 server 名。四个官方文档插件的
+   * on-demand server 由此进入 pool，首次工具/资源请求再按同一配置启动；其他 MCP 不传。
+   */
+  deferredServerNames?: readonly string[];
+  /**
    * authorization_code OAuth callback 的等待上限。
    * 普通 MCP timeoutMs 只约束协议请求，session 启动需要单独限制 OAuth 授权等待。
    */
@@ -579,6 +613,13 @@ export interface McpPort {
   refreshWorkspaceTrustAdmission?(reannounce?: boolean): Promise<void>;
   /** 内存目录或连接状态变化；订阅不发起 I/O。 */
   onSnapshotChanged?(listener: () => void): () => void;
+  /**
+   * 只读 MCP 驻留工作事实，供 CLI idle safety 判断；不发起 I/O、不启动/重连/授权、
+   * 不改变连接。true 表示仍有 inflight 调用、资源订阅、待处理授权/elicitation/
+   * sampling、后台恢复或连接任务，进程不能被按空闲回收。仅有已连接的空闲连接不算。
+   * 旧实现可以缺省，调用方按无驻留工作处理。
+   */
+  hasIdleBlockingWork?(): boolean;
   /** 可信配置派生的稳定来源与现有连接代际。断线时不签发新页面凭证。 */
   onAppConnectionInvalidated?(serverName: string, listener: () => void): () => void;
   appConnectionSnapshot?(serverName: string): { identity: string; generation: number } | null;

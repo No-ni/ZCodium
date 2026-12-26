@@ -127,6 +127,8 @@ const officialPluginPackages = [
     requiredSeedPaths: [
       "skills/docx/SKILL.md",
       "skills/docx-viewer/SKILL.md",
+      // 按需发现的静态目录；缺失会让桌面版冷启动退回 eager。
+      "tool-catalog.json",
       ...officeInvocationPaths,
     ],
     runtimeBuildScript: "../office-runtime/scripts/build.mjs",
@@ -147,6 +149,7 @@ const officialPluginPackages = [
     requiredSeedPaths: [
       "skills/pdf/SKILL.md",
       "skills/pdf-viewer/SKILL.md",
+      "tool-catalog.json",
       ...officeInvocationPaths,
     ],
     runtimeBuildScript: "../office-runtime/scripts/build.mjs",
@@ -160,6 +163,7 @@ const officialPluginPackages = [
     requiredSeedPaths: [
       "skills/pptx/SKILL.md",
       "skills/pptx-viewer/SKILL.md",
+      "tool-catalog.json",
       ...officeInvocationPaths,
     ],
     runtimeBuildScript: "../office-runtime/scripts/build.mjs",
@@ -173,6 +177,7 @@ const officialPluginPackages = [
     requiredSeedPaths: [
       "skills/xlsx/SKILL.md",
       "skills/xlsx-viewer/SKILL.md",
+      "tool-catalog.json",
       ...officeInvocationPaths,
     ],
     runtimeBuildScript: "../office-runtime/scripts/build.mjs",
@@ -349,6 +354,8 @@ const includedOfficialPluginTopLevelPaths = new Set([
   "scripts",
   "skills",
   "templates",
+  // 四个官方文档插件的按需发现目录；遗漏会让桌面版冷启动退回 eager。
+  "tool-catalog.json",
 ]);
 const excludedOfficialPluginAssetNames = new Set([
   ".DS_Store",

@@ -6480,6 +6480,272 @@ describe("AgentRuntime manual compact", () => {
     ]);
     expect(events.some((event) => event.type === SessionEventType.CompactBoundary)).toBe(false);
   });
+
+  it("resets the auto compact circuit breaker after a successful manual compact", async () => {
+    const sessionId = createSessionId("runtime-manual-compact-resets-auto-compact-breaker");
+    const eventStore = createTestSessionEventStore();
+    let compactAttempts = 0;
+    let compactSucceeds = false;
+
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      {
+        compact: {
+          bufferTokens: 20,
+          contextWindow: 20,
+          maxConsecutiveFailures: 1,
+          summaryReserveTokens: 0,
+        },
+        systemPrompt: "You are a manual compact breaker reset test agent.",
+      },
+      {
+        eventStore,
+        modelFactory: createTestModelFactory(
+          withStreamTextFromGenerateText({
+            async generateText(request) {
+              const lastContent = providerContentToText(request.messages.at(-1)?.content);
+              if (lastContent.includes("create a detailed summary")) {
+                compactAttempts++;
+                return {
+                  finishReason: "stop",
+                  text: compactSucceeds ? "<summary>manual compact reset summary</summary>" : "",
+                  usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+                };
+              }
+
+              return {
+                finishReason: "stop",
+                text: "normal response",
+                usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+              };
+            },
+          }) as never,
+        ),
+      },
+    );
+
+    // 前两轮历史不足；第三轮达到可压缩条件并连续失败，计入一次熔断。
+    await runtime.executeTurn("first " + "large context ".repeat(20));
+    await runtime.executeTurn("second " + "large context ".repeat(20));
+    await runtime.executeTurn("third " + "large context ".repeat(20));
+    expect(compactAttempts).toBe(3);
+
+    // 熔断后同一 runtime 不再尝试 auto compact。
+    await runtime.executeTurn("fourth " + "large context ".repeat(20));
+    expect(compactAttempts).toBe(3);
+
+    // 手动 compact 成功后应复位熔断；修复前这里之后不会再出现 auto compact。
+    compactSucceeds = true;
+    await runtime.executeTurn("/compact");
+    expect(compactAttempts).toBe(4);
+
+    await runtime.executeTurn("fifth " + "large context ".repeat(20));
+    await runtime.executeTurn("sixth " + "large context ".repeat(20));
+    await runtime.executeTurn("seventh " + "large context ".repeat(20));
+
+    const events = await eventStore.getEvents(sessionId);
+    expect(compactAttempts).toBeGreaterThan(4);
+    expect(
+      events.some(
+        (event) =>
+          event.type === SessionEventType.CompactBoundary &&
+          (event.payload as CompactBoundaryPayload).trigger === CompactTrigger.Auto,
+      ),
+    ).toBe(true);
+  });
+
+  it("does not reset the auto compact circuit breaker after a failed manual compact", async () => {
+    const sessionId = createSessionId("runtime-manual-compact-failure-keeps-auto-breaker");
+    const eventStore = createTestSessionEventStore();
+    let compactAttempts = 0;
+    let normalAttempts = 0;
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      {
+        compact: {
+          bufferTokens: 20,
+          contextWindow: 20,
+          maxConsecutiveFailures: 1,
+          summaryReserveTokens: 0,
+        },
+        systemPrompt: "You are a manual compact failure breaker test agent.",
+      },
+      {
+        eventStore,
+        modelFactory: createTestModelFactory(
+          withStreamTextFromGenerateText({
+            async generateText(request) {
+              const lastContent = providerContentToText(request.messages.at(-1)?.content);
+              if (lastContent.includes("create a detailed summary")) {
+                compactAttempts++;
+                return {
+                  finishReason: "stop",
+                  text: "",
+                  usage: { inputTokens: 1, outputTokens: 0, totalTokens: 1 },
+                };
+              }
+              normalAttempts++;
+              return {
+                finishReason: "stop",
+                text: `normal response ${normalAttempts}`,
+                usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+              };
+            },
+          }) as never,
+        ),
+      },
+    );
+
+    // 先用真实 auto compact 失败触发熔断，第四轮不再尝试压缩。
+    await runtime.executeTurn("first " + "large context ".repeat(20));
+    await runtime.executeTurn("second " + "large context ".repeat(20));
+    await runtime.executeTurn("third " + "large context ".repeat(20));
+    expect(compactAttempts).toBe(3);
+    await runtime.executeTurn("fourth " + "large context ".repeat(20));
+    expect(compactAttempts).toBe(3);
+
+    // 手动 compact 失败是负向终态，不能像 success 一样复位熔断。
+    await expect(runtime.executeTurn("/compact")).rejects.toThrow("Compact failed");
+    expect(compactAttempts).toBe(4);
+    expect(
+      (runtime as unknown as { autoCompactConsecutiveFailures: number })
+        .autoCompactConsecutiveFailures,
+    ).toBe(1);
+
+    await runtime.executeTurn("fifth " + "large context ".repeat(20));
+    await runtime.executeTurn("sixth " + "large context ".repeat(20));
+    expect(compactAttempts).toBe(4);
+  });
+
+  it("does not reset the auto compact circuit breaker after a cancelled manual compact", async () => {
+    const sessionId = createSessionId("runtime-manual-compact-cancel-keeps-auto-breaker");
+    const eventStore = createTestSessionEventStore();
+    const controller = new AbortController();
+    let compactAttempts = 0;
+    let normalAttempts = 0;
+    let cancelManualCompact = false;
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      {
+        compact: {
+          bufferTokens: 20,
+          contextWindow: 20,
+          maxConsecutiveFailures: 1,
+          summaryReserveTokens: 0,
+        },
+        systemPrompt: "You are a cancelled manual compact breaker test agent.",
+      },
+      {
+        eventStore,
+        modelFactory: createTestModelFactory(
+          withStreamTextFromGenerateText({
+            async generateText(request) {
+              const lastContent = providerContentToText(request.messages.at(-1)?.content);
+              if (lastContent.includes("create a detailed summary")) {
+                compactAttempts++;
+                if (cancelManualCompact) {
+                  controller.abort();
+                  throw new Error("manual compact aborted");
+                }
+                return {
+                  finishReason: "stop",
+                  text: "",
+                  usage: { inputTokens: 1, outputTokens: 0, totalTokens: 1 },
+                };
+              }
+              normalAttempts++;
+              return {
+                finishReason: "stop",
+                text: `normal response ${normalAttempts}`,
+                usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+              };
+            },
+          }) as never,
+        ),
+      },
+    );
+
+    await runtime.executeTurn("first " + "large context ".repeat(20));
+    await runtime.executeTurn("second " + "large context ".repeat(20));
+    await runtime.executeTurn("third " + "large context ".repeat(20));
+    expect(compactAttempts).toBe(3);
+    await runtime.executeTurn("fourth " + "large context ".repeat(20));
+    expect(compactAttempts).toBe(3);
+
+    cancelManualCompact = true;
+    await expect(
+      runtime.executeTurn("/compact", undefined, { abortSignal: controller.signal }),
+    ).rejects.toMatchObject({ type: CoreErrorType.TurnCancelled });
+    expect(compactAttempts).toBe(4);
+    expect(
+      (runtime as unknown as { autoCompactConsecutiveFailures: number })
+        .autoCompactConsecutiveFailures,
+    ).toBe(1);
+
+    await runtime.executeTurn("fifth " + "large context ".repeat(20));
+    await runtime.executeTurn("sixth " + "large context ".repeat(20));
+    expect(compactAttempts).toBe(4);
+  });
+
+  it("does not reset the auto compact circuit breaker after a skipped manual compact", async () => {
+    const sessionId = createSessionId("runtime-manual-compact-skip-keeps-auto-breaker");
+    const eventStore = createTestSessionEventStore();
+    let compactAttempts = 0;
+    let normalAttempts = 0;
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      {
+        compact: {
+          bufferTokens: 20,
+          contextWindow: 20,
+          maxConsecutiveFailures: 1,
+          summaryReserveTokens: 0,
+        },
+        systemPrompt: "You are a skipped manual compact breaker test agent.",
+      },
+      {
+        eventStore,
+        modelFactory: createTestModelFactory(
+          withStreamTextFromGenerateText({
+            async generateText(request) {
+              const lastContent = providerContentToText(request.messages.at(-1)?.content);
+              if (lastContent.includes("create a detailed summary")) {
+                compactAttempts++;
+              }
+              normalAttempts++;
+              return {
+                finishReason: "stop",
+                text: `normal response ${normalAttempts}`,
+                usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+              };
+            },
+          }) as never,
+        ),
+      },
+    );
+    // 直接置入已熔断状态：本用例只验证 skipped 手动 compact 不会清除该状态。
+    const runtimeWithBreaker = runtime as unknown as { autoCompactConsecutiveFailures: number };
+    runtimeWithBreaker.autoCompactConsecutiveFailures = 1;
+
+    const skipped = await runtime.executeTurn("/compact");
+    expect(skipped).toBeDefined();
+    expect(compactAttempts).toBe(0);
+    const skippedEvents = (await eventStore.getEvents(sessionId)).filter(
+      (event) => event.type === SessionEventType.CompactCompleted,
+    );
+    expect(skippedEvents.at(-1)?.payload).toMatchObject({
+      status: CompactTimelineStatus.Skipped,
+      trigger: CompactTrigger.Manual,
+    });
+    expect(runtimeWithBreaker.autoCompactConsecutiveFailures).toBe(1);
+
+    // 若 skipped 被错误当成成功复位，第三轮会重新触发 auto compact。
+    await runtime.executeTurn("first " + "large context ".repeat(20));
+    await runtime.executeTurn("second " + "large context ".repeat(20));
+    await runtime.executeTurn("third " + "large context ".repeat(20));
+    expect(compactAttempts).toBe(0);
+    expect(runtimeWithBreaker.autoCompactConsecutiveFailures).toBe(1);
+  });
 });
 
 function countOccurrences(text: string, needle: string): number {

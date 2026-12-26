@@ -288,9 +288,12 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
       requiredSeedPaths: [
         `skills/${skill}/SKILL.md`,
         `skills/${skill}-viewer/SKILL.md`,
+        // 发布物需要静态目录才能提供冷启动发现；旧缓存也按此检查完整性。
+        "tool-catalog.json",
         ...OFFICIAL_OFFICE_VIEWER_RUNTIME_PATHS,
         ...OFFICIAL_OFFICE_INVOCATION_PATHS,
       ],
+      runtimeTopLevelPaths: ["tool-catalog.json"],
       rootCandidates: [
         `packages/${name}-plugin`,
         `../${name}-plugin`,

@@ -43,6 +43,7 @@ export async function runOfficialMcpRoutingRuntime(artifactDir: string): Promise
   let loggedIn = true;
   const issued: Array<{ key: string; workspace: string }> = [];
   const exited: number[] = [];
+  const spawnedLanes: string[] = [];
   try {
     await prepareTasksIndexStorage(getTasksIndexDatabasePath(), () => {});
     const service = createZCodeAgentService({
@@ -75,7 +76,7 @@ export async function runOfficialMcpRoutingRuntime(artifactDir: string): Promise
         },
       },
       processLifecycleReporter: {
-        onSpawn() {},
+        onSpawn(event) { spawnedLanes.push(event.lane ?? "unknown"); },
         onExit(event) {
           if (event.lane === "mcp-status") exited.push(event.pid);
         },
@@ -86,9 +87,15 @@ export async function runOfficialMcpRoutingRuntime(artifactDir: string): Promise
         const result = await service.listMcpServerStatuses({ workspacePath });
         assert.equal(result.statuses[OFFICIAL_AUTH_ROUTING_SERVER]?.status, "connected");
       };
-      // 尚无聊天进程时，管理进程已能反向取身份。
-      await connected(workspaceA);
+      // 冷状态读取连控制面 CLI 都不启动，也不会取官方身份头。
+      const coldStatus = await service.listMcpServerStatuses({ workspacePath: workspaceA, mode: "status" });
+      assert.deepEqual(coldStatus.statuses, {});
+      assert.equal(coldStatus.probe?.executed, false);
+      assert.deepEqual(spawnedLanes, []);
+      assert.equal(issued.length, 0);
       await assert.rejects(service.getWorkspaceRuntimeIdentity({ workspacePath: workspaceA }));
+      // 尚无聊天进程时，只有显式检测允许管理进程启动并反向取身份。
+      await connected(workspaceA);
       // 同一项目已有真实聊天 CLI 后，控制面仍独立工作。
       await service.listSessions({ workspacePath: workspaceA });
       const chatBefore = await service.getWorkspaceRuntimeIdentity({ workspacePath: workspaceA });

@@ -150,6 +150,7 @@ export async function runZCodeProtocolAgent(
   const pluginPreparation = createOfficialPluginPreparation();
   let pluginDiscovery: ReturnType<typeof createNodePluginAdapter> | undefined;
   let pluginPrewarm: Promise<void> | undefined;
+  let pluginPrewarmSettled = false;
   let sessionStore: SqliteSessionStore | undefined;
   let serverForCleanup: ZCodeProtocolAgentServer | undefined;
   let nodeReplBrowserBroker: NodeReplBrowserBroker | undefined;
@@ -207,6 +208,11 @@ export async function runZCodeProtocolAgent(
           });
       },
     );
+    // 插件预热可能在 server 创建后仍在跑；进程 idle 安全必须在它 settle 前保持 fail-closed。
+    void pluginPrewarm.finally(() => {
+      pluginPrewarmSettled = true;
+      serverForCleanup?.noteProcessIdleFactsChanged();
+    });
     const runtimeEnv = options.env ?? process.env;
     options.lifecycle?.signal.throwIfAborted();
     providerRegistryRuntime = await acquireProtocolStartupResource({
@@ -414,6 +420,18 @@ export async function runZCodeProtocolAgent(
       mcpPort,
       mcpTelemetry: mcpTelemetryTracker,
       sessionStore,
+      // 进程空闲安全：MCP 的调用/读取/订阅/OAuth/sampling 等异步 owner 与启动预热
+      // 都可能不持有 session。它们只同步读事实，不能靠 Host 的在飞 RPC 计数推断。
+      // 旧池实现没有该同步事实时保守返回 true（fail-closed，不触发回收）。
+      hasMcpIdleBlockingWork: () => {
+        const pool = mcpConnectionPool as
+          | { hasIdleBlockingWork?: () => boolean }
+          | undefined;
+        // MCP 功能关闭时没有需要保护的连接；真实池缺少同步事实才保守返回 true。
+        if (!pool) return false;
+        return pool.hasIdleBlockingWork ? pool.hasIdleBlockingWork() : true;
+      },
+      hasStartupIdleBlockingWork: () => !pluginPrewarmSettled,
       sessionDataFiles: createNodeSessionDataFiles({
         cliStorageRoot: protocolCliStorageRoot,
         // 与会话运行时的记忆解析同一函数，删除的正是 CLI 读写的那个目录。
@@ -427,6 +445,8 @@ export async function runZCodeProtocolAgent(
       version: options.version,
     }));
     officialMcpAuthContext = server.officialMcpAuthRequestContext;
+    // 插件预热可能先于 server 创建完成；创建后补一次同步事实刷新。
+    server.noteProcessIdleFactsChanged();
     elicitationServer = server;
     if (configResult.config.features.mcp !== false) {
       nodeReplBrowserBroker = createNodeReplBrowserBroker({

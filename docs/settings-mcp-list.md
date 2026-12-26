@@ -9,7 +9,10 @@ MCP server rows present ownership scope as compact metadata beside the server na
 - Configured MCP rows do not display their backing configuration directory path; location data remains available to configuration and editing logic.
 - Runtime status dots and server names share a layout wrapper, but the name-only element owns `text-foreground`; status colors do not inherit from the server-name text style.
 - Disconnected or unknown status dots use the tertiary foreground token `text-foreground-subtlest`; connected, connecting, and error retain their semantic colors.
-- Hovering a status dot shows the reason. Configured servers use localized runtime explanations and prefer the actual server error when available; plugin servers reuse their resolved status description, including disabled and authorization-required explanations.
+- 首次打开、自动刷新和 OAuth 回访只读取本地配置与既有探测状态；不启动 `mcp-status` CLI 或 MCP。没有检测结果的启用行显示「尚未检测」，不是断开或失败；已停用行按本地配置显示停用。待信任是独立状态，不从空表猜测。
+- 手动检测期间插件列表晚加载或稍后刷新时，本次探测结果仍归入最新插件声明身份；声明身份不匹配只让插件行重新探测，不隐藏用户级快照。连接返回的待授权快照必须能驱动 OAuth 状态轮询，不能把已连接的用户行停在 `connecting`。
+- 手动「刷新」或启用后的显式检查按当前范围批量检测，不是单行测试。Configured 行已释放时保留「上次检测」结果与完成时间；仅 `connected`/`connecting` 的状态点转中性，既有 `error`/`untrusted` 及本地停用仍按原优先级展示。Plugin 行由独立实现只对 released+`connected` 转 `unknown`。协议和兼容边界见[MCP 状态控制面](runtime-tools/mcp-status-list-control-plane.md#协议和数据流)。
+- Hovering a status dot shows the reason. Configured servers use localized runtime explanations and keep the actual server error in the failure-details Popover; plugin servers reuse their resolved status description, including disabled and authorization-required explanations.
 - Status-reason tooltips use `max-w-64` so longer explanations wrap within a compact 256px width.
 - Item descriptions use `text-ui-sm text-foreground-subtle` as secondary copy.
 - Tool-count metadata uses `text-ui-sm` in both configured and plugin-provided MCP rows.
@@ -63,14 +66,16 @@ MCP、Skills、Commands 共用 `SettingsResourceGroupHeader` 与 `SettingsResour
 
 Workspace 直接 MCP 行提供「信任 / 撤销信任」，与启用开关独立。审核对话框复用确认组件，
 显示目标 Host 返回的脱敏有效声明及源路径；授权只提交该行精确摘要。切换目标后旧对话框
-不得提交。信任后仅刷新状态；用户手动刷新或后续会话启动才连接。Plugin MCP 不受本轮影响。
-审核声明使用现有 `CodeBlock` 展示 Host 已脱敏的 JSON，保留缩进并提供语法高亮、等宽字体与复制。
+不得提交。确认成功后仅更新当前行的信任投影、清理旧探测展示，并通知同一 workspace 的活跃会话刷新提示；不启动连接。手动「刷新」或后续会话启动才连接，Plugin MCP 不受该决定影响。
+审核声明由 Host 随显式检测返回；不为取得摘要额外启动 CLI。信任决定按 Host 确认的精确摘要更新，
+不把信任成功显示为已连接。审核声明使用现有 `CodeBlock` 展示 Host 已脱敏的 JSON，保留缩进并提供语法高亮、等宽字体与复制。
 说明和源路径与代码分区；代码默认换行、独立滚动，桌面与手机的确认按钮保持可见。
 代码主题跟随应用深浅主题；复制按钮的 Enter 只复制，不触发信任。
 
-候选验收 WMT-01：Desktop 设置 → MCP → 当前工作区，首次刷新不启动 fixture；逐条信任
-持久化但不连接；手动刷新后握手成功；撤销后显示待信任。用例位于
-`packages/desktop/test/e2e/conversation-session/plugins/manual-review/pending/conversation-session-workspace-mcp-trust.test.ts`，尚未转正。
+验收 WMT-01：Desktop 设置 → MCP → 当前工作区，首次刷新不启动 fixture；逐条信任
+持久化但不连接；手动刷新后握手成功；撤销后显示待信任。当前测试入口为
+[conversation-session-workspace-mcp-trust.test.ts](../packages/desktop/test/e2e/conversation-session/plugins/conversation-session-workspace-mcp-trust.test.ts)，
+验收状态以[覆盖矩阵](testing/conversation-session-e2e-coverage-matrix.md)为准，不由文件路径推定。
 
 WMT-02：通过隔离本机 relay 配对的 390px 手机 Web 对同一 Host/workspace 声明信任与撤销；
 直接检查同一用户域记录，并保存手机界面证据。使用测试账号与本机服务，不访问真实账号。

@@ -245,6 +245,8 @@ describe("WMT-01 workspace MCP manual trust", () => {
       await clickTestIdByDom(pendingReviewId);
       await waitForTestIdByDom(TID_SETTINGS_PAGE);
       await waitForTestIdByDom(rowId);
+      // 只读首屏不准备探测进程；显式检测返回审核摘要，但未信任的 fixture 仍不能启动。
+      await clickTestIdByDom("mcp-settings-refresh");
       await waitTrusted(false);
       // 设置页已有「用户」选择时，审核意图仍须回到这条会话的工作区。
       await browser.$('[data-testid="plugin-settings-scope-trigger"]').click();
@@ -407,6 +409,7 @@ describe("WMT-01 workspace MCP manual trust", () => {
       await page.screenshot({ path: join(artifactDir, "WMT-05-mobile-session-pending.png") });
       await page.getByTestId(pendingReviewId).click();
       await page.getByTestId(rowId).waitFor({ state: "visible" });
+      await page.getByTestId("mcp-settings-refresh").click();
       const wireBeforeTrust = await readFile(marker, "utf8");
       await pause(REVIEW_PAUSE_MS);
       await page.getByTestId(testId("mcp-workspace-trust", name)).click();

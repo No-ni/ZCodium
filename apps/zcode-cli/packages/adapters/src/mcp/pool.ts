@@ -17,8 +17,17 @@ import type {
 } from "@zcode/contracts";
 import { randomUUID } from "node:crypto";
 import type { McpTelemetryTracker } from "./telemetry.js";
+import {
+  createMcpOnDemandAdmission,
+  createMcpOnDemandLeaseLifecycle,
+  hasMcpOnDemandCatalog,
+  observeMcpSharedConnect,
+} from "./pool-on-demand.js";
+import { createMcpLeaseSubscriptionRegistry } from "./pool-subscriptions.js";
 
 const DEFAULT_IDLE_GRACE_MS = 30_000;
+// 单次观察窗口覆盖连接超时、恢复退避和授权事务的已知上限；超时只续观察，不当作 settle。
+const CONNECT_TASK_OBSERVE_WINDOW_MS = 5 * 60_000;
 
 export interface CreateMcpAdapterForPoolInput {
   connectionContext: McpConnectionContext;
@@ -38,6 +47,8 @@ export interface McpConnectionContext {
 export interface McpConnectionPoolOptions {
   createAdapter(input: CreateMcpAdapterForPoolInput): McpPort;
   idleGraceMs?: number;
+  /** 按需文档 server 连续无调用/订阅/交互后的释放阈值；测试可注入更短值。 */
+  onDemandIdleMs?: number;
   logger?: Logger;
   telemetry?: McpTelemetryTracker;
 }
@@ -45,12 +56,15 @@ export interface McpConnectionPoolOptions {
 export interface McpConnectionPool {
   acquireLease(options?: { leaseId?: string; sessionId?: string }): McpPort;
   close(): Promise<void>;
+  /** 只读 MCP 驻留工作事实，供 CLI idle safety 使用；不发起 I/O。 */
+  hasIdleBlockingWork(): boolean;
   stats(): { activeConnections: number; pendingCloseConnections: number };
 }
 
 interface PoolEntry {
   adapter: McpPort;
   closeTimer?: ReturnType<typeof setTimeout>;
+  config: McpServerConfig;
   connectionContext: McpConnectionContext;
   key: string;
   refs: Set<string>;
@@ -65,6 +79,8 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
   const logger = options.logger?.child({ module: "adapters.mcp.pool" });
   let closed = false;
   let leaseSequence = 0;
+  // 各 lease 注册只读驻留事实；CLI idle safety 从这里读，不遍历或驱动连接状态。
+  const leaseFacts = new Set<{ blocking(): boolean }>();
   const snapshotListeners = new Set<() => void>();
   const notifySnapshot = () => {
     for (const listener of snapshotListeners) {
@@ -143,16 +159,7 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
     };
     // 经本租约登记的资源订阅：serverName → JSON [uri, subscriberKey]。
     // 释放时只退订这些键；修复前按会话前缀退订，同一会话的另一租约（重开时的重叠窗口）的订阅也被删掉。
-    const subscriptions = new Map<string, Set<string>>();
-    const releaseSubscriptions = (serverName: string, adapter: McpPort): void => {
-      const keys = subscriptions.get(serverName);
-      subscriptions.delete(serverName);
-      if (!adapter.unsubscribeResource) return;
-      for (const item of keys ?? []) {
-        const [uri, subscriberKey] = JSON.parse(item) as [string, string];
-        void adapter.unsubscribeResource({ serverName, uri, subscriberKey }).catch(() => undefined);
-      }
-    };
+    const subscriptions = createMcpLeaseSubscriptionRegistry();
     let leaseClosed = false;
     const leaseShutdown = new AbortController();
     let leaseClose: Promise<void> | undefined;
@@ -189,20 +196,27 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
       return entry;
     };
 
+    const entryOf = (serverName: string): PoolEntry | undefined => {
+      const key = leased.get(serverName);
+      return key ? entries.get(key) : undefined;
+    };
+
     const release = (
       serverName: string,
       dispose = false,
       immediate = false,
+      closeWhenUnreferenced = false,
     ): Promise<void> | undefined => {
       const key = leased.get(serverName);
       if (!key) return;
       leased.delete(serverName);
+      lazyActivity.clear(serverName);
       queueMicrotask(notifySnapshot);
       invalidateApps(serverName);
       const entry = entries.get(key);
       if (!entry) return;
       // 修复前租约释放后遍历不到旧 entry，登记与远端订阅一起泄漏。
-      releaseSubscriptions(serverName, entry.adapter);
+      subscriptions.release(serverName, entry.adapter);
       if (!entry.refs.delete(leaseId)) return;
       options.telemetry?.releaseOwner({
         connectionId: entry.connectionContext.mcpConnectionId,
@@ -219,12 +233,42 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
       if (entry.refs.size === 0) {
         // 配置移除（dispose）：旧配置不再被任何租约使用，立即关闭，失败只记日志。
         // 租约关闭（immediate）：session 隔离的连接立即释放并等待完成，其余按宽限期回收。
+        // 按需空闲则不叠加 30 秒宽限；仍有其他 lease 时 refs 不为 0，不关闭共享连接。
         if (dispose) closeIdleEntry(entry);
         else if (immediate && entry.connectionContext.mcpIsolation === "session")
           return closeEntry(entry);
+        else if (closeWhenUnreferenced) return closeEntry(entry);
         else scheduleClose(entry);
       }
     };
+
+    // 连接任务按 entry key 计数：配置换代后，旧 observer 只能结束自己那一代的 pending，
+    // 不能让新 entry 提前失去 idle 保护。
+    const pendingConnectByEntry = new Map<string, number>();
+    const beginPendingConnect = (entryKey: string): void => {
+      pendingConnectByEntry.set(entryKey, (pendingConnectByEntry.get(entryKey) ?? 0) + 1);
+    };
+    const endPendingConnect = (entryKey: string): void => {
+      const remaining = (pendingConnectByEntry.get(entryKey) ?? 0) - 1;
+      if (remaining > 0) pendingConnectByEntry.set(entryKey, remaining);
+      else pendingConnectByEntry.delete(entryKey);
+    };
+    const lazyActivity = createMcpOnDemandLeaseLifecycle({
+      idleMs: options.onDemandIdleMs,
+      isClosed: () => leaseClosed || closed,
+      isOnDemand: (serverName) => onDemand.isOnDemand(serverName),
+      getEntry: (serverName) => entryOf(serverName)?.adapter,
+      getConnectionContext: (serverName) => entryOf(serverName)?.connectionContext,
+      hasPendingConnect: (serverName) => {
+        const currentKey = leased.get(serverName);
+        return currentKey !== undefined && (pendingConnectByEntry.get(currentKey) ?? 0) > 0;
+      },
+      hasSubscriptions: (serverName) => subscriptions.hasActive(serverName),
+      leaseId,
+      logger,
+      release: (serverName) => release(serverName, false, false, true),
+      ...(sessionId ? { sessionId } : {}),
+    });
 
     const acquire = async (
       serverName: string,
@@ -282,6 +326,7 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
         adapter.onSnapshotChanged?.(notifySnapshot);
         entry = {
           adapter,
+          config,
           controller,
           connectionContext,
           key,
@@ -301,7 +346,7 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
         invalidateApps(serverName);
         const previous = entries.get(previousKey);
         if (previous) {
-          releaseSubscriptions(serverName, previous.adapter);
+          subscriptions.release(serverName, previous.adapter);
           if (previous.refs.delete(leaseId)) {
             options.telemetry?.releaseOwner({
               connectionId: previous.connectionContext.mcpConnectionId,
@@ -342,11 +387,75 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
       }
       // 租约先提交；每次等待直接交给连接 owner，不能复用首个 caller 的预算或取消结果。
       // 会话关闭或调用方取消只结束本次等待，连接任务仍归 adapter，不影响共享该连接的其他 lease。
-      return await wait(
-        entry.adapter.connectServer(serverName, config, { ...connectOptions, signal }),
-        signal,
+      beginPendingConnect(key);
+      let connecting: Promise<McpServerStatus>;
+      try {
+        connecting = entry.adapter.connectServer(serverName, config, {
+          ...connectOptions,
+          signal,
+        });
+      } catch (error) {
+        endPendingConnect(key);
+        throw error;
+      }
+      // 修复原因：caller 在握手中途取消时，过去 `wait` 立刻 reject 并跳过 touch；共享任务随后
+      // 成功/失败都没有 activity 与 idle timer，连接会永久留在池里。按需连接的驻留事实必须由
+      // 共享任务本身的最终结果驱动（成功和失败都挂计时），caller 等待只决定本次请求何时返回。
+      // pending 计数也跟到任务 settle，避免 CLI 在共享握手仍进行时按空闲退出。
+      const onDemandConfig = hasMcpOnDemandCatalog(config);
+      const observedEntry = entry;
+      const observedKey = key;
+      // 旧 observer 只能作用原 entry/lease generation：配置换代后不能 touch 新连接。
+      const isObservedEntryCurrent = (): boolean =>
+        leased.get(serverName) === observedKey && entries.get(observedKey) === observedEntry;
+      const settle = (): void => {
+        try {
+          if (onDemandConfig && isObservedEntryCurrent()) lazyActivity.touch(serverName);
+        } finally {
+          endPendingConnect(observedKey);
+        }
+      };
+      // `connecting` 只是 caller 等待；共享任务收口必须由图中的 waitForServer(reconnect:false) 观察。
+      const observing = onDemandConfig
+        ? observeMcpSharedConnect({
+            adapter: observedEntry.adapter,
+            fallback: connecting,
+            isCurrent: isObservedEntryCurrent,
+            serverName,
+            timeoutMs: CONNECT_TASK_OBSERVE_WINDOW_MS,
+          })
+        : connecting;
+      const settled = observing.then(
+        () => settle(),
+        () => settle(),
       );
+      // caller 可能先 abort，wait 还来不及订阅；观察分支仍要吞掉共享任务失败。
+      void settled.catch(() => undefined);
+      // 本次 caller 的等待只负责它自己的预算/取消，不改变共享任务生命周期。
+      return await wait(connecting, signal);
     };
+
+    const onDemand = createMcpOnDemandAdmission({
+      isClosed: () => leaseClosed || closed,
+      configured: (serverName) => configuredServers.get(serverName),
+      entry: entryOf,
+      callerSignal,
+      acquire,
+      connectionKey: (serverName, config, connectOptions) =>
+        connectionKey({ serverName, config, connectOptions, leaseId }),
+    });
+
+    /**
+     * CLI idle safety 的只读事实：只看本 lease 的 inflight、订阅、待交互和连接任务，
+     * 不看 refs 本身。已连接但空闲的连接由 5 分钟定时器负责，不阻止进程按空闲退出。
+     */
+    const facts = {
+      blocking(): boolean {
+        if (leaseClosed || closed) return false;
+        return pendingConnectByEntry.size > 0 || lazyActivity.hasBlockingWork(leased.keys());
+      },
+    };
+    leaseFacts.add(facts);
 
     const snapshot = async (): Promise<McpConnectionSnapshot> => {
       assertOpen();
@@ -427,7 +536,9 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
       appConnectionSnapshot(serverName) {
         const key = leased.get(serverName);
         const entry = key ? entries.get(key) : undefined;
-        return entry ? toLeaseSnapshot(entry, entry.adapter.appConnectionSnapshot?.(serverName)) : null;
+        return entry
+          ? toLeaseSnapshot(entry, entry.adapter.appConnectionSnapshot?.(serverName))
+          : null;
       },
       onAppConnectionInvalidated(serverName, listener) {
         const entry = requireEntry(serverName);
@@ -448,99 +559,118 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
         request: McpCallToolRequest,
         callOptions?: McpCallToolOptions,
       ): Promise<McpToolCallResult> {
+        await onDemand.ensure(request.serverName, callOptions?.signal);
         const entry = requireEntry(request.serverName);
-        const signal = callerSignal(callOptions?.signal);
-        if (!callOptions?.appConnection)
+        return await lazyActivity.withActivity(request.serverName, async () => {
+          const signal = callerSignal(callOptions?.signal);
+          if (!callOptions?.appConnection)
+            return await entry.adapter.callTool(request, {
+              ...callOptions,
+              signal,
+              // 其他 session 可以继续持有连接，但不能替已释放的本租约重放调用。
+              retryAllowed: () =>
+                leased.get(request.serverName) === entry.key &&
+                entries.get(entry.key) === entry &&
+                callOptions?.retryAllowed?.() !== false,
+            });
+          const current = entry.adapter.appConnectionSnapshot?.(request.serverName);
+          // 同配置重新创建 adapter 时 generation 可从头计数，必须同时固定 pool entry 身份。
+          if (
+            !current ||
+            `${entry.connectionContext.mcpConnectionId}:${current.identity}` !==
+              callOptions.appConnection.identity ||
+            current.generation !== callOptions.appConnection.generation
+          )
+            throw new Error("MCP App connection changed");
           return await entry.adapter.callTool(request, {
             ...callOptions,
             signal,
-            // 其他 session 可以继续持有连接，但不能替已释放的本租约重放调用。
-            retryAllowed: () =>
-              leased.get(request.serverName) === entry.key &&
-              entries.get(entry.key) === entry &&
-              callOptions?.retryAllowed?.() !== false,
+            appConnection: current,
           });
-        const current = entry.adapter.appConnectionSnapshot?.(request.serverName);
-        // 同配置重新创建 adapter 时 generation 可从头计数，必须同时固定 pool entry 身份。
-        if (
-          !current ||
-          `${entry.connectionContext.mcpConnectionId}:${current.identity}` !==
-            callOptions.appConnection.identity ||
-          current.generation !== callOptions.appConnection.generation
-        )
-          throw new Error("MCP App connection changed");
-        return await entry.adapter.callTool(request, {
-          ...callOptions,
-          signal,
-          appConnection: current,
         });
       },
       async readResource(
         request: McpReadResourceRequest,
         callOptions?: McpCallToolOptions,
       ): Promise<McpReadResourceResult> {
+        // 查看器打开/读取资源本身是真实使用：按需 server 在这里首次启动，不等模型工具调用。
+        await onDemand.ensure(request.serverName, callOptions?.signal);
         const adapter = requireEntry(request.serverName).adapter;
-        if (!adapter.readResource) {
-          throw new Error(`MCP adapter does not support resources: ${request.serverName}`);
-        }
-        return await adapter.readResource(request, {
-          ...callOptions,
-          signal: callerSignal(callOptions?.signal),
+        return await lazyActivity.withActivity(request.serverName, async () => {
+          if (!adapter.readResource) {
+            throw new Error(`MCP adapter does not support resources: ${request.serverName}`);
+          }
+          return await adapter.readResource(request, {
+            ...callOptions,
+            signal: callerSignal(callOptions?.signal),
+          });
         });
       },
       // 资源列表与订阅经同一 entry 的 adapter；登记表在 adapter（连接层）里，多 session 共享。
       async listResources(request, callOptions) {
+        await onDemand.ensure(request.serverName, callOptions?.signal);
         const adapter = requireEntry(request.serverName).adapter;
-        if (!adapter.listResources) {
-          throw new Error(`MCP adapter does not support resources: ${request.serverName}`);
-        }
-        return await adapter.listResources(request, {
-          ...callOptions,
-          signal: callerSignal(callOptions?.signal),
+        return await lazyActivity.withActivity(request.serverName, async () => {
+          if (!adapter.listResources) {
+            throw new Error(`MCP adapter does not support resources: ${request.serverName}`);
+          }
+          return await adapter.listResources(request, {
+            ...callOptions,
+            signal: callerSignal(callOptions?.signal),
+          });
         });
       },
       async listResourceTemplates(request, callOptions) {
+        await onDemand.ensure(request.serverName, callOptions?.signal);
         const adapter = requireEntry(request.serverName).adapter;
-        if (!adapter.listResourceTemplates) {
-          throw new Error(`MCP adapter does not support resources: ${request.serverName}`);
-        }
-        return await adapter.listResourceTemplates(request, {
-          ...callOptions,
-          signal: callerSignal(callOptions?.signal),
+        return await lazyActivity.withActivity(request.serverName, async () => {
+          if (!adapter.listResourceTemplates) {
+            throw new Error(`MCP adapter does not support resources: ${request.serverName}`);
+          }
+          return await adapter.listResourceTemplates(request, {
+            ...callOptions,
+            signal: callerSignal(callOptions?.signal),
+          });
         });
       },
       async subscribeResource(request, callOptions) {
+        // 订阅是驻留工作：启动后一直持有保护，直到明确退订或租约释放。
+        await onDemand.ensure(request.serverName, callOptions?.signal);
         const adapter = requireEntry(request.serverName).adapter;
         if (!adapter.subscribeResource) {
           throw new Error(`MCP adapter does not support resources: ${request.serverName}`);
         }
-        // 先登记：订阅仍在进行时租约释放，也要退订这条等待中的登记。失败也不删除：
-        // 退订不存在的键不发请求，多登记无害；删除反而会漏掉同键并发订阅中成功的那次。
-        const keys = subscriptions.get(request.serverName) ?? new Set<string>();
-        subscriptions.set(
-          request.serverName,
-          keys.add(JSON.stringify([request.uri, request.subscriberKey])),
-        );
-        await adapter.subscribeResource(request, {
-          ...callOptions,
-          signal: callerSignal(callOptions?.signal),
-        });
+        const registration = subscriptions.begin(request, adapter);
+        try {
+          await lazyActivity.withActivity(request.serverName, async () =>
+            adapter.subscribeResource!(request, {
+              ...callOptions,
+              signal: callerSignal(callOptions?.signal),
+            }),
+          );
+          registration.complete();
+        } finally {
+          registration.settle();
+        }
       },
       async unsubscribeResource(request, callOptions) {
-        const adapter = requireEntry(request.serverName).adapter;
-        subscriptions
-          .get(request.serverName)
-          ?.delete(JSON.stringify([request.uri, request.subscriberKey]));
-        if (!adapter.unsubscribeResource) return;
-        await adapter.unsubscribeResource(request, {
-          ...callOptions,
-          signal: callerSignal(callOptions?.signal),
-        });
+        // 空闲已释放的连接没有订阅可退，不能为了退订重新启动 server。
+        const current = entryOf(request.serverName);
+        if (!current) {
+          subscriptions.remove(request.serverName, request.uri, request.subscriberKey);
+          return;
+        }
+        subscriptions.remove(request.serverName, request.uri, request.subscriberKey);
+        if (!current.adapter.unsubscribeResource) return;
+        await lazyActivity.withActivity(request.serverName, async () =>
+          current.adapter.unsubscribeResource!(request, {
+            ...callOptions,
+            signal: callerSignal(callOptions?.signal),
+          }),
+        );
       },
       async unsubscribeResourcesBySubscriber(prefix) {
-        for (const keys of subscriptions.values())
-          for (const item of keys)
-            if ((JSON.parse(item) as [string, string])[1].startsWith(prefix)) keys.delete(item);
+        subscriptions.removeBySubscriber(prefix);
         let released = 0;
         const seen = new Set<string>();
         for (const key of leased.values()) {
@@ -556,16 +686,20 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
       close(): Promise<void> {
         leaseClosed = true;
         leaseShutdown.abort(new Error("MCP session lease closed"));
+        lazyActivity.clearAll();
         for (const listener of leaseListeners) snapshotListeners.delete(listener);
         leaseListeners.clear();
         leaseClose ??= Promise.allSettled(
           [...leased.keys()].map((name) => release(name, false, true)),
-        ).then((results) => {
-          const errors = results.flatMap((result) =>
-            result.status === "rejected" ? [result.reason] : [],
-          );
-          if (errors.length) throw new AggregateError(errors, "MCP lease cleanup failed");
-        });
+        )
+          .then((results) => {
+            const errors = results.flatMap((result) =>
+              result.status === "rejected" ? [result.reason] : [],
+            );
+            if (errors.length) throw new AggregateError(errors, "MCP lease cleanup failed");
+          })
+          // 清理完成后才撤下 idle 事实，避免 CLI 在连接关闭途中退出。
+          .finally(() => leaseFacts.delete(facts));
         return leaseClose;
       },
       async connectConfiguredServers(
@@ -578,14 +712,19 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
         for (const [serverName, config] of Object.entries(servers)) {
           configuredServers.set(serverName, config);
         }
-        const configuredNames = new Set(Object.keys(servers));
-        for (const serverName of [...leased.keys()]) {
-          if (!configuredNames.has(serverName)) release(serverName, true);
+        const deferredNames = onDemand.configure(connectOptions);
+        for (const [serverName, key] of leased) {
+          const config = servers[serverName];
+          if (
+            !config ||
+            (deferredNames.has(serverName) && onDemand.shouldReplace(serverName, config, key))
+          )
+            release(serverName, true);
         }
         await Promise.all(
-          Object.entries(servers).map(([serverName, config]) =>
-            acquire(serverName, config, connectOptions),
-          ),
+          Object.entries(servers)
+            .filter(([serverName]) => !deferredNames.has(serverName))
+            .map(([serverName, config]) => acquire(serverName, config, connectOptions)),
         );
         callerSignal(connectOptions.signal).throwIfAborted();
         return await wait(snapshot(), callerSignal(connectOptions.signal));
@@ -638,11 +777,20 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
         waitOptions: McpWaitForServerOptions,
       ): Promise<{ timedOut: boolean }> {
         waitOptions.signal?.throwIfAborted();
-        const key = leased.get(serverName);
-        const entry = key ? entries.get(key) : undefined;
-        if (!entry) return { timedOut: false };
+        const existing = entryOf(serverName);
+        if (!existing) {
+          const activation = onDemand.activateForWait(serverName, waitOptions);
+          if (!activation) return { timedOut: false };
+          const result = await activation;
+          if (result.timedOut) return result;
+          return (
+            (await entryOf(serverName)?.adapter.waitForServer?.(serverName, waitOptions)) ?? {
+              timedOut: false,
+            }
+          );
+        }
         return (
-          (await entry.adapter.waitForServer?.(serverName, waitOptions)) ?? { timedOut: false }
+          (await existing.adapter.waitForServer?.(serverName, waitOptions)) ?? { timedOut: false }
         );
       },
       async pingServer(serverName: string, pingOptions?: { timeoutMs?: number }): Promise<boolean> {
@@ -650,6 +798,9 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
         const entry = key ? entries.get(key) : undefined;
         if (!entry) return false;
         return (await entry.adapter.pingServer?.(serverName, pingOptions)) ?? true;
+      },
+      hasIdleBlockingWork(): boolean {
+        return facts.blocking();
       },
       async status(): Promise<Record<string, McpServerStatus>> {
         return (await snapshot()).statuses;
@@ -664,6 +815,11 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
       const pending = [...entries.values()];
       entries.clear();
       await Promise.all(pending.map(closeEntry));
+    },
+    hasIdleBlockingWork(): boolean {
+      if (closed) return false;
+      for (const facts of leaseFacts) if (facts.blocking()) return true;
+      return false;
     },
     stats() {
       return {

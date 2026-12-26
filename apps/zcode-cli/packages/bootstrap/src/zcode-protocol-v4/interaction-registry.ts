@@ -267,6 +267,11 @@ export class V4InteractionRegistry {
     return this.pending.has(interactionId);
   }
 
+  /** 进程空闲回收：任一会话/插件交互仍在等待用户应答时不能退出。 */
+  hasPending(): boolean {
+    return this.pending.size > 0;
+  }
+
   /** Resident 回收判定：该 session 是否仍有等待用户应答的交互（去激活会让应答落空）。 */
   hasPendingForSession(sessionId: string): boolean {
     for (const entry of this.pending.values()) {

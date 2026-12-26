@@ -2533,10 +2533,6 @@ async function configureCodingPlanTeamMockForSpecs(specs: string[]) {
     : isModelProviderPlanSurfaceSpec(specs)
       ? "model-provider-plan-surface"
       : "default";
-  const providerResponsive = workerSpecsContain(
-    specs,
-    "conversation-session-start-plan-independent.test.ts",
-  );
   // PTN 用例需要从 Electron 首启就签发短寿命 PAT；用例内重启会再次经 case-mode 重置，
   // 只能随 spec 下发，否则启动期缓存的长寿命 PAT 会让断网走旧 PAT 降级。
   const projectTokenLifetimeSeconds = workerSpecsContain(
@@ -2549,7 +2545,6 @@ async function configureCodingPlanTeamMockForSpecs(specs: string[]) {
     body: JSON.stringify({
       mode,
       offPeakTeam: isOffPeakTeamPlanSpec(specs),
-      providerResponsive,
       projectTokenLifetimeSeconds,
     }),
     headers: { "content-type": "application/json" },
@@ -2623,13 +2618,6 @@ async function startCodingPlanDataPlaneProxy(specs: readonly string[]) {
     }
     return;
   }
-  const startIndependentFixtures = specs.some((spec) =>
-    spec.includes("conversation-session-start-plan-independent.test.ts"),
-  )
-    ? await readDataPlaneTurnFixtures(
-        "test/e2e/fixtures/upstream/conversation-session/conversation-session-start-plan-independent.json",
-      )
-    : null;
   // Highspeed 抽卡 case 的每轮请求都走 Team Coding Plan 内建 HTTPS Endpoint（spec §7）；
   // 静态 body 无法区分轮次，多轮 case 会在首轮就误判完成，必须按轮次标记回放。
   const highspeedFixtures = specs.some(
@@ -2696,19 +2684,6 @@ async function startCodingPlanDataPlaneProxy(specs: readonly string[]) {
         path: "/api/paas/c1f3a7e2/v2/client",
         body: JSON.stringify({ code: 500, msg: "E2E handshake unavailable" }),
       },
-      ...(startIndependentFixtures
-        ? [
-            {
-              host: "start154-e2e.invalid",
-              method: "POST",
-              path: "/v1/messages",
-              ...createCodingPlanDataPlaneResponse(startIndependentFixtures, {
-                fallbackBody: CODING_PLAN_MODEL_SSE_BODY,
-                title: { id: "start154-title", text: "Start154 checks" },
-              }),
-            },
-          ]
-        : []),
       {
         ...(mcpResponse
           ? { body: mcpResponse, headers: dataPlaneResponseHeaders }
@@ -5139,15 +5114,8 @@ function resolveMochaTimeout(specs: string[]): number {
         },
         {
           // 修复原因：以下用例内 this.timeout 无法突破外层 120 秒，Windows 上实测都会被截断：
-          // SIP 串行验证多入口推荐并在多宽度、双主题截图（约 10 分钟）；插件市场 17 个评审步骤
-          // 全程录屏（约 5 分钟）；Highspeed 抽卡含两次重启（约 5 分钟）；VP13 串行完成桌面项目
-          // 操作、手机配对与草稿恢复。预算与用例内声明一致。
-          matched: specs.some((spec) =>
-            spec.endsWith("conversation-session-start-plan-independent.test.ts"),
-          ),
-          ms: 900000,
-        },
-        {
+          // 插件市场 17 个评审步骤全程录屏（约 5 分钟）；Highspeed 抽卡含两次重启（约 5 分钟）；
+          // VP13 串行完成桌面项目操作、手机配对与草稿恢复。预算与用例内声明一致。
           matched: specs.some(
             (spec) =>
               spec.endsWith("plugin-management-ui-market.test.ts") ||

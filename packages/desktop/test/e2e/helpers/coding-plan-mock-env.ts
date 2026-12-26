@@ -38,7 +38,6 @@ const CODING_PLAN_TEAM_SPEC_MARKERS = [
   "conversation-session-share-publish-import.test.ts",
   // 分享浮窗仅测 Desktop 交互，账号与套餐旁路请求必须留在本地。
   "conversation-session-share-popover.test.ts",
-  "conversation-session-start-plan-independent.test.ts",
   // 创建埋点回归复用本地账号控制面，避免初始化/发送访问真实套餐与登录服务。
   "conversation-session-create-telemetry.test.ts",
   "conversation-session-automation-run-title-stable.test.ts",

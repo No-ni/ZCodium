@@ -4227,6 +4227,12 @@ const zhCN: Record<string, string> = {
   "settings.mcp.status.connectingReason": "正在连接 MCP runtime。",
   "settings.mcp.status.errorReason": "MCP 服务器连接失败。",
   "settings.mcp.status.disconnectedReason": "MCP 服务器当前未连接。",
+  "settings.mcp.status.disabledReason": "MCP 服务器已停用。",
+  "settings.mcp.status.notCheckedReason": "尚未检测。手动重新检测可获取当前连接状态。",
+  "settings.mcp.status.probeReleasedReason":
+    "上次检测已连接（{time}）；检测连接已释放，当前状态请手动重新检测。",
+  "settings.mcp.status.lastChecked": "上次检测：{time}",
+  "settings.mcp.status.lastCheckedReleased": "上次检测：{time}（连接已释放）",
   "settings.mcp.status.unknownReason": "暂时无法获取 MCP 服务器状态。",
   "settings.mcp.failure.config_invalid": "MCP 配置无效，请检查服务器配置。",
   "settings.mcp.failure.runtime_unavailable": "MCP 运行环境不可用，请检查插件和本地依赖。",

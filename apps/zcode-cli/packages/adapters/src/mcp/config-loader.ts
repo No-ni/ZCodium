@@ -4,7 +4,6 @@ import type {
   Logger,
   McpConfigurationSnapshot,
   McpServerConfig,
-  PluginMetadata,
   PluginDiagnostic,
 } from "@zcode/contracts";
 import { DefaultRuntimeConfig } from "@zcode/contracts";
@@ -18,7 +17,7 @@ import { parseConfigFileToRuntimePatchWithDiagnostics } from "../config/schema.j
 import {
   normalizeMcpServersShape,
   pluginMcpSources,
-  resolvePluginMcpServers,
+  preparePluginMcpServers,
 } from "../plugins/mcp.js";
 import { sanitizePluginId } from "../plugins/helpers.js";
 import {
@@ -140,7 +139,7 @@ export function createMcpConfigurationLoader(options: McpConfigurationLoaderOpti
           )),
         );
         const dataPath = join(options.pluginStorageRoot, "data", sanitizePluginId(loaded.id));
-        const resolved = resolvePluginMcpServers({
+        const resolved = await preparePluginMcpServers({
           loaded,
           definitions,
           diagnostics,
@@ -148,6 +147,7 @@ export function createMcpConfigurationLoader(options: McpConfigurationLoaderOpti
           env: options.env ?? process.env,
           options: plugins.options[loaded.id] ?? {},
           workingDirectory: options.workingDirectory,
+          watched,
         });
         // 首次热启用没有经过全量插件启动；发布前准备 cwd，失败只撤下当前插件。
         // MCP 关闭时不会启动这些 server，不创建目录。

@@ -14,6 +14,7 @@ import type {
 import { mcpConfigKey } from "@zcode/contracts";
 import { toMcpToolName } from "../name.js";
 import type { McpToolResolution } from "../index.js";
+import { deferredMcpServers, mcpOnDemandConnectOptions, projectMcpStaticTools } from "./on-demand.js";
 
 type Configuration = Partial<McpConfigurationSnapshot>;
 export interface McpSessionView {
@@ -113,26 +114,27 @@ export function createMcpSession(options: {
     ].flatMap((name): McpToolDefinition[] => {
       const row = servers[name];
       const serverClass = classifyServer(configuration, name, row?.status);
+      if (serverClass === "disabled" || serverClass === "not_configured") return [];
       // 连接中（含恢复与授权中）的记录，以及 adapter 保留了目录的不可用记录（授权未完成就结束、
       // 来源 builtin 的 server 超过重启上限后的意外断连）列出最后有效目录；其余不可用状态不提供工具。
       // 修复原因：这两种状态下工具离开视图会产生撤销，下一次执行也就没有入口触发重连。
       if (
-        !row ||
-        serverClass === "disabled" ||
-        serverClass === "not_configured" ||
-        (row.status.status !== "connected" &&
-          row.status.status !== "connecting" &&
-          serverClass !== "needs_auth" &&
-          row.status.failureKind !== "unexpected_disconnect")
-      )
-        return [];
-      return (
-        row.tools ??
+        row &&
+        (row.status.status === "connected" ||
+          row.status.status === "connecting" ||
+          serverClass === "needs_auth" ||
+          row.status.failureKind === "unexpected_disconnect")
+      ) {
+        // 已拿到 live 列表（包括已确认的空列表）就只信 live；空列表不能回退到静态目录。
+        if (row.tools !== undefined) return row.tools;
         // 缓存只补仍在连接的未知列表；租约释放或就绪空列表不能复活旧工具。
-        (row.status.status === "connecting" ? (publication?.lookup.byServer[name] ?? []) : []).map(
-          (tool) => ({ ...tool, catalogOnly: true }),
-        )
-      );
+        const cached =
+          row.status.status === "connecting" ? (publication?.lookup.byServer[name] ?? []) : [];
+        if (cached.length > 0)
+          return cached.map((tool) => ({ ...tool, catalogOnly: true }) as McpToolDefinition);
+        // 首次连接还没有目录时继续走下面的静态目录，模型发现不能因启动而消失。
+      }
+      return projectMcpStaticTools(configuration.servers?.[name], row, options.borrowed);
     });
     return { configuration, servers, tools };
   }
@@ -142,6 +144,7 @@ export function createMcpSession(options: {
     const servers = configuration.enabled === false ? {} : (configuration.servers ?? {});
     publication = catalog?.prepare({ servers, ...options.connectOptions });
     const startedAt = Date.now();
+    const deferredServerNames = deferredMcpServers(servers);
     // 没有 server map 的借用端口只读已有连接；显式空 map 仍由 owner 收敛删除。
     const pending =
       options.borrowed || (configuration.servers === undefined && !source)
@@ -151,7 +154,10 @@ export function createMcpSession(options: {
             ),
             tools: Object.values(port.getToolSnapshot()).flatMap((row) => row.tools ?? []),
           })
-        : port.connectConfiguredServers(servers, options.connectOptions);
+        : port.connectConfiguredServers(servers, {
+            ...options.connectOptions,
+            ...(deferredServerNames.length ? { deferredServerNames } : {}),
+          });
     // pool 在首次 await 前提交租约，通知尚未派发时也能读到 pending。
     publishCatalog();
     startup = options.trackStartup(
@@ -216,9 +222,29 @@ export function createMcpSession(options: {
       const unavailable = () => ({ unavailableReason: mcpUnavailableReason(currentClass(), name) });
       const admitted = currentClass();
       if (closed || admitted === "disabled" || admitted === "not_configured") return unavailable();
+      const config = configuration.servers?.[name];
+      if (config?.activation === "on-demand" && (admitted === "absent" || admitted === "failed")) {
+        const currentStatus = port.getToolSnapshot()[name]?.status;
+        if (currentStatus?.status === "untrusted") return unavailable();
+        const connectOptions = mcpOnDemandConnectOptions(options.connectOptions, signal, admitted === "failed");
+        try {
+          await port.connectServer(name, config, connectOptions);
+        } catch (error) {
+          // 启动失败只影响本次请求；目录保留，后续调用仍可重试。
+          options.logger?.debug("MCP on-demand server start failed", {
+            event: "mcp.on_demand.start.failed",
+            mcpServerName: name,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return unavailable();
+        }
+        const activated = port.getToolSnapshot()[name]?.status;
+        if (activated && activated.status !== "connected" && activated.status !== "connecting")
+          return unavailable();
+      }
       const waited = await port.waitForServer?.(name, {
         signal,
-        timeoutMs: configuration.servers?.[name]?.timeoutMs ?? MCP_EXECUTION_WAIT_MS,
+        timeoutMs: config?.timeoutMs ?? MCP_EXECUTION_WAIT_MS,
         reconnect: true,
         reauthorize: true,
       });

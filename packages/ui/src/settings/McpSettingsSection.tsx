@@ -6,7 +6,6 @@
  * Supports the unified ZCode Agent MCP source backed by settings directories.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { convertToZCodeAgentMcpServer } from "@zcode/shared";
 import {
   TID_MCP_OPEN_AUTHORIZATION_BUTTON,
   TID_PLUGIN_MCP_SERVER_ROW,
@@ -21,6 +20,7 @@ import type {
   ZCodeMcpListMode,
   ZCodeMcpServer,
   ZCodeMcpServerStatusSnapshot,
+  ZCodeMcpStatusProbeMetadata,
   ZCodePluginInfo,
 } from "@zcode/shared";
 import {
@@ -137,6 +137,7 @@ export async function refreshMcpServerStatusList({
     statuses: Record<string, ZCodeMcpServerStatusSnapshot>,
     requestEpoch: number,
     mode?: ZCodeMcpListMode,
+    probe?: ZCodeMcpStatusProbeMetadata,
   ) => void;
   getCurrentWorkspaceKey: () => string;
   mode?: ZCodeMcpListMode;
@@ -150,19 +151,20 @@ export async function refreshMcpServerStatusList({
   if (!requestedWorkspaceKey || getCurrentWorkspaceKey() !== requestedWorkspaceKey) {
     return "stale-workspace";
   }
-  const refreshMode = mode ?? "connect";
+  // 自动/打开设置只读已有运行态缓存；手动刷新、启用与显式测试才发送 connect。
+  const refreshMode = mode ?? "status";
   const requestEpoch = beginServerStatusListRefresh(refreshMode);
   try {
     const result = await mcpSyncService.listWorkspaceMcpServerStatuses({
       workspacePath,
       ...(workspaceIdentity ? { workspaceIdentity } : {}),
       ...(mcpServers !== undefined ? { mcpServers } : {}),
-      ...(mode ? { mode } : {}),
+      mode: refreshMode,
     });
     if (getCurrentWorkspaceKey() !== requestedWorkspaceKey) {
       return "stale-workspace";
     }
-    mergeServerStatusSnapshots(result.statuses, requestEpoch, refreshMode);
+    mergeServerStatusSnapshots(result.statuses, requestEpoch, refreshMode, result.probe);
     return "refreshed";
   } catch (error) {
     if (getCurrentWorkspaceKey() !== requestedWorkspaceKey) {
@@ -181,7 +183,6 @@ export async function refreshMcpServerStatusList({
 }
 
 export interface McpOAuthAuthorizationPendingRefresh {
-  mcpServers: ZCodeAgentMcpServer[];
   pendingKey: string;
   workspaceKey: string;
 }
@@ -202,7 +203,6 @@ export function transitionMcpAutoStatusListRefreshKey(
 }
 
 export interface McpOAuthAuthorizationFollowupRefresh {
-  mcpServers: ZCodeAgentMcpServer[];
   refreshKey: string;
   workspaceKey: string;
 }
@@ -210,14 +210,12 @@ export interface McpOAuthAuthorizationFollowupRefresh {
 export function transitionMcpOAuthAuthorizationPendingRefresh({
   activeWorkspaceKey,
   existingFollowup = null,
-  mcpServers,
   now = Date.now,
   pendingKey,
   previous,
 }: {
   activeWorkspaceKey: string;
   existingFollowup?: McpOAuthAuthorizationFollowupRefresh | null;
-  mcpServers: ZCodeAgentMcpServer[];
   now?: () => number;
   pendingKey: string;
   previous: McpOAuthAuthorizationPendingRefresh | null;
@@ -232,7 +230,6 @@ export function transitionMcpOAuthAuthorizationPendingRefresh({
     return {
       followup: null,
       pending: {
-        mcpServers: [...mcpServers],
         pendingKey,
         workspaceKey: activeWorkspaceKey,
       },
@@ -248,7 +245,6 @@ export function transitionMcpOAuthAuthorizationPendingRefresh({
   }
   return {
     followup: {
-      mcpServers: [...previous.mcpServers],
       refreshKey: `${activeWorkspaceKey}:${previous.pendingKey}:${now()}`,
       workspaceKey: activeWorkspaceKey,
     },
@@ -257,7 +253,7 @@ export function transitionMcpOAuthAuthorizationPendingRefresh({
 }
 
 interface McpStatusListRefreshQueue {
-  request: (runLatest: () => Promise<void>) => Promise<void>;
+  request: (runLatest: () => Promise<void>, mode: ZCodeMcpListMode) => Promise<void>;
 }
 
 /** 刷新来源：manual 是用户点了刷新按钮，auto 是列表/配置变化驱动的自动刷新。 */
@@ -303,26 +299,26 @@ export function resolveMcpStatusListRefreshSkipReason({
 
 export function createMcpStatusListRefreshQueue(): McpStatusListRefreshQueue {
   let inFlight: Promise<void> | null = null;
-  let latestRun: (() => Promise<void>) | null = null;
-  let rerunAfterCurrent = false;
+  let latestRun: { mode: ZCodeMcpListMode; run: () => Promise<void> } | undefined;
 
   return {
-    async request(runLatest) {
-      latestRun = runLatest;
+    async request(runLatest, mode) {
+      // 自动观察可合并，但不能覆盖已经排队的用户显式检测。
+      if (!latestRun || mode === "connect" || latestRun.mode === "status") {
+        latestRun = { mode, run: runLatest };
+      }
       if (inFlight) {
-        rerunAfterCurrent = true;
         await inFlight;
         return;
       }
 
       inFlight = (async () => {
         try {
-          do {
-            rerunAfterCurrent = false;
-            const run = latestRun ?? runLatest;
-            latestRun = null;
+          while (latestRun) {
+            const { run } = latestRun;
+            latestRun = undefined;
             await run();
-          } while (rerunAfterCurrent);
+          }
         } finally {
           inFlight = null;
         }
@@ -333,51 +329,13 @@ export function createMcpStatusListRefreshQueue(): McpStatusListRefreshQueue {
   };
 }
 
-export function buildMcpOAuthAuthorizationStatusRefreshServers(
-  servers: ZCodeMcpServer[],
-  statusSnapshots: Record<string, ZCodeMcpServerStatusSnapshot> = {},
-): ZCodeAgentMcpServer[] {
-  const pendingSnapshotNames = new Set(
-    Object.entries(statusSnapshots)
-      .filter(([, snapshot]) => Boolean(snapshot.authorization?.authorizationUrl))
-      .map(([serverName]) => serverName),
-  );
-  const result: ZCodeAgentMcpServer[] = [];
-  const seenNames = new Set<string>();
-
-  for (const server of servers) {
-    if (server.source !== "zcodeagentmcp" || !server.enabled) {
-      continue;
-    }
-    const hasPendingAuthorization =
-      Boolean(server.authorization?.authorizationUrl) || pendingSnapshotNames.has(server.name);
-    if (!hasPendingAuthorization || seenNames.has(server.name)) {
-      continue;
-    }
-    const zcodeAgentServer = convertToZCodeAgentMcpServer(
-      server.name,
-      server.config,
-      server.scope === "workspace" ? "workspace" : "user",
-    );
-    if (!zcodeAgentServer) {
-      continue;
-    }
-    seenNames.add(server.name);
-    result.push(zcodeAgentServer);
-  }
-
-  return result;
-}
-
-export function buildMcpOAuthAuthorizationStatusRefreshOptions(mcpServers: ZCodeAgentMcpServer[]): {
-  mode: "status";
-  mcpServers: ZCodeAgentMcpServer[];
-} {
-  return {
-    // OAuth pending/follow-up/focus 刷新只读运行态，不能让 pending 子集进入 connect replace 路径。
-    mode: "status",
-    mcpServers,
-  };
+/** 组件接线只从这里入队：mode 决定队列合并与丢弃，必须和 run 一起提交。 */
+export function enqueueMcpStatusListRefresh(
+  queue: McpStatusListRefreshQueue | null | undefined,
+  mode: ZCodeMcpListMode,
+  run: () => Promise<void>,
+): Promise<void> {
+  return queue ? queue.request(run, mode) : Promise.resolve();
 }
 
 export function buildMcpServerStatusListKey(servers: ZCodeMcpServer[]): string {
@@ -398,7 +356,9 @@ export function buildPluginMcpServerStatusListKey(plugins: ZCodePluginInfo[]): s
       if (!plugin.enabled || (declaredNames.length === 0 && runtimeNames.length === 0)) {
         return "";
       }
-      return `${plugin.id}:${plugin.enabled ? "enabled" : "disabled"}:${[...declaredNames]
+      return `${plugin.id}:${plugin.version ?? ""}:${plugin.workspaceTrust?.state ?? ""}:${[
+        ...declaredNames,
+      ]
         .sort()
         .join(",")}:${[...runtimeNames].sort().join(",")}`;
     })
@@ -432,12 +392,22 @@ function PluginMcpServerList({
   items,
   pluginListingById,
   onOpenAuthorization,
+  probe,
 }: {
   items: PluginMcpServerItem[];
   pluginListingById: ReadonlyMap<string, ZCodeAvailablePluginSummary["listing"]>;
   onOpenAuthorization?: (item: PluginMcpServerItem) => void;
+  probe?: ZCodeMcpStatusProbeMetadata;
 }) {
-  const { intl } = useZCodeIntl();
+  const { intl, locale } = useZCodeIntl();
+  const checkedAt = probe?.released === true ? (probe.completedAt ?? probe.releasedAt) : undefined;
+  const checkedTime = checkedAt
+    ? new Intl.DateTimeFormat(locale, {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }).format(new Date(checkedAt))
+    : "";
   const openAuthorizationLabel = intl.formatMessage({
     id: "settings.mcp.oauth.openAuthorization",
   });
@@ -460,16 +430,19 @@ function PluginMcpServerList({
         });
       }
       if (item.status === "connected") {
-        return intl.formatMessage({
-          id: "settings.mcp.plugin.connectedDescription",
-        });
+        return probe?.released === true
+          ? intl.formatMessage(
+              { id: "settings.mcp.status.lastCheckedReleased" },
+              { time: checkedTime },
+            )
+          : intl.formatMessage({ id: "settings.mcp.plugin.connectedDescription" });
       }
       if (item.status === "disconnected") {
         return intl.formatMessage({
           id: "settings.mcp.plugin.disconnectedDescription",
         });
       }
-      return intl.formatMessage({ id: "settings.mcp.plugin.activeDescription" });
+      return intl.formatMessage({ id: "settings.mcp.status.notCheckedReason" });
     }
     if (!item.pluginEnabled) {
       return intl.formatMessage({
@@ -504,7 +477,11 @@ function PluginMcpServerList({
               />
               <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full bg-background">
                 <McpStatusDot
-                  status={item.status}
+                  status={
+                    probe?.released === true && item.status === "connected"
+                      ? "unknown"
+                      : item.status
+                  }
                   attention={Boolean(item.authorization?.authorizationUrl)}
                   disabled={!item.pluginEnabled}
                   reason={statusDescription}
@@ -597,6 +574,8 @@ export function McpSettingsSection({
 
   const storedServers = useMcpStore((s) => s.servers);
   const storedStatusSnapshots = useMcpStore((s) => s.statusSnapshots);
+  const statusSnapshotPluginKey = useMcpStore((s) => s.statusSnapshotPluginKey);
+  const statusSnapshotProbe = useMcpStore((s) => s.statusSnapshotProbe);
   const plugins = usePluginManagementStore((state) => state.plugins);
   const availablePlugins = usePluginManagementStore((state) => state.availablePlugins);
   const installedPlugins = usePluginManagementStore((state) => state.installedPlugins);
@@ -620,7 +599,23 @@ export function McpSettingsSection({
   const mcpStoreMatchesActiveWorkspace =
     Boolean(activeWorkspaceKey) && currentMcpStoreWorkspaceKey === activeWorkspaceKey;
   const servers = mcpStoreMatchesActiveWorkspace ? storedServers : [];
-  const statusSnapshots = mcpStoreMatchesActiveWorkspace ? storedStatusSnapshots : {};
+  const pluginStatusListKey = useMemo(() => buildPluginMcpServerStatusListKey(plugins), [plugins]);
+  const pluginProbeMatches =
+    mcpStoreMatchesActiveWorkspace && statusSnapshotPluginKey === pluginStatusListKey;
+  const statusSnapshots = useMemo(() => {
+    if (!mcpStoreMatchesActiveWorkspace) return {};
+    if (statusSnapshotPluginKey === pluginStatusListKey) return storedStatusSnapshots;
+    // 声明身份不匹配只说明插件行需要重新探测，不能连用户级 MCP 的快照一起隐藏；
+    // 否则设置页的 OAuth pending 检测会被插件列表刷新误伤，用户行停在部分连接态。
+    return Object.fromEntries(
+      Object.entries(storedStatusSnapshots).filter(([name]) => !name.startsWith("plugin:")),
+    );
+  }, [
+    mcpStoreMatchesActiveWorkspace,
+    statusSnapshotPluginKey,
+    pluginStatusListKey,
+    storedStatusSnapshots,
+  ]);
   const isConfigLoaded = useMcpStore((s) => s.isConfigLoaded);
   const ensureLoadedForWorkspace = useMcpStore((s) => s.ensureLoadedForWorkspace);
   const loadMcpFromUserDirectory = useMcpStore((s) => s.loadMcpFromUserDirectory);
@@ -629,6 +624,7 @@ export function McpSettingsSection({
   const updateScopedMcpServer = useMcpStore((s) => s.updateScopedMcpServer);
   const deleteScopedMcpServer = useMcpStore((s) => s.deleteScopedMcpServer);
   const updateServerStatus = useMcpStore((s) => s.updateServerStatus);
+  const applyServerTrustDecision = useMcpStore((s) => s.applyServerTrustDecision);
   const beginServerStatusListRefresh = useMcpStore((s) => s.beginServerStatusListRefresh);
   const markServerStatusListRefreshFailed = useMcpStore((s) => s.markServerStatusListRefreshFailed);
   const mergeServerStatusSnapshots = useMcpStore((s) => s.mergeServerStatusSnapshots);
@@ -655,11 +651,8 @@ export function McpSettingsSection({
     [onEditorOpenChange],
   );
   const serverStatusListKey = useMemo(
-    () =>
-      [buildMcpServerStatusListKey(servers), buildPluginMcpServerStatusListKey(plugins)]
-        .filter(Boolean)
-        .join("|"),
-    [plugins, servers],
+    () => [buildMcpServerStatusListKey(servers), pluginStatusListKey].filter(Boolean).join("|"),
+    [pluginStatusListKey, servers],
   );
   const statusListRefreshQueueRef = useRef<McpStatusListRefreshQueue | null>(null);
   if (!statusListRefreshQueueRef.current) {
@@ -672,6 +665,7 @@ export function McpSettingsSection({
     configReadyWorkspaceKey: string;
     storeWorkspaceKey: string;
     isConfigLoaded: boolean;
+    pluginStatusListKey: string;
     serverStatusListKey: string;
   }>({
     activeWorkspaceIdentity,
@@ -679,6 +673,7 @@ export function McpSettingsSection({
     activeWorkspacePath: activeWorkspacePath ?? undefined,
     configReadyWorkspaceKey: mcpConfigReadyWorkspaceKey,
     isConfigLoaded,
+    pluginStatusListKey,
     serverStatusListKey,
     storeWorkspaceKey: currentMcpStoreWorkspaceKey,
   });
@@ -688,6 +683,7 @@ export function McpSettingsSection({
     activeWorkspacePath: activeWorkspacePath ?? undefined,
     configReadyWorkspaceKey: mcpConfigReadyWorkspaceKey,
     isConfigLoaded,
+    pluginStatusListKey,
     serverStatusListKey,
     storeWorkspaceKey: currentMcpStoreWorkspaceKey,
   };
@@ -714,10 +710,6 @@ export function McpSettingsSection({
     () => buildPendingMcpOAuthAuthorizationRefreshKey(servers, statusSnapshots),
     [servers, statusSnapshots],
   );
-  const pendingMcpOAuthAuthorizationRefreshServers = useMemo(
-    () => buildMcpOAuthAuthorizationStatusRefreshServers(servers, statusSnapshots),
-    [servers, statusSnapshots],
-  );
   const pendingMcpOAuthAuthorizationRefreshDeadline = useMemo(
     () =>
       activeWorkspaceKey && pendingMcpOAuthAuthorizationRefreshKey
@@ -731,19 +723,17 @@ export function McpSettingsSection({
     useRef<McpOAuthAuthorizationPendingRefresh | null>(null);
   const lastAutoStatusListRefreshKeyRef = useRef("");
   const requestMcpServerStatusList = useCallback(
-    async (options?: {
-      mcpServers?: ZCodeAgentMcpServer[];
-      mode?: ZCodeMcpListMode;
-      trigger?: McpStatusListRefreshTrigger;
-    }) => {
+    async (options?: { mode?: ZCodeMcpListMode; trigger?: McpStatusListRefreshTrigger }) => {
       const trigger = options?.trigger ?? "auto";
+      const refreshMode = options?.mode ?? "status";
       const requestedWorkspaceKey = activeWorkspaceKey;
       const requestedInput = latestStatusListRefreshInputRef.current;
       // 队列 runner 和 in-flight response 都可能跨 workspace 生命周期；
       // active/store/readiness 三个 key 必须仍一致，才能发送请求或合并结果。
       const getCurrentRefreshWorkspaceKey = () => {
         const latest = latestStatusListRefreshInputRef.current;
-        return latest.activeWorkspaceKey === latest.storeWorkspaceKey &&
+        return latest.activeWorkspacePath === requestedInput.activeWorkspacePath &&
+          latest.activeWorkspaceKey === latest.storeWorkspaceKey &&
           latest.configReadyWorkspaceKey === latest.activeWorkspaceKey
           ? latest.activeWorkspaceKey
           : "";
@@ -765,70 +755,81 @@ export function McpSettingsSection({
         }
         return;
       }
-      if (options?.mode === "status" && mcpStatusOnlyUnsupportedRef.current) {
+      if (refreshMode === "status" && mcpStatusOnlyUnsupportedRef.current) {
         return;
       }
       const requestedWorkspacePath = requestedInput.activeWorkspacePath;
       // skipReason 已经覆盖了这个分支，这里只为类型收窄。
       if (!requestedWorkspacePath) return;
-      const requestedMcpServers =
-        options?.mcpServers ?? useMcpStore.getState().getEnabledMcpServersForZCode("zcode");
-      await statusListRefreshQueueRef.current?.request(async () => {
-        if (!isRequestCurrent()) {
-          return;
-        }
-        if (options?.mode === "status" && mcpStatusOnlyUnsupportedRef.current) {
-          return;
-        }
+      await enqueueMcpStatusListRefresh(
+        statusListRefreshQueueRef.current,
+        refreshMode,
+        async () => {
+          if (!isRequestCurrent()) {
+            return;
+          }
+          if (refreshMode === "status" && mcpStatusOnlyUnsupportedRef.current) {
+            return;
+          }
 
-        const outcome = await refreshMcpServerStatusList({
-          beginServerStatusListRefresh,
-          getCurrentWorkspaceKey: getCurrentRefreshWorkspaceKey,
-          markServerStatusListRefreshFailed,
-          mergeServerStatusSnapshots,
-          // 设置页列表可能来自 `.agents/mcp.json` fallback；agent 侧 mcp/list 自己
-          // createConfig 读不到这批 UI-resolved MCP，必须和真实 session 一样显式下发。
-          mcpServers: requestedMcpServers,
-          mode: options?.mode,
-          requestedWorkspaceKey,
-          workspaceIdentity: requestedInput.activeWorkspaceIdentity,
-          workspacePath: requestedWorkspacePath,
-          mcpSyncService: services.mcpSyncService,
-        }).catch((error) => {
-          logger.warn("[mcp] list server statuses failed", {
-            error: error instanceof Error ? error.message : String(error),
+          const outcome = await refreshMcpServerStatusList({
+            beginServerStatusListRefresh,
+            getCurrentWorkspaceKey: getCurrentRefreshWorkspaceKey,
+            markServerStatusListRefreshFailed,
+            mergeServerStatusSnapshots: (statuses, epoch, mode, probe) =>
+              // 插件列表可能在请求在飞时才加载；声明身份必须取合并时的最新值，
+              // 不能沿用请求创建时可能为空的闭包，否则快照会被错误地归到旧声明。
+              mergeServerStatusSnapshots(
+                statuses,
+                epoch,
+                mode,
+                probe,
+                latestStatusListRefreshInputRef.current.pluginStatusListKey,
+              ),
+            // 设置页列表可能来自 `.agents/mcp.json` fallback；agent 侧 mcp/list 自己
+            // createConfig 读不到这批 UI-resolved MCP，必须和真实 session 一样显式下发。
+            mcpServers: useMcpStore.getState().getEnabledMcpServersForZCode("zcode"),
+            mode: refreshMode,
+            requestedWorkspaceKey,
+            workspaceIdentity: requestedInput.activeWorkspaceIdentity,
             workspacePath: requestedWorkspacePath,
+            mcpSyncService: services.mcpSyncService,
+          }).catch((error) => {
+            logger.warn("[mcp] list server statuses failed", {
+              error: error instanceof Error ? error.message : String(error),
+              workspacePath: requestedWorkspacePath,
+            });
+            if (trigger === "manual") {
+              // Bugfix：手动刷新失败过去只进日志，用户看到的仍是旧状态且毫无提示。
+              const message = error instanceof Error ? error.message : String(error);
+              toast(intl.formatMessage({ id: "settings.mcp.refreshFailed" }, { error: message }), {
+                durationMs: 8_000,
+              });
+            }
+            return "failed" as const;
           });
-          if (trigger === "manual") {
-            // Bugfix：手动刷新失败过去只进日志，用户看到的仍是旧状态且毫无提示。
-            const message = error instanceof Error ? error.message : String(error);
-            toast(intl.formatMessage({ id: "settings.mcp.refreshFailed" }, { error: message }), {
+          if (outcome === "stale-workspace" || !isRequestCurrent()) {
+            return;
+          }
+          if (outcome === "status-mode-unsupported") {
+            // 旧 Agent 会稳定拒绝 mode=status；继续 pending 定时器和焦点监听
+            // 只会每秒制造同一条协议错误，且不可能推进 OAuth 状态。
+            mcpStatusOnlyUnsupportedRef.current = true;
+            lastPendingMcpOAuthAuthorizationRefreshRef.current = null;
+            setMcpOAuthAuthorizationFollowupRefresh(null);
+            setMcpStatusOnlyUnsupported(true);
+            logger.warn("[mcp] status-only refresh unsupported; stop OAuth status polling", {
+              workspacePath: requestedWorkspacePath,
+            });
+            toast(intl.formatMessage({ id: "settings.mcp.statusOnlyUnsupported" }), {
               durationMs: 8_000,
             });
+          } else if (outcome === "refreshed" && refreshMode !== "status") {
+            mcpStatusOnlyUnsupportedRef.current = false;
+            setMcpStatusOnlyUnsupported(false);
           }
-          return "failed" as const;
-        });
-        if (outcome === "stale-workspace" || !isRequestCurrent()) {
-          return;
-        }
-        if (outcome === "status-mode-unsupported") {
-          // 旧 Agent 会稳定拒绝 mode=status；继续 pending 定时器和焦点监听
-          // 只会每秒制造同一条协议错误，且不可能推进 OAuth 状态。
-          mcpStatusOnlyUnsupportedRef.current = true;
-          lastPendingMcpOAuthAuthorizationRefreshRef.current = null;
-          setMcpOAuthAuthorizationFollowupRefresh(null);
-          setMcpStatusOnlyUnsupported(true);
-          logger.warn("[mcp] status-only refresh unsupported; stop OAuth status polling", {
-            workspacePath: requestedWorkspacePath,
-          });
-          toast(intl.formatMessage({ id: "settings.mcp.statusOnlyUnsupported" }), {
-            durationMs: 8_000,
-          });
-        } else if (outcome === "refreshed" && options?.mode !== "status") {
-          mcpStatusOnlyUnsupportedRef.current = false;
-          setMcpStatusOnlyUnsupported(false);
-        }
-      });
+        },
+      );
     },
     [
       activeWorkspaceKey,
@@ -867,7 +868,7 @@ export function McpSettingsSection({
           };
         }
       }
-      await requestMcpServerStatusList({ trigger: "manual" });
+      await requestMcpServerStatusList({ trigger: "manual", mode: "connect" });
     } finally {
       setRefreshingStatusList(false);
     }
@@ -974,7 +975,6 @@ export function McpSettingsSection({
     const transition = transitionMcpOAuthAuthorizationPendingRefresh({
       activeWorkspaceKey,
       existingFollowup: mcpOAuthAuthorizationFollowupRefresh,
-      mcpServers: pendingMcpOAuthAuthorizationRefreshServers,
       pendingKey: pendingMcpOAuthAuthorizationRefreshKey,
       previous: lastPendingMcpOAuthAuthorizationRefreshRef.current,
     });
@@ -987,7 +987,6 @@ export function McpSettingsSection({
     mcpConfigReadyWorkspaceKey,
     mcpOAuthAuthorizationFollowupRefresh,
     pendingMcpOAuthAuthorizationRefreshKey,
-    pendingMcpOAuthAuthorizationRefreshServers,
   ]);
 
   useEffect(() => {
@@ -1023,11 +1022,7 @@ export function McpSettingsSection({
         // 修复原因：mcp/list 为了尽快返回 authorizationUrl 会让 agent 在后台等待 OAuth
         // 回调并重连；如果当前设置页不继续拉取 snapshot，UI 会停留在 connecting，直到切 tab 重挂载。
         // OAuth 轮询是高频请求，只能走 status-only，避免 pending 子集触发 replace 语义断开无关 MCP。
-        void requestMcpServerStatusList(
-          buildMcpOAuthAuthorizationStatusRefreshOptions(
-            pendingMcpOAuthAuthorizationRefreshServers,
-          ),
-        ).finally(scheduleNextRefresh);
+        void requestMcpServerStatusList().finally(scheduleNextRefresh);
       }, MCP_OAUTH_AUTHORIZATION_STATUS_REFRESH_MS);
     };
 
@@ -1046,7 +1041,6 @@ export function McpSettingsSection({
     mcpStatusOnlyUnsupported,
     pendingMcpOAuthAuthorizationRefreshDeadline,
     pendingMcpOAuthAuthorizationRefreshKey,
-    pendingMcpOAuthAuthorizationRefreshServers,
     requestMcpServerStatusList,
   ]);
 
@@ -1081,19 +1075,11 @@ export function McpSettingsSection({
           followupKey: mcpOAuthAuthorizationFollowupRefresh.refreshKey,
           workspacePath: activeWorkspacePath,
         });
-        void requestMcpServerStatusList(
-          buildMcpOAuthAuthorizationStatusRefreshOptions(
-            mcpOAuthAuthorizationFollowupRefresh.mcpServers,
-          ),
-        ).finally(scheduleNextRefresh);
+        void requestMcpServerStatusList().finally(scheduleNextRefresh);
       }, MCP_OAUTH_AUTHORIZATION_STATUS_REFRESH_MS);
     };
 
-    void requestMcpServerStatusList(
-      buildMcpOAuthAuthorizationStatusRefreshOptions(
-        mcpOAuthAuthorizationFollowupRefresh.mcpServers,
-      ),
-    ).finally(scheduleNextRefresh);
+    void requestMcpServerStatusList().finally(scheduleNextRefresh);
 
     return () => {
       cancelled = true;
@@ -1125,9 +1111,7 @@ export function McpSettingsSection({
         pendingKey: pendingMcpOAuthAuthorizationRefreshKey,
         workspacePath: activeWorkspacePath,
       });
-      void requestMcpServerStatusList(
-        buildMcpOAuthAuthorizationStatusRefreshOptions(pendingMcpOAuthAuthorizationRefreshServers),
-      );
+      void requestMcpServerStatusList();
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
@@ -1148,7 +1132,6 @@ export function McpSettingsSection({
     mcpConfigReadyWorkspaceKey,
     mcpStatusOnlyUnsupported,
     pendingMcpOAuthAuthorizationRefreshKey,
-    pendingMcpOAuthAuthorizationRefreshServers,
     requestMcpServerStatusList,
   ]);
 
@@ -1257,9 +1240,9 @@ export function McpSettingsSection({
     await toggleServer(id, enabled);
 
     if (!enabled) {
-      // 禁用后的 unknown 只是本地展示态；toggleServer 已经作废旧请求，
+      // 禁用后的 disabled 只是本地展示态；toggleServer 已经作废旧请求，
       // 这里不能再推进 epoch，否则刚返回的 mcp/list 会被丢弃并造成反复转圈。
-      updateServerStatus(id, "unknown", undefined, {
+      updateServerStatus(id, "disabled", undefined, {
         invalidateStatusListRequests: false,
       });
       return;
@@ -1277,7 +1260,8 @@ export function McpSettingsSection({
     updateServerStatus(id, "connecting", undefined, {
       invalidateStatusListRequests: false,
     });
-    void requestMcpServerStatusList();
+    // 启用是显式动作，只有这里允许拉起 mcp-status CLI 并真实连接。
+    void requestMcpServerStatusList({ mode: "connect" });
   }
 
   const trustTargetRef = useRef({
@@ -1345,7 +1329,7 @@ export function McpSettingsSection({
         isCurrentTarget,
         (request) => decide.call(services.mcpSyncService, request),
       );
-      if (current) await requestMcpServerStatusList({ mode: "status" });
+      if (current) applyServerTrustDecision(server.id, review.declarationDigest, trusted);
     } catch {
       if (isCurrentTarget()) toast(intl.formatMessage({ id: "settings.mcp.trust.failed" }));
     } finally {
@@ -1664,6 +1648,7 @@ export function McpSettingsSection({
               )}
             />
             <PluginMcpServerList
+              probe={pluginProbeMatches ? statusSnapshotProbe : undefined}
               items={group.items}
               pluginListingById={pluginListingById}
               onOpenAuthorization={handleOpenPluginAuthorization}

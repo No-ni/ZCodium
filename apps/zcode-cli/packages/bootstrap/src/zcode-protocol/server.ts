@@ -15,10 +15,14 @@ import { createNodeNetworkCapture } from "@zcode/shared/node";
 import { networkCaptureControlSchema, zcodeProtocolNotifications } from "@zcode/shared";
 import {
   zcodePluginsCancelOperationParamsSchema,
+  zcodeProtocolErrorCodes,
   zcodeProtocolMethods,
+  zcodeRuntimeAdmissionSealedReason,
   zcodeRuntimeCapabilitiesParamsSchema,
+  zcodeRuntimePrepareShutdownParamsSchema,
   zcodeWorkspaceCancelGenerateTextParamsSchema,
   zcodeWorkspaceHookTrustGrantParamsSchema,
+  type ZCodeRuntimeIdleBlocker,
 } from "@zcode/shared";
 import type { BrowserControlPort } from "@zcode/contracts";
 import type {
@@ -70,6 +74,7 @@ import {
 } from "./server-operations.js";
 import { listChildProcesses } from "./process-child-processes.js";
 import { ProtocolRuntimeResources } from "./runtime-resources.js";
+import { createProcessIdleWindow } from "./runtime-idle/module.js";
 import {
   ConversationInputPredictionHandler,
   createInputPredictionSessionLoader,
@@ -112,6 +117,7 @@ import {
 } from "./saved-workflows.js";
 import { findSavedWorkflowForRunOp, saveSavedWorkflowFromRunOp } from "./saved-workflows-run.js";
 import { listMcpServers, setWorkspaceMcpTrust } from "./mcp.js";
+import { hasSettingsProbeIdleBlockingWork } from "./mcp-settings-probe.js";
 import {
   callMcpUiTool,
   sampleMcpUi,
@@ -319,6 +325,13 @@ export class ZCodeProtocolAgentServer {
 
   private messageSink?: (message: ZCodeProtocolOutboundMessage) => void;
   private clientDisconnectError?: Error;
+  private readonly processIdle = createProcessIdleWindow({
+    readBlockers: () => this.collectProcessIdleBlockers(),
+    onPrepared: (idleMs) => this.logger?.info("ZCode Protocol runtime idle safety confirmed", {
+      event: "zcode_protocol.idle_safety.prepared",
+      idleMs,
+    }),
+  });
   private readonly context: ZCodeProtocolAgentServerContext;
   private readonly logger;
   private readonly pendingClientRequests = new Map<string, PendingClientRequest<unknown>>();
@@ -376,6 +389,7 @@ export class ZCodeProtocolAgentServer {
     };
     // v4 通道：gateway 闭包持有 context 做帧出口与命令副作用，构造完立即挂回。
     this.context.v4Gateway = createConversationV4Gateway(this.context);
+    this.context.onSessionResidentDeactivated = () => this.processIdle.refresh();
     this.inputPrediction = new ConversationInputPredictionHandler({
       loadSession: createInputPredictionSessionLoader({
         sessions: this.context.sessions,
@@ -424,6 +438,59 @@ export class ZCodeProtocolAgentServer {
   /** 同一 60s 节拍：释放已终态、无订阅者、无 record 的 detached subagent child publisher。 */
   pruneDetachedChildPublishers(nowMs: number = Date.now()): number {
     return this.context.v4Gateway?.pruneDetachedChildPublishers(nowMs) ?? 0;
+  }
+
+  /**
+   * 进程级空闲安全事实。与 session 级 idle deactivation 不同，这里要求整个 CLI
+   * 进程没有任何会读/写 session、协议、插件、MCP 或启动状态的异步 owner。
+   *
+   * 只允许同步读取；调用方必须在同一个同步执行片内“读取事实 + 设置封板”，
+   * 否则 check-safe 与进程退出之间会漏进新命令。
+   */
+  private collectProcessIdleBlockers(): ZCodeRuntimeIdleBlocker[] {
+    const blockers = new Set<ZCodeRuntimeIdleBlocker>();
+    const sessionIds = [...this.context.sessions.keys()];
+    if (sessionIds.length > 0) blockers.add("residentSessions");
+    if ((this.context.sessionResidentPool?.pendingDeactivations ?? 0) > 0) {
+      blockers.add("sessionWork");
+    }
+    const residencyHost = createSessionResidentPoolHost(this.context);
+    for (const sessionId of sessionIds) {
+      const facts = residencyHost.readResidencyFacts(sessionId);
+      if (
+        !facts ||
+        !facts.persisted ||
+        facts.hasResidencyBlockingWork ||
+        facts.hasPendingInteractions ||
+        facts.hasQueuedCommands ||
+        facts.hasSubscribers ||
+        facts.hasLegacySubscriber
+      ) {
+        blockers.add("sessionWork");
+        break;
+      }
+    }
+    if ((this.context.sessionResidentPool?.activeOperations ?? 0) > 0) {
+      blockers.add("protocolOperations");
+    }
+    if (this.context.sessionLifecycle?.hasPendingOperations()) blockers.add("sessionWork");
+    if (this.pluginOperationControllers.size > 0) blockers.add("pluginOperations");
+    if (this.workspaceGenerateTextControllers.size > 0) blockers.add("workspaceGenerateText");
+    if (this.pendingClientRequests.size > 0) blockers.add("pendingClientRequests");
+    if (this.context.v4Interactions.hasPending()) blockers.add("pendingInteractions");
+    if (
+      hasSettingsProbeIdleBlockingWork(this.context.deps.mcpPort) ||
+      this.context.deps.hasMcpIdleBlockingWork?.() === true
+    ) {
+      blockers.add("mcpOperations");
+    }
+    if (this.context.deps.hasStartupIdleBlockingWork?.() === true) blockers.add("startupWork");
+    return [...blockers];
+  }
+
+  /** 供 bootstrap 在插件预热等启动工作 settle 后刷新 candidate。 */
+  noteProcessIdleFactsChanged(): void {
+    this.processIdle.refresh();
   }
 
   /**
@@ -601,12 +668,31 @@ export class ZCodeProtocolAgentServer {
   ): Promise<ZCodeProtocolError | ZCodeProtocolResponse> {
     // request id 可在前一请求完成后复用；新请求不能继承未消费的旧 outbox。
     this.postResponseOutbox.delete(request.id);
+    const runtimePrepareShutdown =
+      request.method === zcodeProtocolMethods.runtimePrepareShutdown;
+    if (this.processIdle.sealed && !runtimePrepareShutdown) {
+      // 封板发生在 dispatch 之前：该响应保证命令尚未 accepted，Host 可安全等待旧进程
+      // 清理后在新 client 重试一次，不能重放已经进入 dispatch 的命令。
+      return this.fail(
+        request.id,
+        zcodeProtocolErrorCodes.runtimePreparingShutdown,
+        "ZCode runtime is preparing shutdown",
+        { reason: zcodeRuntimeAdmissionSealedReason },
+      );
+    }
     let releaseResidencyOperation: (() => void) | undefined;
     const deletionRequest =
       request.method === V4_METHODS.sessionDeletionPreview ||
       request.method === V4_METHODS.sessionDeletionPreviewBatch ||
       request.method === V4_METHODS.sessionDeletionExecute;
     const recordObservation = request.method === zcodeProtocolMethods.runtimeActiveModelRequestRecords;
+    const lifecycleQuery = request.method === zcodeProtocolMethods.sessionLifecycleGetState;
+    const mcpStatusObservation = request.method === zcodeProtocolMethods.mcpList &&
+      (request.params as { mode?: unknown } | undefined)?.mode === "status";
+    // MCP status 保留短暂的 operation lease（可能收尾旧探测），但观察本身不续期。
+    if (!runtimePrepareShutdown && !lifecycleQuery && !recordObservation && !mcpStatusObservation) {
+      this.processIdle.reset();
+    }
     const requestSessionIds = deletionRequest || recordObservation ? [] : collectResidencySessionIds(request.params);
     const requestCounts = (this.context.sessionRequestCounts ??= new Map<string, number>());
     // 运行态还未进入 busy 的异步请求也必须阻止删除，避免确认期间恢复与删除交错。
@@ -617,14 +703,15 @@ export class ZCodeProtocolAgentServer {
       // subscribe hydration、workspace 配置与 resume 都可能跨 await。若只看
       // session 当前状态，sampler 会在 handler 持有旧 record 时把它关闭。进程级 lease
       // 覆盖整个 request；能识别的 sessionIds 额外用于冷恢复闸门与 LRU touch。
-      const lifecycleQuery = request.method === zcodeProtocolMethods.sessionLifecycleGetState;
       const lifecycleMutation =
         request.method === zcodeProtocolMethods.sessionLifecycleEnsureReady ||
         request.method === zcodeProtocolMethods.sessionLifecycleStop ||
         request.method === zcodeProtocolMethods.sessionLifecycleRestart;
       // 查询不能续期或触发回收。生命周期变更使用进程 lease，按 session 的互斥由 owner 管理。
       const sessionIds = lifecycleMutation ? [] : collectResidencySessionIds(request.params);
-      if (!lifecycleQuery && !recordObservation) {
+      // prepareShutdown 自己必须绕过 residency lease，否则 activeOperations 永远包含自身，
+      // 无法在同一同步片内完成安全校验和封板。
+      if (!lifecycleQuery && !recordObservation && !runtimePrepareShutdown) {
         // 若先一步取得自动重载资格，新请求等新实例就绪才获取租约，不能在旧 Inbox 留下输入。
         for (const id of sessionIds) {
           const flight = this.context.sessionLifecycle?.idleRestartInProgress(id);
@@ -632,6 +719,15 @@ export class ZCodeProtocolAgentServer {
         }
         releaseResidencyOperation =
           await this.context.sessionResidentPool?.acquireOperation(sessionIds);
+      }
+      // 在等待 idle restart flight / operation lease 期间可能已完成 prepareShutdown 封板。
+      // 此时命令仍在 dispatch 之前，按“未 accepted”拒绝，Host 可安全重取 client。
+      if (this.processIdle.sealed && !runtimePrepareShutdown) {
+        throw new ProtocolRequestError(
+          zcodeProtocolErrorCodes.runtimePreparingShutdown,
+          "ZCode runtime is preparing shutdown",
+          { reason: zcodeRuntimeAdmissionSealedReason },
+        );
       }
       if (!deletionRequest && !recordObservation)
         for (const id of collectResidencySessionIds(request.params))
@@ -653,6 +749,9 @@ export class ZCodeProtocolAgentServer {
         if (remaining) requestCounts.set(id, remaining);
         else requestCounts.delete(id);
       }
+      // 业务请求结束（含失败）后重新取连续空闲起点；observation/查询不会在此改变
+      // 保护事实，但仍可帮助首次建立 candidate。
+      this.processIdle.refresh();
     }
   }
 
@@ -974,6 +1073,10 @@ export class ZCodeProtocolAgentServer {
         const { sessionId } = parseParams(sessionLifecycleParamsSchema, request.params);
         return readActiveModelRequestRecords(sessionId);
       }
+      case zcodeProtocolMethods.runtimePrepareShutdown: {
+        const params = parseParams(zcodeRuntimePrepareShutdownParamsSchema, request.params);
+        return this.processIdle.prepare(params.idleTimeoutMs);
+      }
       case zcodeProtocolMethods.runtimeCapabilities: {
         const params = zcodeRuntimeCapabilitiesParamsSchema.parse(request.params ?? {});
         // 旧 Host 的严格 schema 不接收新增字段；先协商，再发布目录来源。
@@ -1003,6 +1106,9 @@ export class ZCodeProtocolAgentServer {
           // plugins/overview 认识 includeExtensionSummary，并按它在商店信息里带扩展摘要
           // （docs/design/v2/plugin-compat.md「Extension summary」）。
           pluginExtensionSummary: true,
+          // Host 可先调用 runtime/prepareShutdown 让 CLI 原子校验并封住 admission，
+          // 再执行进程退出；旧 CLI 没有该能力时 Host 不得直接回收。
+          idleSafety: true,
         };
       }
       case zcodeProtocolMethods.pluginsMarketplaceAdd:
@@ -1274,5 +1380,7 @@ export class ZCodeProtocolAgentServer {
       this.pendingClientRequests.delete(requestKey);
     }
     pending.requestKeys.clear();
+    // 反向请求（权限/交互/OAuth 等）收口后可能已经没有任何进程级保护事实。
+    this.processIdle.refresh();
   }
 }

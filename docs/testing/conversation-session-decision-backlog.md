@@ -63,7 +63,7 @@
 - compact decision worksheet 的裁决记录（`conversation-session-compact-decision-worksheet.md`）
 - product-protocol「Pending Product Boundaries」节（`docs/conversation-product-protocol.md`）
 
-三条裁决摘要：手动 compact 失败保持 completed + failed marker（retry 入口）、queue 保留不自动消费、全部操作恢复；auto compact 三连败继续无压缩执行 pendingAction + circuit breaker；auto compact 被 stop 与普通 stop 完全对齐（pendingAction 留时间线不回 queue，marker cancelled）。下一步是按 roadmap 写三条 spec（`compact-failure` / `compact-auto-failure` / `compact-auto-stop`）。
+三条裁决摘要：手动 compact 失败保持 completed + failed marker（retry 入口）、queue 保留不自动消费、全部操作恢复；auto compact 三连败继续无压缩执行 pendingAction + circuit breaker；auto compact 被 stop 与普通 stop 完全对齐（pendingAction 留时间线不回 queue，marker cancelled）。下一步是按 roadmap 编写三条 compact 用例 spec。
 
 ## P0：模型/API 请求故障
 

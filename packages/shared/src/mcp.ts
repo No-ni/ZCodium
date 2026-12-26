@@ -4,7 +4,12 @@
  */
 
 import type { SettingsDirectoryLocation } from "./settings-source.js";
-import type { McpServerFailureKind, WorkspaceMcpTrustReview } from "./zcode-protocol/index.js";
+import type {
+  McpServerFailureKind,
+  WorkspaceMcpTrustReview,
+  ZCodeMcpListMode,
+  ZCodeMcpListResult,
+} from "./zcode-protocol/index.js";
 
 // CUA official plugin 身份常量（port 自 feat；UI 设置面板 + bootstrap 复用以避免字面量漂移）。
 export const ZCODE_CUA_OFFICIAL_PLUGIN_ID = "computer-use@zcode-plugins-official";
@@ -59,8 +64,31 @@ export type McpServerStatus =
   | "disconnected"
   | "error"
   | "connecting"
+  | "disabled"
   | "unknown"
   | "untrusted";
+
+/**
+ * 设置页状态请求的探测来源。自动刷新只允许复用已有 client；显式 connect 完成后
+ * 可能主动释放探测连接引用，此时 releasedAt 非空，状态快照是上次检测结果而非实时连接。
+ */
+export interface ZCodeMcpStatusProbeMetadata {
+  mode: ZCodeMcpListMode;
+  /** 本次是否真正发送了 mcp/list 请求；false 表示本地没有现存 status client。 */
+  executed: boolean;
+  /** status 模式是否复用了已登记的 mcp-status client。 */
+  reusedExistingClient: boolean;
+  /** 显式 connect 的完成时间；后续 status 可以读取同一时间。 */
+  completedAt?: string;
+  /** CLI 是否确认释放本次探测引用；旧协议或未执行时没有此事实。 */
+  released?: boolean;
+  /** CLI 确认释放引用时返回的时间。 */
+  releasedAt?: string;
+}
+
+export interface ZCodeMcpStatusListResult extends Omit<ZCodeMcpListResult, "probe"> {
+  probe?: ZCodeMcpStatusProbeMetadata;
+}
 
 export interface CliMcpConfig {
   mcpServers: Record<string, McpServerConfig>;
@@ -140,6 +168,8 @@ export interface ZCodeMcpServer {
   serverRequestId?: string;
   toolCount?: number;
   workspaceTrust?: WorkspaceMcpTrustReview;
+  /** 显式检测快照来源；自动 status 不清除已有值。 */
+  statusProbe?: ZCodeMcpStatusProbeMetadata;
   authorization?: {
     type: "oauth_authorization_code";
     authorizationUrl: string;

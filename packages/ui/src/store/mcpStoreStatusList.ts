@@ -1,4 +1,9 @@
-import type { McpServerStatus, ZCodeMcpServer, ZCodeMcpServerStatusSnapshot } from "@zcode/shared";
+import type {
+  McpServerStatus,
+  ZCodeMcpServer,
+  ZCodeMcpServerStatusSnapshot,
+  ZCodeMcpStatusProbeMetadata,
+} from "@zcode/shared";
 
 type MappedMcpServerStatus = {
   authorization?: ZCodeMcpServerStatusSnapshot["authorization"];
@@ -32,17 +37,41 @@ function mapRuntimeStatusToUi(snapshot: ZCodeMcpServerStatusSnapshot): MappedMcp
         serverRequestId: snapshot.serverRequestId,
       };
     case "disabled":
-      return { status: "unknown", error: snapshot.error };
+      return { status: "disabled", error: snapshot.error };
     case "untrusted":
       // 未授权是明确状态，不能降为状态未知或提示用户重启 Agent。
       return { status: "untrusted" };
   }
 }
 
+/**
+ * 只更新检测来源元数据，不用自动 status 的空响应覆盖上次显式检测。
+ * connect 结果重建来源；status 只可能在授权/交互收口后补 releasedAt。
+ */
+function mergeProbeMetadata(
+  current: ZCodeMcpStatusProbeMetadata | undefined,
+  probe: ZCodeMcpStatusProbeMetadata | undefined,
+): ZCodeMcpStatusProbeMetadata | undefined {
+  if (!probe) return current;
+  if (probe.mode === "connect" && probe.executed) return probe;
+  if (probe.mode === "status" && probe.released === true) {
+    return {
+      ...(current ?? probe),
+      released: true,
+      completedAt: probe.completedAt ?? current?.completedAt,
+      releasedAt: probe.releasedAt,
+    };
+  }
+  return current;
+}
+
 export function mergeMcpServerStatusSnapshots(
   servers: ZCodeMcpServer[],
   statuses: Record<string, ZCodeMcpServerStatusSnapshot>,
-  options: { markMissingConnectingAsError?: boolean } = {},
+  options: {
+    markMissingConnectingAsError?: boolean;
+    probe?: ZCodeMcpStatusProbeMetadata;
+  } = {},
 ): ZCodeMcpServer[] {
   const markMissingConnectingAsError = options.markMissingConnectingAsError ?? true;
   return servers.map((server) => {
@@ -50,6 +79,18 @@ export function mergeMcpServerStatusSnapshots(
       return server;
     }
     const snapshot = statuses[server.name];
+    const review = server.scope === "workspace" ? snapshot?.workspaceTrust : undefined;
+    if (
+      options.probe?.mode === "status" &&
+      server.workspaceTrust &&
+      ((review &&
+        (review.declarationDigest !== server.workspaceTrust.declarationDigest ||
+          review.trusted !== server.workspaceTrust.trusted)) ||
+        (!review && !server.workspaceTrust.trusted))
+    ) {
+      // 只读快照不能覆盖之后已确认的信任决定，或复活旧授权链接。
+      return server;
+    }
     if (!snapshot) {
       if (markMissingConnectingAsError && server.enabled && server.status === "connecting") {
         return {
@@ -71,7 +112,8 @@ export function mergeMcpServerStatusSnapshots(
       failureKind: mapped.failureKind,
       serverRequestId: mapped.serverRequestId,
       toolCount: snapshot.toolCount,
-      workspaceTrust: server.scope === "workspace" ? snapshot.workspaceTrust : undefined,
+      workspaceTrust: server.scope === "workspace" ? (review ?? server.workspaceTrust) : undefined,
+      statusProbe: mergeProbeMetadata(server.statusProbe, options.probe),
       changed: false,
       lastConnected:
         mapped.status === "connected" ? new Date(snapshot.updatedAt) : server.lastConnected,

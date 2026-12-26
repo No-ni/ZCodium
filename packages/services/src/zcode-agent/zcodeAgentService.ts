@@ -216,6 +216,8 @@ import {
   type ProcessResourceCliLane,
   type ZCodeMcpTelemetryEvent,
   type ZCodeMcpResourceSample,
+  type ZCodeMcpListResult,
+  type ZCodeMcpStatusListResult,
   type ZCodeToolExecResource,
   type ZCodePluginOperationProgressNotification,
   type ZCodeTaskMode,
@@ -440,10 +442,13 @@ import {
   ZCodeAgentMcpStatusModeUnsupportedError,
 } from "#src/zcode-agent/zcodeAgentErrors.js";
 import { ZCodeAgentProcessManager } from "./zcodeAgentProcessManager.js";
+import { DEFAULT_LOCAL_RUNTIME_IDLE_TIMEOUT_MS } from "./zcodeAgentProcessManager.js";
 import type { ZCodeAgentProcessManagerOptions } from "./zcodeAgentProcessManager.js";
 import type { IOffPeakTaskService } from "#src/session/offPeakTask.js";
 import {
   ZCodeProtocolRequestTimeoutError,
+  extractRetirementWorkspaceFacts,
+  resolveRetirementWorkspaceSelection,
   type ZCodeProtocolClient,
 } from "./zcodeProtocolClient.js";
 import { getDataBaseDir } from "../paths.js";
@@ -634,8 +639,12 @@ function savedWorkflowScopeParam(params: ZCodeAgentSavedWorkflowTarget): {
   return params.scope === undefined ? {} : { scope: params.scope };
 }
 
+function resolvePluginManagementWorkspacePath(): string {
+  return join(getDataBaseDir(), ".zcodium", PLUGIN_MANAGEMENT_WORKSPACE_DIR_NAME);
+}
+
 function ensurePluginManagementWorkspacePath(): string {
-  const workspacePath = join(getDataBaseDir(), ".zcodium", PLUGIN_MANAGEMENT_WORKSPACE_DIR_NAME);
+  const workspacePath = resolvePluginManagementWorkspacePath();
   // 插件管理是控制面能力，不能复用可能因真实 workspace 被删而 EPIPE 的会话进程。
   // 这里给它固定一个内部 cwd；真实 workspace 仍通过协议参数传给 CLI 做 workspace-scope 判定。
   mkdirSync(workspacePath, { recursive: true });
@@ -1150,10 +1159,19 @@ type CreateZCodeAgentServiceOptions = CreateZCodeAgentServiceBaseOptions &
 
 interface CreateZCodeAgentServiceBaseOptions extends Omit<
   ZCodeAgentProcessManagerOptions,
-  "idleTimeoutMs"
+  "idleTimeoutMs" | "idleRecheckIntervalMs" | "idlePrepareTimeoutMs"
 > {
   /** 仅供 MCP 状态探测进程使用，不能把空闲回收传给 chat。 */
   mcpStatusIdleTimeoutMs?: number;
+  /**
+   * 本地共享 chat CLI / 插件管理进程的空闲回收阈值。生产默认 5 分钟；
+   * 只用于测试注入短阈值，不新增用户设置或环境变量。
+   */
+  localRuntimeIdleTimeoutMs?: number;
+  /** 被保护事实拒绝后的重新探测间隔；测试可注入短值。 */
+  localRuntimeIdleRecheckIntervalMs?: number;
+  /** runtime/prepareShutdown 单次探测超时；测试可注入短值。 */
+  localRuntimeIdlePrepareTimeoutMs?: number;
   /** Desktop Host 注入：Agent 插件推荐事实在此单点转成插件业务埋点。 */
   reportPluginTelemetryEvent?: (event: RendererTelemetryEventPayload) => void;
   accountProviderConfigSource?: ProviderSource<AccountProviderConfigSnapshot>;
@@ -1420,7 +1438,17 @@ function assertNoHostOnlyWorktreeFields(envelope: CommandEnvelope): void {
 export function createZCodeAgentService(
   options?: CreateZCodeAgentServiceOptions,
 ): IZCodeAgentService & { disposeAllAndWait(): Promise<void> } {
-  const processManager = new ZCodeAgentProcessManager(options);
+  const processManager = new ZCodeAgentProcessManager({
+    ...options,
+    // 共享 chat CLI 由 CLI 的 prepareShutdown 做最终安全判定；Host 只按 5 分钟闲时触发探测。
+    idleTimeoutMs: options?.localRuntimeIdleTimeoutMs ?? DEFAULT_LOCAL_RUNTIME_IDLE_TIMEOUT_MS,
+    ...(options?.localRuntimeIdleRecheckIntervalMs
+      ? { idleRecheckIntervalMs: options.localRuntimeIdleRecheckIntervalMs }
+      : {}),
+    ...(options?.localRuntimeIdlePrepareTimeoutMs
+      ? { idlePrepareTimeoutMs: options.localRuntimeIdlePrepareTimeoutMs }
+      : {}),
+  });
   // Windows indicator 与 macOS producer lifecycle client 共用已校验、去重的 sideband facts。
   const cuaOperationTurnTracker =
     options?.cuaOperationStateReporter || options?.onCuaPipSessionLifecycle
@@ -1448,6 +1476,15 @@ export function createZCodeAgentService(
     requestTimeoutMs: options?.requestTimeoutMs,
     resolveSpawnEnv: options?.resolveSpawnEnv,
     waitForSpawnAdmission: options?.waitForSpawnAdmission,
+    // 插件管理进程无会话也会被安装/更新 OAuth 等操作占用；安全仍由 CLI prepareShutdown
+    // 统一判定，安装/更新在飞或后台任务未收尾时不会回收。
+    idleTimeoutMs: options?.localRuntimeIdleTimeoutMs ?? DEFAULT_LOCAL_RUNTIME_IDLE_TIMEOUT_MS,
+    ...(options?.localRuntimeIdleRecheckIntervalMs
+      ? { idleRecheckIntervalMs: options.localRuntimeIdleRecheckIntervalMs }
+      : {}),
+    ...(options?.localRuntimeIdlePrepareTimeoutMs
+      ? { idlePrepareTimeoutMs: options.localRuntimeIdlePrepareTimeoutMs }
+      : {}),
   });
   // 合并时误删了独立进程：mcp/list 的慢握手会堵住串行 stdio 队列，连带卡住插件卸载。
   // 恢复专用控制面进程及空闲回收；共享 workspace 路径，不共享请求队列或 watchdog。
@@ -1460,6 +1497,30 @@ export function createZCodeAgentService(
     waitForSpawnAdmission: options?.waitForSpawnAdmission,
     lane: "mcp-status",
     idleTimeoutMs: options?.mcpStatusIdleTimeoutMs ?? MCP_STATUS_LANE_IDLE_TIMEOUT_MS,
+    ...(options?.localRuntimeIdleRecheckIntervalMs
+      ? { idleRecheckIntervalMs: options.localRuntimeIdleRecheckIntervalMs }
+      : {}),
+    ...(options?.localRuntimeIdlePrepareTimeoutMs
+      ? { idlePrepareTimeoutMs: options.localRuntimeIdlePrepareTimeoutMs }
+      : {}),
+  });
+  // 封板后的单次重试必须回到 service 的正式入口：聊天按原请求 workspace 走
+  // getReadOnlyClient（wire/preferences/共享绑定），插件与 mcp-status 走各自管理入口。
+  processManager.setRetirementRecoveryResolver(async (client, method, params) => {
+    const target = resolveRetirementWorkspace(client, method, params);
+    if (!target) return undefined;
+    const replacement = await getReadOnlyClient(target);
+    rememberRetirementRecoveryTarget(replacement, target);
+    return replacement;
+  });
+  pluginProcessManager.setRetirementRecoveryResolver(async () => getPluginManagementClient());
+  mcpStatusProcessManager.setRetirementRecoveryResolver(async (client, method, params) => {
+    const target = resolveRetirementWorkspace(client, method, params);
+    if (!target) return undefined;
+    const replacement = await getMcpStatusClient();
+    // 重试不经过 requestMcpList 闭包；必须先在新 client 登记同一实际探测目标。
+    rememberRetirementRecoveryTarget(replacement, target);
+    return replacement;
   });
   const sessionEmitters = new Map<string, Emitter<ZCodeAgentServiceEvent>>();
   /**
@@ -1618,6 +1679,46 @@ export function createZCodeAgentService(
     if (previous && previous !== key)
       throw new Error("Session workspace does not match its runtime owner");
     sessions.set(id, key);
+  }
+
+  /**
+   * runtimePreparingShutdown 重试必须回到原请求 workspace 的正式准备入口。
+   * workspace 证据只取协议显式字段（workspace ref / workspaceId / 公开 topic /
+   * commands/query 的 sessionId），再用该 client 已登记的 workspace/session 归属回查；
+   * 冲突、未知或显式事实解析失败一律返回 undefined，不回退到“唯一 workspace”猜测。
+   */
+  function resolveRetirementWorkspace(
+    client: ZCodeProtocolClient,
+    method: string,
+    params: unknown,
+  ): (ZCodeAgentWorkspaceTarget & { sessionIds?: string[] }) | undefined {
+    const workspaces = clientWorkspaces.get(client);
+    if (!workspaces) return undefined;
+    const selection = resolveRetirementWorkspaceSelection({
+      facts: extractRetirementWorkspaceFacts(method, params),
+      workspaces,
+      sessions: clientSessions.get(client),
+    });
+    if (!selection) return undefined;
+    return {
+      ...selection.target,
+      ...(selection.sessionIds.length > 0 ? { sessionIds: selection.sessionIds } : {}),
+    };
+  }
+
+  /**
+   * 在 replacement client 上重建本次请求证明过的 workspace/session 归属。
+   * commands/query 等 wire 参数不带 workspace；只有把这些 session 归属一并登记，
+   * 下一代 client 再次封板时才能继续回到同一 workspace。
+   */
+  function rememberRetirementRecoveryTarget(
+    client: ZCodeProtocolClient,
+    target: ZCodeAgentWorkspaceTarget & { sessionIds?: string[] },
+  ): void {
+    rememberClientTarget(client, target);
+    for (const sessionId of target.sessionIds ?? []) {
+      rememberClientTarget(client, target, sessionId);
+    }
   }
 
   function routeClientMessage(
@@ -3988,6 +4089,11 @@ export function createZCodeAgentService(
     if (!active) {
       return false;
     }
+    if (active.client.isAdmissionSealed) {
+      // CLI 已封板：旧 client 只可能拒绝后续业务命令，必须让正式入口重取。
+      activeClientsByWorkspaceKey.delete(resolveWorkspaceKey(params));
+      return false;
+    }
     if (!active.client.isDisposed) {
       return true;
     }
@@ -4385,6 +4491,17 @@ export function createZCodeAgentService(
     const client = await mcpStatusProcessManager.getClient(workspace);
     wireClient(client, workspace, "mcp-status");
     return client;
+  }
+
+  /**
+   * 只读状态只允许复用已登记的 mcp-status client，绝不隐式 spawn。
+   * 设置页打开/自动刷新没有现存 client 时由调用方返回配置快照，等用户显式检测再拉起进程。
+   */
+  function getExistingMcpStatusClient(): ZCodeProtocolClient | undefined {
+    // 观察路径只查内存中的绑定，不创建内部 cwd，也不登记新的反向授权目标。
+    return mcpStatusProcessManager.getExistingClient({
+      workspacePath: resolvePluginManagementWorkspacePath(),
+    });
   }
 
   function disposeLocalState(): void {
@@ -5298,13 +5415,26 @@ export function createZCodeAgentService(
       );
     },
 
-    async listMcpServerStatuses(params: ZCodeAgentListMcpServerStatusesParams) {
-      const requestMcpList = async (options?: { omitMcpServers?: boolean; omitMode?: boolean }) => {
-        const client = await getMcpStatusClient();
+    async listMcpServerStatuses(
+      params: ZCodeAgentListMcpServerStatusesParams,
+    ): Promise<ZCodeMcpStatusListResult> {
+      const mode = params.mode ?? "connect";
+      // status 只允许 existing-only：UI 打开设置/自动刷新不能为展示状态拉起 CLI。
+      let client = mode === "status" ? getExistingMcpStatusClient() : await getMcpStatusClient();
+      if (!client) {
+        return {
+          statuses: {},
+          probe: { mode, executed: false, reusedExistingClient: false },
+        };
+      }
+      const requestMcpList = async (
+        target: ZCodeProtocolClient,
+        options?: { omitMcpServers?: boolean; omitMode?: boolean; omitProbeMetadata?: boolean },
+      ) => {
         // 管理目录只是进程载体；先登记本次实际探测目标，反向授权才能精确校验归属。
         // 放在重试闭包内，兼容重试和进程重建都不会遗漏登记。
-        rememberClientTarget(client, params);
-        return client.request(
+        if (mode === "connect") rememberClientTarget(target, params);
+        return target.request(
           zcodeProtocolMethods.mcpList,
           {
             workspace: buildWorkspaceRef(params),
@@ -5312,12 +5442,39 @@ export function createZCodeAgentService(
               ? { mcpServers: params.mcpServers }
               : {}),
             ...(params.mode !== undefined && !options?.omitMode ? { mode: params.mode } : {}),
+            ...(!options?.omitProbeMetadata ? { includeProbeMetadata: true } : {}),
           },
           zcodeMcpListResultSchema,
+          // status 是 observation：不参与 runtime 健康判定、超时不淘汰连接；
+          // 同时禁止 retired client 自动 recovery，否则只读展示可能隐式 spawn 新 CLI。
+          mode === "status"
+            ? {
+                lifecycle: "observation",
+                invalidateConnectionOnTimeout: false,
+                allowRetirementRecovery: false,
+              }
+            : undefined,
         );
       };
+      const toStatusListResult = (result: ZCodeMcpListResult): ZCodeMcpStatusListResult => {
+        const cliProbe = result.probe;
+        return {
+          statuses: result.statuses,
+          probe: {
+            mode,
+            executed: true,
+            reusedExistingClient: mode === "status",
+            ...(cliProbe ? { released: cliProbe.released } : {}),
+            // 释放事实只认 CLI 探测 owner 的 ack；旧 CLI 不返回 probe 时不得自行推断。
+            ...(cliProbe?.completedAt ? { completedAt: cliProbe.completedAt } : {}),
+            ...(cliProbe?.released && cliProbe.releasedAt
+              ? { releasedAt: cliProbe.releasedAt }
+              : {}),
+          },
+        };
+      };
       try {
-        return await requestMcpList();
+        return toStatusListResult(await requestMcpList(client));
       } catch (error) {
         const unrecognizedKeys = getUnrecognizedTopLevelKeys(error);
         if (params.mode === "status" && unrecognizedKeys.includes("mode")) {
@@ -5332,32 +5489,39 @@ export function createZCodeAgentService(
         }
         if (
           (params.mode !== undefined && unrecognizedKeys.includes("mode")) ||
-          (params.mcpServers !== undefined && unrecognizedKeys.includes("mcpServers"))
+          (params.mcpServers !== undefined && unrecognizedKeys.includes("mcpServers")) ||
+          unrecognizedKeys.includes("includeProbeMetadata")
         ) {
           const omitMode = unrecognizedKeys.includes("mode");
           const omitMcpServers = unrecognizedKeys.includes("mcpServers");
+          const omitProbeMetadata = unrecognizedKeys.includes("includeProbeMetadata");
           if (omitMcpServers && params.mcpServers?.some((server) => server.scope === "workspace")) {
             throw new Error("workspace_mcp_trust_unavailable");
           }
           logger.warn(undefined, "MCP 状态列表命中新旧协议兼容重试", {
-            omittedKeys: [...(omitMode ? ["mode"] : []), ...(omitMcpServers ? ["mcpServers"] : [])],
+            omittedKeys: [
+              ...(omitMode ? ["mode"] : []),
+              ...(omitMcpServers ? ["mcpServers"] : []),
+              ...(omitProbeMetadata ? ["includeProbeMetadata"] : []),
+            ],
             workspaceKey: resolveWorkspaceKey(params),
             workspacePath: params.workspacePath,
           });
-          return await requestMcpList({
-            omitMcpServers,
-            omitMode,
-          });
+          return toStatusListResult(await requestMcpList(client, { omitMcpServers, omitMode, omitProbeMetadata }));
         }
         if (!isProtocolRequestTimeout(error, zcodeProtocolMethods.mcpList)) {
+          throw error;
+        }
+        if (mode === "status") {
+          // 观察失败只影响这次快照；不触发重新探测或启动进程。
           throw error;
         }
         logger.warn(undefined, "MCP 状态列表请求超时，重启无响应 agent 后重试一次", {
           workspaceKey: resolveWorkspaceKey(params),
           workspacePath: params.workspacePath,
-          message: error instanceof Error ? error.message : String(error),
         });
-        return await requestMcpList();
+        client = await getMcpStatusClient();
+        return toStatusListResult(await requestMcpList(client));
       }
     },
 
@@ -6483,8 +6647,8 @@ export function createZCodeAgentService(
     },
 
     async releaseSessionsUnderDirectory(params) {
-      // 绝不为卸载拉起 CLI：没有进程时没有驻留会话。
-      const client = processManager.getExistingClient(params);
+      // 绝不为卸载拉起 CLI；等待正在进行的安全探测，避免把仍驻留的会话误判为空。
+      const client = await processManager.getExistingClientAfterIdleProbe(params);
       if (!client || client.isDisposed) return { released: [], busy: [] };
       return await client.request(
         zcodeProtocolMethods.sessionReleaseUnderDirectory,
@@ -6496,6 +6660,11 @@ export function createZCodeAgentService(
     async queryCommandResult(params) {
       // 命令结果是 CLI 的事实；进程已退出时以只读方式拉起，读取持久化的命令记录。
       const client = await getReadOnlyClient(params);
+      // 单条 query 的 wire 参数只带 key；先登记 session 归属，封板重取时才能按
+      // 已登记事实回到原 workspace，而不是猜“唯一 workspace”。
+      if (params.key.sessionId) {
+        rememberClientTarget(client, params, params.key.sessionId);
+      }
       const result = await client.request(
         V4_METHODS.commandsQuery,
         commandsQueryParamsSchema.parse({ commands: [params.key] }),
@@ -7309,6 +7478,11 @@ export function createZCodeAgentService(
         ...(params.clock ? { clock: true } : {}),
       });
       const client = await getReadOnlyClient(params);
+      // wire 参数只有 commands；先把每个 session 归属登记到该物理 client，
+      // 封板重取时才能按已登记事实回到原 workspace，而不是猜“唯一 workspace”。
+      for (const key of query.commands) {
+        if (key.sessionId) rememberClientTarget(client, params, key.sessionId);
+      }
       return client.request(V4_METHODS.commandsQuery, query, commandsQueryResultSchema);
     },
 
@@ -7969,7 +8143,7 @@ export function createZCodeAgentService(
       const workspaces = processManager.getRuntimeWorkspaces(params);
       if (params.releasePreparation && processManager.isSharedRuntime(params)) {
         cancelWaitingWorkspaceStartup(resolveWorkspaceKey(params));
-        const client = processManager.getExistingClient(params);
+        const client = await processManager.getExistingClientAfterIdleProbe(params);
         if (client) {
           for (const [sessionId, key] of clientSessions.get(client) ?? []) {
             if (key !== resolveWorkspaceKey(params)) continue;

@@ -278,9 +278,18 @@ ToolSearch 即使只有 pending server 也可用。执行时读最新的作用�
 
   没有连接记录的已配置 server 归入 Failed。只有全部目标 connected 时 `ready: true`；否则作为错误结果（`is_error`）返回同样的文本。
 
+## 按需启动的官方文档插件
+
+Word、PDF、PPT、Excel 四个已登记官方文档插件有有效的随包工具目录时可按需连接；其他
+MCP 保持原有策略。装配身份、目录校验与资产 seed 门禁见[CLI MCP spec](../apps/zcode-cli/docs/design/v2/mcp.md#on-demand-official-document-plugins)，产品边界见[资源生命周期](specs/zcodium/network-and-storage.md#本机运行时与文档-mcp-资源生命周期)。
+
+- `tool-catalog.json` 是插件随包资产，不是 pending 连接的进程内旧缓存。加载器从归一化后的目录派生配置摘要，不比对包声明摘要。已可加载插件缺合格目录时沿用 eager；缺必需文件的随包 seed 不因此变为可用。
+- `catalogOnly` 只供发现。真实 live descriptor（包括有效空列表）优先；借用子 agent 只看作用域内的 live 工具。执行经过现有信任、权限、启动与 live 复核路径，静态目录从不替代执行依据。
+- 首次真实工具／资源请求才启动对应 server。连接池负责同配置工作区内的启动合并、lease 引用和按需空闲释放；订阅或交互保护连接。caller 取消只结束本次等待，共享启动任务仍归 adapter；池观察该任务收口后维护活动与空闲回收（成功和失败都计入）。回收不删除配置或目录，下一次需要时按原路径重连。细节见 [CLI MCP spec](../apps/zcode-cli/docs/design/v2/mcp.md#空闲释放)。释放后不再报告该 lease 的 live 状态，设置页历史检测另由[设置探测](runtime-tools/mcp-status-list-control-plane.md#显式探测的释放)维护。
+
 ## 缓存
 
-协议入口（App 经 ZCode Protocol 启动的 CLI）在 MCP 功能开启时创建共享连接池，并默认开启 stdio 进程内缓存，命中后仍后台主动连接；TUI 和 headless 不使用这份缓存。缓存只补当前有效 pending 连接尚未知的目录；无连接记录、租约释放、最终失败和有效空列表不能回退到缓存。容量 32 条、TTL 30 分钟、单条 2 MiB、总量 16 MiB；远程不使用本地目录缓存。缓存不持有 client，不作为执行和权限事实。
+协议入口（App 经 ZCode Protocol 启动的 CLI）在 MCP 功能开启时创建共享连接池，并默认开启 stdio 进程内缓存，命中后仍后台主动连接；TUI 和 headless 不使用这份缓存。缓存只补当前有效 pending 连接尚未知的目录；无连接记录、租约释放、最终失败和有效空列表不能回退到缓存。容量 32 条、TTL 30 分钟、单条 2 MiB、总量 16 MiB；远程不使用本地目录缓存。缓存不持有 client，不作为执行和权限事实。四个按需文档插件冷启动的静态目录不是这份进程缓存：它来自仓库内 `tool-catalog.json`，不依赖用户已有 cache，也不为填充缓存启动 server。进程缓存命中仍不能替代静态目录的版本/配置/信任绑定。
 
 ## 验收与延期
 
@@ -295,6 +304,7 @@ ToolSearch 即使只有 pending server 也可用。执行时读最新的作用�
 - 配置：不在根目录之上建 watcher；缓存插件目录不进入监听，安装记录变化后读到新目录，inline 插件目录仍监听；watcher 出错后重新绑定；两个原子事务入口结论一致；首载一致性；一次写入只加载一次；同一 key 的会话共用 watcher；获取时读到最新磁盘状态；重复关闭只释放一次；项目配置里的 `features`、插件全局开关不生效，运行参数非法时同一文件的 server 仍加载；项目配置没声明的字段不覆盖用户配置。
 - 子 agent：只写 `tools` 的子 agent 等待其引用的 pending server；`mcp__*` 不等待无关 server；名称精确映射。
 - 连接中（ToolSearch 关闭）：有 pending 才出现 `WaitForMcpServers`，发送后锁存；定义字节与排序固定；结果分组文本与 `is_error`；未注册工具等首次连接、同一回复共用 10 秒、等满后不再为同一次连接等待、恢复中不等待；超时后缀指向 `WaitForMcpServers`；server 在 step 后连上时直接执行。
+- 按需：首次调用在握手中取消后，共享任务晚到成功/失败都进入空闲回收；另一 caller 复用同一启动任务，不产生第二次连接；取消的资源请求不执行资源读取；待授权/订阅/在途调用/elicitation 期间不回收；旧 generation 的迟到观察不刷新新连接空闲窗口，观察窗口超时仍保留 connecting/授权保护。
 - 信任 guard：调用不等其他 server 的连接；排队的配置变更不使调用失败；准入判定期间到达的调用等判定结束；reconcile 期间对工作区 server 的调用等它重新连接。
 - 降级：只有状态的公告不写 `toolSearchAnnouncement`；off 隐藏、重渲染、空正文过滤、冷恢复、状态去重对这类公告不变；v3.16.3 读到这类记录不报错。
 

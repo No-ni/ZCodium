@@ -149,6 +149,8 @@ Core 不直接读写文件、不读 `process.env`、不直接调用 provider SDK
 
 当前第二阶段先在 core runtime 内实现 policy 和熔断，不直接读取环境变量。CLI/bootstrap 后续负责把 `ZCODE_` 环境变量和用户配置解析成 `AgentRuntimeConfig.compact`。Auto compact 失败不应让当前用户 turn 失败；它只增加连续失败计数，达到 `maxConsecutiveFailures` 后跳过后续自动尝试，直到一次成功 compact 重置计数。
 
+ZCodium 修复：手动 `/compact` 成功与 auto/reactive 成功一样清零连续失败计数；`skipped`（历史不足、无需压缩）不清零。否则连续失败达到上限后，即使用户通过 `/compact` 恢复了压缩链路，同一 runtime 仍会一直跳过自动压缩。除该复位点外，熔断范围、重试次数、阈值和快速回填熔断均不变。
+
 策略：
 
 ```text
@@ -174,6 +176,7 @@ shouldCompact = activeTokenEstimate >= autoThreshold
 - compact 自身请求不会递归 auto compact。
 - 失败 3 次后熔断，后续 turn 不再重复烧 provider。
 - 成功后 consecutive failures 归零。
+- 手动 `/compact` 成功后 consecutive failures 归零；`skipped` 不清零，熔断后下一次达到阈值仍能自动压缩。
 
 验收：
 

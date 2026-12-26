@@ -82,6 +82,7 @@ describe("会话区 MCP OAuth 状态刷新隔离 E2E", () => {
     await openExternalMock.mockResolvedValue(undefined);
 
     await openMcpSettings();
+    await clickTestIdByDom("mcp-settings-refresh");
     await waitForMcpRow({
       status: "connected",
       testIdValue: testId(TID_MCP_SERVER_ROW, DIRECT_MCP_NAME),
@@ -124,6 +125,8 @@ describe("会话区 MCP OAuth 状态刷新隔离 E2E", () => {
       testIdValue: testId(TID_MCP_SERVER_ROW, PLAIN_HTTP_MCP_NAME),
       toolCount: 1,
     });
+    // 保持 OAuth 尚未收口：只有此时应保护同一次显式探测的 stdio PID。
+    await verifyConfigLoadFailureKeepsMcpRuntime(directMcpPid, oauthServer);
 
     await clickTestIdByDom(testId(TID_MCP_OPEN_AUTHORIZATION_BUTTON, PLUGIN_RUNTIME_MCP_NAME), {
       timeout: 15_000,
@@ -165,8 +168,6 @@ describe("会话区 MCP OAuth 状态刷新隔离 E2E", () => {
     expect(oauthServer.snapshot().authorizedInitializeCount).toBe(
       authorizedSnapshot.authorizedInitializeCount,
     );
-
-    await verifyConfigLoadFailureKeepsMcpRuntime(directMcpPid, oauthServer);
 
     await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON, {
       timeout: 15_000,
@@ -520,9 +521,9 @@ async function verifyConfigLoadFailureKeepsMcpRuntime(
     toolCount: 1,
   });
   await waitForMcpRow({
-    status: "connected",
+    status: "connecting",
     testIdValue: testId(TID_PLUGIN_MCP_SERVER_ROW, PLUGIN_RUNTIME_MCP_NAME),
-    toolCount: 1,
+    toolCount: 0,
   });
   await waitForMcpRow({
     status: "connected",

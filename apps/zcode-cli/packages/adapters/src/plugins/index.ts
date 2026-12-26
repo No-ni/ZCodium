@@ -39,7 +39,7 @@ import {
   waitForPluginQuery,
 } from "./helpers.js";
 import { parsePluginManifest, pluginManifestName } from "./discovery/index.js";
-import { loadPluginMcpServerDefinitions, resolvePluginMcpServers } from "./mcp.js";
+import { loadPluginMcpServerDefinitions, preparePluginMcpServers } from "./mcp.js";
 import { parsePluginUiSurfaces } from "./ui-surfaces.js";
 import { createHookPluginContext, listPluginHookSources } from "./hook-sources.js";
 import {
@@ -442,7 +442,7 @@ async function resolveEnabledComponents(input: {
     commandRoots: await resolveCommandRoots(input, input.priority + 1),
     hooks: input.hookEvents,
     hookDetails: input.hookDetails,
-    mcpServers: resolvePluginMcpServers({
+    mcpServers: await preparePluginMcpServers({
       ...input,
       definitions: input.mcpServerDefinitions,
     }),

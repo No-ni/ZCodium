@@ -112,8 +112,9 @@ describe("feature boundary graph helpers", () => {
     const stats = getFeatureBoundaryGraphStats(graph);
 
     expect(stats).toMatchObject({
-      nodeCount: 324,
-      edgeCount: 629,
+      // HEAD 与当前工作树的原始图均为 426 节点/820 边，规范化后补 2 个未声明端点。
+      nodeCount: 428,
+      edgeCount: 820,
       unresolvedEndpointCount: 2,
     });
     expect(graph.nodes.filter((node) => node.kind === "unresolved").map((node) => node.id)).toEqual(

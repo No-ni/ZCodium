@@ -75,7 +75,7 @@ function McpServerItem({
   onTrust?: (server: ZCodeMcpServer) => void;
   hideMetadata: boolean;
 }) {
-  const { intl } = useZCodeIntl();
+  const { intl, locale } = useZCodeIntl();
   const typeLabel = server.config.command
     ? "stdio"
     : (server.config.type ?? (server.config.url ? "http" : "?"));
@@ -84,20 +84,39 @@ function McpServerItem({
   const openAuthorizationLabel = intl.formatMessage({
     id: "settings.mcp.oauth.openAuthorization",
   });
-  const statusReason = intl.formatMessage({
-    id:
-      server.status === "untrusted"
-        ? "settings.mcp.trust.pending"
-        : server.status === "error"
-          ? resolveMcpFailureMessageId(server.failureKind)
-          : server.status === "connected"
-            ? "settings.mcp.status.connectedReason"
-            : server.status === "connecting"
-              ? "settings.mcp.status.connectingReason"
-              : server.status === "disconnected"
-                ? "settings.mcp.status.disconnectedReason"
-                : "settings.mcp.status.unknownReason",
-  });
+  const probeReleased = server.statusProbe?.released === true;
+  const checkedAt = server.statusProbe?.completedAt;
+  const checkedTime = checkedAt
+    ? new Intl.DateTimeFormat(locale, {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      }).format(new Date(checkedAt))
+    : "";
+  // 已停用按本地配置展示；探测连接已释放时不能继续把上次 connected 当作实时状态。
+  const effectiveDotStatus: McpServerStatus = !server.enabled
+    ? "disabled"
+    : probeReleased && (server.status === "connected" || server.status === "connecting")
+      ? "unknown"
+      : (server.status ?? "unknown");
+  const statusReason = !server.enabled
+    ? intl.formatMessage({ id: "settings.mcp.status.disabledReason" })
+    : probeReleased && (server.status === "connected" || server.status === "connecting")
+      ? intl.formatMessage({ id: "settings.mcp.status.probeReleasedReason" }, { time: checkedTime })
+      : intl.formatMessage({
+          id:
+            server.status === "untrusted"
+              ? "settings.mcp.trust.pending"
+              : server.status === "error"
+                ? resolveMcpFailureMessageId(server.failureKind)
+                : server.status === "connected"
+                  ? "settings.mcp.status.connectedReason"
+                  : server.status === "connecting"
+                    ? "settings.mcp.status.connectingReason"
+                    : server.status === "disconnected"
+                      ? "settings.mcp.status.disconnectedReason"
+                      : "settings.mcp.status.notCheckedReason",
+        });
 
   // 工作区声明只在 Host 脱敏的审核摘要中展示，列表不能先泄露 args/URL 里的凭据。
   const description =
@@ -114,6 +133,11 @@ function McpServerItem({
       className={`grid cursor-default ${server.scope === "workspace" && onTrust ? "grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[auto_minmax(0,1fr)_auto]" : "grid-cols-[auto_minmax(0,1fr)_auto]"} items-center gap-3 px-4 py-3 transition-colors ${canEdit ? "hover:bg-hover" : ""}`}
       {...settingsResourceRowInteraction(canEdit ? () => onEdit(server) : undefined)}
       data-mcp-status={server.status ?? ""}
+      data-mcp-status-dot={effectiveDotStatus}
+      data-mcp-status-source={
+        probeReleased ? "probe-released" : server.statusProbe ? "probe" : "runtime"
+      }
+      data-mcp-status-checked-at={checkedAt ?? ""}
       data-mcp-tool-count={server.toolCount}
       data-testid={testId(TID_MCP_SERVER_ROW, server.name)}
     >
@@ -123,7 +147,7 @@ function McpServerItem({
       >
         <Cable className="size-4" aria-hidden="true" />
         <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full bg-background">
-          <McpStatusDot status={server.status} reason={statusReason} />
+          <McpStatusDot status={effectiveDotStatus} reason={statusReason} />
         </span>
       </div>
       <div className="min-w-0">
@@ -140,6 +164,25 @@ function McpServerItem({
           )}
         </div>
         <div className="mt-1 truncate text-ui-sm text-foreground-subtle">{description}</div>
+        {server.enabled && server.status === "unknown" && !checkedAt ? (
+          <div className="mt-0.5 text-ui-sm text-foreground-subtle">{statusReason}</div>
+        ) : null}
+        {checkedAt ? (
+          <div
+            className="mt-0.5 truncate text-ui-sm text-foreground-subtle"
+            data-mcp-status-checked-at={checkedAt}
+            data-mcp-status-released={probeReleased ? "true" : "false"}
+          >
+            {intl.formatMessage(
+              {
+                id: probeReleased
+                  ? "settings.mcp.status.lastCheckedReleased"
+                  : "settings.mcp.status.lastChecked",
+              },
+              { time: checkedTime },
+            )}
+          </div>
+        ) : null}
         {server.scope === "workspace" &&
         (server.workspaceTrust || server.status === "untrusted") ? (
           <div

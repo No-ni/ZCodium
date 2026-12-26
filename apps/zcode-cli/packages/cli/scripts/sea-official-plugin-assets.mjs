@@ -96,6 +96,7 @@ export const officialSeaPlugins = [
     requiredSeedPaths: [
       "skills/docx/SKILL.md",
       "skills/docx-viewer/SKILL.md",
+      "tool-catalog.json",
       ...officeInvocationPaths,
     ],
     rootPath: join("packages", "documents-plugin"),
@@ -122,6 +123,7 @@ export const officialSeaPlugins = [
     requiredSeedPaths: [
       "skills/pdf/SKILL.md",
       "skills/pdf-viewer/SKILL.md",
+      "tool-catalog.json",
       ...officeInvocationPaths,
     ],
     rootPath: join("packages", "pdf-plugin"),
@@ -138,6 +140,7 @@ export const officialSeaPlugins = [
     requiredSeedPaths: [
       "skills/pptx/SKILL.md",
       "skills/pptx-viewer/SKILL.md",
+      "tool-catalog.json",
       ...officeInvocationPaths,
     ],
     rootPath: join("packages", "presentations-plugin"),
@@ -154,6 +157,7 @@ export const officialSeaPlugins = [
     requiredSeedPaths: [
       "skills/xlsx/SKILL.md",
       "skills/xlsx-viewer/SKILL.md",
+      "tool-catalog.json",
       ...officeInvocationPaths,
     ],
     rootPath: join("packages", "spreadsheets-plugin"),
@@ -464,6 +468,8 @@ const includedTopLevelPaths = new Set([
   "scripts",
   "skills",
   "templates",
+  // 四个官方文档插件的按需发现目录；不打包会让 SEA 版本冷启动退回 eager。
+  "tool-catalog.json",
 ]);
 
 const shouldIncludePluginFile = (relativePath) => {

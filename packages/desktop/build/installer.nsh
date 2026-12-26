@@ -428,6 +428,21 @@
     IfFileExists "$PLUGINSDIR\7z-out\resources\app.asar" 0 AbortExtract7za
   !macroend
 
+  !macro ZCodeDeleteRetainedBackup LABEL_PREFIX
+    ${If} $ZCodeRetainedBackup != ""
+      ClearErrors
+      RMDir /r "$ZCodeRetainedBackup"
+      IfErrors ${LABEL_PREFIX}Failed
+      StrCpy $ZCodeRetainedBackup ""
+      Goto ${LABEL_PREFIX}Done
+      ${LABEL_PREFIX}Failed:
+        ; 删除失败不能阻断安装，但必须留下可排查的路径；否则备份目录会静默残留。
+        !insertmacro ZCodeReportInstallerStage "cleanup-backup-delete-failed path=$ZCodeRetainedBackup"
+        StrCpy $ZCodeRetainedBackup ""
+      ${LABEL_PREFIX}Done:
+    ${EndIf}
+  !macroend
+
   !macro customInstallVerifyExtractedFiles
     nsExec::ExecToStack /TIMEOUT=120000 `"$PLUGINSDIR\zcode-installer-process-helper.exe" --verify "$PLUGINSDIR\7z-out\${APP_EXECUTABLE_FILENAME}" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"`
     Pop $R1
@@ -438,11 +453,7 @@
     Pop $R2
     StrCmp $R1 "0" 0 AbortExtract7za
     !insertmacro ZCodeReportInstallerStage "installed-files-verified"
-    ${If} $ZCodeRetainedBackup != ""
-      RMDir /r "$ZCodeRetainedBackup"
-      StrCpy $ZCodeRetainedBackup ""
-      ClearErrors
-    ${EndIf}
+    !insertmacro ZCodeDeleteRetainedBackup zcodeVerifyRetainedBackup
   !macroend
 
   !macro customInstallExtractFailed

@@ -55,6 +55,39 @@ describe("AgentRuntime session residency facts", () => {
     expect(runtime.hasResidencyBlockingWork()).toBe(false);
   });
 
+  it("accepted 但尚未执行的 runtime command 也保护 runtime，出队后解除", () => {
+    const { runtime } = createRuntime("accepted-queue");
+    const queue = (
+      runtime as unknown as {
+        runtimeCommandQueue: {
+          dequeue(): unknown;
+          enqueue(command: unknown): void;
+        };
+      }
+    ).runtimeCommandQueue;
+
+    // 直接进队列而不是走 enqueueRuntimeCommand：后者会立刻 drain，测不到 accepted 窗口。
+    queue.enqueue({
+      createdAt: new Date(1),
+      id: "runtime-residency-accepted",
+      input: "queued",
+      mode: "prompt",
+      priority: "next",
+      resolve: () => {},
+      reject: () => {},
+      traceContext: {
+        sessionId: "runtime-residency-accepted",
+        traceId: "runtime-residency-accepted-trace",
+      },
+    });
+    expect(runtime.hasActiveOrQueuedTurnWork()).toBe(true);
+    expect(runtime.hasResidencyBlockingWork()).toBe(true);
+
+    queue.dequeue();
+    expect(runtime.hasActiveOrQueuedTurnWork()).toBe(false);
+    expect(runtime.hasResidencyBlockingWork()).toBe(false);
+  });
+
   it.each([
     ["background subagent", "local_agent"],
     ["background Bash", "local_bash"],

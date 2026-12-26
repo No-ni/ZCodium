@@ -834,6 +834,10 @@ modules:
       - apps/zcode-cli/packages/adapters/src/mcp/config-source.ts
       - apps/zcode-cli/packages/adapters/src/mcp/config-loader.ts
       - apps/zcode-cli/packages/adapters/src/mcp/transport-errors.ts
+      - apps/zcode-cli/packages/adapters/src/mcp/pool-on-demand.ts
+      - apps/zcode-cli/packages/adapters/src/mcp/pool-subscriptions.ts
+      - apps/zcode-cli/packages/adapters/src/plugins/mcp-static-tool-catalog.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/mcp-settings-probe.ts
       - apps/zcode-cli/packages/bootstrap/src/app/dynamic-mcp-config.ts
       - apps/zcode-cli/packages/core/tests/mcp
       - apps/zcode-cli/packages/core/tests/mcp-runtime-fixture.ts
@@ -846,6 +850,8 @@ modules:
       - apps/zcode-cli/packages/adapters/src/mcp/config-source.ts
       - apps/zcode-cli/packages/adapters/src/mcp/tool-catalog-cache.ts
       - apps/zcode-cli/packages/adapters/src/mcp/transport-errors.ts
+      - apps/zcode-cli/packages/adapters/src/mcp/pool-on-demand.ts
+      - apps/zcode-cli/packages/adapters/src/mcp/pool-subscriptions.ts
       - apps/zcode-cli/packages/bootstrap/src/app/dynamic-mcp-config.ts
       - apps/zcode-cli/packages/core/tests/mcp-runtime-fixture.ts
     layers:
@@ -1655,6 +1661,15 @@ modules:
       - apps/zcode-cli/packages/bootstrap/src/session-lifecycle/contract.ts
     layers:
       app: .
+    owner: agent-runtime
+  # 本机物理 CLI 的连续空闲窗和 Host 探测策略；进程、session 租约仍归原 owner。
+  - id: local-runtime-idle
+    roots:
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/runtime-idle
+      - packages/services/src/zcode-agent/runtimeIdlePolicy.ts
+    managed: true
+    requires: [shared, services]
+    layers: {contract: contract.ts, app: .}
     owner: agent-runtime
   # workspace-mcp-trust：由 architecture:adopt 登记
   - id: workspace-mcp-trust

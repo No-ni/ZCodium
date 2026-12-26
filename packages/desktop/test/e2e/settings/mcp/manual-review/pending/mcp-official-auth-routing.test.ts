@@ -29,6 +29,7 @@ async function openSettings() {
   await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON);
   await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "mcp"));
   await waitForTestIdByDom(rowId);
+  await clickTestIdByDom("mcp-settings-refresh");
 }
 
 async function waitConnected() {
@@ -116,6 +117,7 @@ describe("官方 MCP 设置探测授权路由（候选）", () => {
       });
       await page.getByTestId(TID_TASK_SETTINGS_BUTTON).click();
       await page.getByTestId(testId(TID_SETTINGS_SECTION_NAV, "mcp")).click();
+      await page.getByTestId("mcp-settings-refresh").click();
       await page.waitForFunction(
         (id) =>
           document.querySelector(`[data-testid="${id}"]`)?.getAttribute("data-mcp-status") ===

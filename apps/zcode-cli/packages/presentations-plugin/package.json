@@ -10,7 +10,9 @@
     "build": "node ../office-runtime/scripts/build.mjs",
     "clean": "node ../../scripts/clean-dist.mjs",
     "smoke": "node ../office-runtime/scripts/smoke.mjs",
-    "test:e2e": "node ../office-runtime/scripts/e2e.mjs"
+    "test:e2e": "node ../office-runtime/scripts/e2e.mjs",
+    "catalog": "node ../office-runtime/scripts/tool-catalog.mjs",
+    "catalog:check": "node ../office-runtime/scripts/tool-catalog.mjs --check"
   },
   "devDependencies": {
     "@zcode/office-runtime": "workspace:*"

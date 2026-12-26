@@ -37,6 +37,17 @@ describe("session runtime lifecycle", () => {
     expect(host.release).toHaveBeenCalledTimes(1);
   });
 
+  it("reports lifecycle operations as process-idle blockers until settled", async () => {
+    const { lifecycle, host } = fixture();
+    const gate = Promise.withResolvers<void>();
+    host.activate.mockImplementationOnce(async () => gate.promise);
+    const startup = lifecycle.ensureReady("a");
+    expect(lifecycle.hasPendingOperations()).toBe(true);
+    gate.resolve();
+    await startup;
+    expect(lifecycle.hasPendingOperations()).toBe(false);
+  });
+
   it.each(["ensureReady", "initialize"] as const)(
     "validates %s joining an old contextless startup",
     async (method) => {

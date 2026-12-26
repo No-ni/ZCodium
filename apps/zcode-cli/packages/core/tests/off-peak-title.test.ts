@@ -208,6 +208,9 @@ it("session shutdown aborts a running title request and drains its final writes"
   );
   await runtime.executeTurn("Please explain the runtime shutdown mechanism carefully");
   const signal = await started.promise;
+  // 标题 sidecar 是 detached Promise，必须经 runtime-owned work 进入统一保护事实；
+  // 否则 session 常驻池/进程空闲回收会在标题仍在读写 runtime 时把会话当空闲关闭。
+  expect(runtime.hasResidencyBlockingWork()).toBe(true);
   runtime.beginShutdown();
   expect(signal.aborted).toBe(true);
   await runtime.closeOwnedWork();

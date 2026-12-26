@@ -5,6 +5,7 @@ import type {
   McpOAuthConfig,
   McpServerConfig,
   McpServerConfigBase,
+  McpStaticToolCatalog,
   PluginDiagnostic,
   PluginManifest,
   PluginOptionValues,
@@ -20,6 +21,7 @@ import {
   rethrowPluginMaterialInterrupt,
 } from "./helpers.js";
 import { buildOfficialProvenance, parseZCodeOfficialAuth } from "./mcp-official-auth.js";
+import { readPluginStaticToolCatalogs } from "./mcp-static-tool-catalog.js";
 
 const SUPPORTED_MCP_TYPES = new Set(["stdio", "http", "sse"]);
 const TEMPLATE_PATTERN = /\$\{([^}]+)\}/g;
@@ -39,6 +41,10 @@ export async function loadPluginMcpServerDefinitions(input: {
   return servers;
 }
 
+export function loadPluginStaticToolCatalogs(loaded: LoadedPlugin, watched?: Set<string>) {
+  return readPluginStaticToolCatalogs(loaded, toNamespacedServerName, watched);
+}
+
 export function resolvePluginMcpServers(input: {
   dataPath: string;
   definitions: Record<string, unknown>;
@@ -46,6 +52,7 @@ export function resolvePluginMcpServers(input: {
   env: Record<string, string | undefined>;
   loaded: LoadedPlugin;
   options: PluginOptionValues;
+  staticToolCatalogs?: Record<string, McpStaticToolCatalog>;
   workingDirectory: string;
 }): Record<string, McpServerConfig> {
   const merged = input.definitions;
@@ -54,10 +61,15 @@ export function resolvePluginMcpServers(input: {
 
   for (const [name, server] of Object.entries(merged)) {
     try {
-      result[toNamespacedServerName(input.loaded, name)] = resolveMcpServerConfig(server, context, {
+      const config = resolveMcpServerConfig(server, context, {
         mcpKey: name,
         pluginId: input.loaded.id,
       });
+      const staticToolCatalog = input.staticToolCatalogs?.[name];
+      result[toNamespacedServerName(input.loaded, name)] =
+        staticToolCatalog && config.type === "stdio"
+          ? { ...config, activation: "on-demand", staticToolCatalog }
+          : config;
     } catch (error) {
       input.diagnostics.push({
         code:
@@ -73,6 +85,19 @@ export function resolvePluginMcpServers(input: {
   }
 
   return result;
+}
+
+/** 启动与热更新共用静态目录装配，通用 MCP 解析仍保持同步。 */
+export async function preparePluginMcpServers({
+  watched,
+  ...input
+}: Parameters<typeof resolvePluginMcpServers>[0] & {
+  watched?: Set<string>;
+}): Promise<Record<string, McpServerConfig>> {
+  return resolvePluginMcpServers({
+    ...input,
+    staticToolCatalogs: await loadPluginStaticToolCatalogs(input.loaded, watched),
+  });
 }
 
 function toNamespacedServerName(loaded: LoadedPlugin, serverName: string): string {

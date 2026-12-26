@@ -39,6 +39,8 @@ export interface SessionResidentPoolHost {
    */
   deactivate(sessionId: string): Promise<void>;
   onDeactivated?(sessionId: string, decision: SessionDeactivationDecision): void;
+  /** deactivate Promise 及其错误处理完全 settle 后触发；此时 in-flight 标记已摘除。 */
+  onDeactivationSettled?(sessionId: string): void;
   onError?(sessionId: string, error: unknown, decision: SessionDeactivationDecision): void;
 }
 
@@ -231,6 +233,16 @@ export class SessionResidentPool {
     return this.operationLeaseCounts.get(sessionId) ?? 0;
   }
 
+  /** 进程级活跃协议租约数；进程空闲回收必须等它为 0。 */
+  get activeOperations(): number {
+    return this.activeOperationCount;
+  }
+
+  /** 仍有 session 去激活 await 收尾（app.close 等）时不能回收整个进程。 */
+  get pendingDeactivations(): number {
+    return this.inFlightDeactivations.size;
+  }
+
   private isEligible(sessionId: string, facts: SessionResidencyFacts): boolean {
     return (
       facts.persisted &&
@@ -300,6 +312,7 @@ export class SessionResidentPool {
         if (this.inFlightDeactivations.get(sessionId) === tracked) {
           this.inFlightDeactivations.delete(sessionId);
         }
+        this.host.onDeactivationSettled?.(sessionId);
       });
     this.inFlightDeactivations.set(sessionId, tracked);
     this.eligibleSinceAt.delete(sessionId);

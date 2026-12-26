@@ -90,6 +90,11 @@ export async function executeManualCompact(
           ...(model ? { model } : {}),
         },
       );
+      // 手动 /compact 成功同样证明压缩链路可用，必须复位自动 compact 熔断；
+      // 否则连续失败达到上限后，本 runtime 会一直跳过自动压缩（见 compact 设计 M2）。
+      if (compactResult.outcome === "compacted") {
+        this.autoCompactConsecutiveFailures = 0;
+      }
       throwIfTurnAborted(abortSignal);
 
       const turnUsage = createModelUsageSummaryFromEvents(events);

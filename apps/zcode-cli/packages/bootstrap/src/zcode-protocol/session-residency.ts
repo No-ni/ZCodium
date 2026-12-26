@@ -288,6 +288,10 @@ export function createSessionResidentPoolHost(
         sessionId,
       });
     },
+    onDeactivationSettled: () => {
+      // in-flight deactivation 已摘除后，进程空闲候选才能从“所有保护事实消失”起算。
+      context.onSessionResidentDeactivated?.();
+    },
     onError: (sessionId, error, decision) => {
       context.logger?.warn("Session resident deactivation failed", {
         ...deactivationLogContext(decision),

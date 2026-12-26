@@ -43,6 +43,7 @@ async function openSettings() {
   await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON);
   await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "mcp"));
   await waitForTestIdByDom(pythonRow);
+  await clickTestIdByDom("mcp-settings-refresh");
   await browser.waitUntil(
     () =>
       browser.execute(
@@ -156,6 +157,7 @@ describe("MCP 启动失败处理建议（候选）", () => {
       });
       await page.getByTestId(TID_TASK_SETTINGS_BUTTON).click();
       await page.getByTestId(testId(TID_SETTINGS_SECTION_NAV, "mcp")).click();
+      await page.getByTestId("mcp-settings-refresh").click();
       for (const [locale, theme] of [
         ["zh-CN", "zai-light"],
         ["en-US", "zai-dark"],

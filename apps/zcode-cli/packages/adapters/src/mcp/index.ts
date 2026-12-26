@@ -352,6 +352,10 @@ class NodeMcpAdapter implements McpPort {
   private readonly notifications?: McpNotificationPort;
   /** 资源订阅登记表 serverName → uri → subscriberKey；唯一 owner，连接层计数。 */
   private readonly resourceSubscriptions = new McpResourceSubscriptionRegistry();
+  /** 每个 server 当前在途的工具调用；CLI idle safety 与 pool 按需回收共用这份事实。 */
+  private readonly activeCalls = new Map<string, number>();
+  /** 等待宿主回答的 elicitation 数；sampling 等后续 server→client 请求沿用同一保护。 */
+  private readonly pendingElicitations = new Map<string, number>();
   /** tools/list_changed 累计次数，runtime 按此判断是否需要重注册。 */
   /** 每次成功替换某个 server 的工具列表就递增，作为 McpServerToolSnapshot.toolsVersion。 */
   private toolsVersionCounter = 0;
@@ -365,6 +369,21 @@ class NodeMcpAdapter implements McpPort {
     return () => {
       this.snapshotListeners.delete(listener);
     };
+  }
+
+  /**
+   * 只读驻留事实：连接/恢复中的记录、待授权、在途调用、等待回答的 elicitation、
+   * 已登记的资源订阅都阻止进程按空闲回收。已连接且空闲的记录不阻止。
+   */
+  hasIdleBlockingWork(): boolean {
+    if (this.closed) return false;
+    for (const [serverName, record] of this.records) {
+      if (record.status.status === "connecting" || record.status.authorization) return true;
+      if ((this.activeCalls.get(serverName) ?? 0) > 0) return true;
+      if ((this.pendingElicitations.get(serverName) ?? 0) > 0) return true;
+      if (this.resourceSubscriptions.allSubscribers(serverName).length > 0) return true;
+    }
+    return false;
   }
 
   private notifySnapshot(): void {
@@ -424,13 +443,19 @@ class NodeMcpAdapter implements McpPort {
       status: "started",
     });
     const configuredNames = new Set(Object.keys(servers));
-    // 先同步撤下旧记录并登记全部新记录，不能让新配置读取或缓存旧目录。
-    const disconnecting = Array.from(this.records.keys())
-      .filter((name) => !configuredNames.has(name))
-      .map((name) => this.disconnectServer(name));
-    const connecting = Object.entries(servers).map(([name, config]) =>
-      this.connectServer(name, config, options),
-    );
+    // 按需 server 只登记配置、不主动连接；已经按需连上的同配置记录继续复用，配置变化或
+    // 移除时才撤下，避免每次配置事件把用户正在使用的文档查看器连接关掉。
+    const deferredNames = new Set(options.deferredServerNames ?? []);
+    const disconnecting = Array.from(this.records.entries())
+      .filter(([name, record]) => {
+        if (!configuredNames.has(name)) return true;
+        if (!deferredNames.has(name)) return false;
+        return mcpConfigKey(record.config) !== mcpConfigKey(servers[name]);
+      })
+      .map(([name]) => this.disconnectServer(name));
+    const connecting = Object.entries(servers)
+      .filter(([name]) => !deferredNames.has(name))
+      .map(([name, config]) => this.connectServer(name, config, options));
     await Promise.all([...disconnecting, ...connecting]);
 
     const statuses = await this.status();
@@ -1499,15 +1524,25 @@ class NodeMcpAdapter implements McpPort {
         return { action: "decline" };
       }
       const trace = this.activeCallTraces.get(serverName);
-      const result = await port.requestElicitation({
+      this.pendingElicitations.set(
         serverName,
-        message: request.params.message,
-        requestedSchema: request.params.requestedSchema,
-        ...(trace ? { trace } : {}),
-      });
-      return result.action === "accept"
-        ? { action: "accept", content: result.content ?? {} }
-        : { action: result.action };
+        (this.pendingElicitations.get(serverName) ?? 0) + 1,
+      );
+      try {
+        const result = await port.requestElicitation({
+          serverName,
+          message: request.params.message,
+          requestedSchema: request.params.requestedSchema,
+          ...(trace ? { trace } : {}),
+        });
+        return result.action === "accept"
+          ? { action: "accept", content: result.content ?? {} }
+          : { action: result.action };
+      } finally {
+        const remaining = (this.pendingElicitations.get(serverName) ?? 1) - 1;
+        if (remaining > 0) this.pendingElicitations.set(serverName, remaining);
+        else this.pendingElicitations.delete(serverName);
+      }
     });
   }
 
@@ -1524,9 +1559,13 @@ class NodeMcpAdapter implements McpPort {
       ...(request.trace?.turnId ? { turnId: String(request.trace.turnId) } : {}),
       ...(request.trace?.traceId ? { traceId: String(request.trace.traceId) } : {}),
     });
+    this.activeCalls.set(request.serverName, (this.activeCalls.get(request.serverName) ?? 0) + 1);
     try {
       return await this.callToolOnClientInner(client, request, timeoutMs, signal, onProgress);
     } finally {
+      const remaining = (this.activeCalls.get(request.serverName) ?? 1) - 1;
+      if (remaining > 0) this.activeCalls.set(request.serverName, remaining);
+      else this.activeCalls.delete(request.serverName);
       this.activeCallTraces.delete(request.serverName);
     }
   }

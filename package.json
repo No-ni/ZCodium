@@ -1,6 +1,6 @@
 {
   "name": "zcode",
-  "version": "4.1.5",
+  "version": "4.1.6",
   "zcodeCompatibility": {
     "minCompatibleVersion": "4.0.0"
   },
